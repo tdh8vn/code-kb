@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  # MySQL - User management, projects, metadata
+  mysql:
+    image: mysql:8.0
+    container_name: graphcode_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: graphcode
+      MYSQL_USER: graphcode_user
+      MYSQL_PASSWORD: graphcode_pass
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - graphcode_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis - Caching and job queue
+  redis:
+    image: redis:7-alpine
+    container_name: graphcode_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - graphcode_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # FalkorDB - Graph database with vector support
+  falkordb:
+    image: falkordb/falkordb:latest
+    container_name: graphcode_falkordb
+    ports:
+      - "6380:6379"
+    volumes:
+      - falkordb_data:/data
+    networks:
+      - graphcode_network
+    environment:
+      - FALKORDB_CACHE_SIZE=2048
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+  falkordb_data:
+    driver: local
+
+networks:
+  graphcode_network:
+    driver: bridge
