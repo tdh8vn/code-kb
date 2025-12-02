@@ -1,0 +1,474 @@
+# 📋 BACKLOG - Graph-Code Project
+
+**Last Updated**: 2025-12-02
+**Project**: Graph-Code - Multi-language Code Analysis System
+**Status**: Planning → Implementation
+
+---
+
+## 📊 Progress Overview
+
+| Phase | Status | Progress | Tasks Done/Total |
+|-------|--------|----------|------------------|
+| Phase 1: Foundation | 🔄 In Progress | 16% | 4/25 |
+| Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/22 |
+| Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
+| Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
+| Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
+| Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
+| Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
+| Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
+| **Total** | 🔄 In Progress | **3%** | **4/144** |
+
+---
+
+## 🎯 Requirements Mapping (from REFACTOR_REQUIREMENTS_SUMMARY.md)
+
+| Requirement | Priority | Related Tasks | Status |
+|-------------|----------|---------------|--------|
+| REQ-1: Parallel AST Parsing | ⚡ CRITICAL | P2-012, P2-013 | ⬜ |
+| REQ-2: Incremental Parsing | ⚡ CRITICAL | P2-016 | ⬜ |
+| REQ-3: Memory-Efficient AST Caching | 📊 HIGH | P8-008 | ⬜ |
+| REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018 | ⬜ |
+| REQ-5: Batched Embedding Generation | ⚡ CRITICAL | P4-003 | ⬜ |
+| REQ-6: Expanded Embedding Scope | 📊 HIGH | P4-009, P4-010 | ⬜ |
+| REQ-7: Real-Time Embedding Updates | ⚡ CRITICAL | P4-005 | ⬜ |
+| REQ-8: Multi-Tenant Vector Storage | ⚡ CRITICAL | P3-004, P4-006 | ⬜ |
+| REQ-9: Hybrid Search | 📊 HIGH | P4-008, P6-005 | ⬜ |
+| REQ-10: Chunking for Long Functions | 🔧 MEDIUM | P4-011 | ⬜ |
+| REQ-11: Model Optimization | 🔧 MEDIUM | P8-009 | ⬜ |
+| REQ-12: FalkorDB Vector Integration | ⚡ CRITICAL | P4-006, P4-007 | ⬜ |
+| REQ-13: LLM-Based Data Enrichment | 📊 HIGH | P5-005 to P5-011 | ⬜ |
+
+---
+
+## 📅 PHASE 1: Foundation & Infrastructure
+
+### 1.1 Project Setup & DevOps
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P1-001 | Setup Rust backend project (Actix-web, Cargo workspace) | 🔴 CRITICAL | ✅ | - | Created `backend/` structure |
+| P1-002 | Setup React frontend (Vite, TypeScript, Tailwind) | 🔴 CRITICAL | ✅ | - | Created `frontend/` structure |
+| P1-003 | Docker Compose (FalkorDB + MySQL + Redis) | 🔴 CRITICAL | ✅ | - | See DATABASE_SCHEMA_SPEC.md |
+| P1-004 | Environment configuration (.env, config.rs) | 🔴 CRITICAL | ✅ | P1-001, P1-002 | See CLAUDE.md#Configuration |
+| P1-005 | GitHub Actions CI/CD pipeline | 🟡 MEDIUM | ⬜ | P1-001 | cargo test, npm test |
+
+### 1.2 Database Schema & Migrations
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P1-006 | MySQL schema: users table | 🔴 CRITICAL | ⬜ | P1-003 | See DATABASE_SCHEMA_SPEC.md |
+| P1-007 | MySQL schema: projects table | 🔴 CRITICAL | ⬜ | P1-006 | Includes user_id FK |
+| P1-008 | MySQL schema: project_configs table | 🔴 CRITICAL | ⬜ | P1-007 | JSON for system_overview |
+| P1-009 | MySQL schema: indexing_jobs table | 🔴 CRITICAL | ⬜ | P1-007 | Status tracking |
+| P1-010 | MySQL schema: api_keys table | 🟡 HIGH | ⬜ | P1-006 | For API authentication |
+| P1-011 | Diesel ORM setup & migrations | 🔴 CRITICAL | ⬜ | P1-006 | diesel migration run |
+| P1-012 | FalkorDB graph schema: Node types | 🔴 CRITICAL | ⬜ | P1-003 | 15 node types |
+| P1-013 | FalkorDB graph schema: Relationships | 🔴 CRITICAL | ⬜ | P1-012 | CALLS, DEFINES, etc. |
+| P1-014 | FalkorDB vector index setup (HNSW, 768-dim) | 🟡 HIGH | ⬜ | P1-012 | REQ-12 |
+
+### 1.3 Authentication System
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P1-015 | User registration endpoint | 🔴 CRITICAL | ⬜ | P1-011 | POST /api/auth/register |
+| P1-016 | Argon2 password hashing | 🔴 CRITICAL | ⬜ | P1-015 | argon2 crate |
+| P1-017 | User login endpoint + JWT generation | 🔴 CRITICAL | ⬜ | P1-015 | jsonwebtoken crate |
+| P1-018 | JWT middleware for protected routes | 🔴 CRITICAL | ⬜ | P1-017 | See BACKEND_ARCHITECTURE_SPEC |
+| P1-019 | Token refresh mechanism | 🟡 HIGH | ⬜ | P1-018 | refresh_token support |
+| P1-020 | Token blacklist (Redis) | 🟡 HIGH | ⬜ | P1-019, P1-003 | For logout |
+| P1-021 | Frontend: Auth context provider | 🔴 CRITICAL | ⬜ | P1-002 | Zustand store |
+| P1-022 | Frontend: Login form component | 🔴 CRITICAL | ⬜ | P1-021 | React Hook Form + Zod |
+| P1-023 | Frontend: Register form component | 🔴 CRITICAL | ⬜ | P1-021 | Password validation |
+| P1-024 | Frontend: ProtectedRoute component | 🔴 CRITICAL | ⬜ | P1-021 | Redirect to login |
+| P1-025 | Rate limiting middleware | 🟡 HIGH | ⬜ | P1-018 | Redis-based |
+
+---
+
+## 📅 PHASE 2: Parser & Indexing Engine
+
+### 2.1 Tree-sitter Integration
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P2-001 | Tree-sitter Rust bindings setup | 🔴 CRITICAL | ⬜ | P1-001 | tree-sitter = "0.25" |
+| P2-002 | Language grammars: Python | 🔴 CRITICAL | ⬜ | P2-001 | tree-sitter-python |
+| P2-003 | Language grammars: JavaScript/TypeScript | 🔴 CRITICAL | ⬜ | P2-001 | |
+| P2-004 | Language grammars: Java | 🔴 CRITICAL | ⬜ | P2-001 | |
+| P2-005 | Language grammars: C++ | 🟡 HIGH | ⬜ | P2-001 | |
+| P2-006 | Language grammars: Go, Rust, C | 🟡 HIGH | ⬜ | P2-001 | |
+| P2-007 | Language configuration system | 🔴 CRITICAL | ⬜ | P2-002 | Ref: language_config.py |
+
+### 2.2 Processor System
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P2-008 | ProcessorFactory with DI | 🔴 CRITICAL | ⬜ | P2-007 | Ref: parsers/factory.py |
+| P2-009 | DefinitionProcessor | 🔴 CRITICAL | ⬜ | P2-008 | Functions, classes, methods |
+| P2-010 | ImportProcessor | 🔴 CRITICAL | ⬜ | P2-008 | Module resolution |
+| P2-011 | StructureProcessor | 🔴 CRITICAL | ⬜ | P2-008 | Packages, folders |
+| P2-012 | CallProcessor | 🔴 CRITICAL | ⬜ | P2-009, P2-010 | CALLS relationships |
+| P2-013 | TypeInferenceEngine | 🟡 HIGH | ⬜ | P2-012 | Cross-language |
+
+### 2.3 Graph Indexing (REQ-1, REQ-2)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P2-014 | FunctionRegistryTrie | 🔴 CRITICAL | ⬜ | P2-009 | O(k) qualified name lookup |
+| P2-015 | Parallel AST parsing (Rayon) | 🔴 CRITICAL | ⬜ | P2-008 | **REQ-1**: 5-10x speedup |
+| P2-016 | DashMap concurrent AST cache | 🔴 CRITICAL | ⬜ | P2-015 | Thread-safe cache |
+| P2-017 | FalkorDBIngestor: batched writes | 🔴 CRITICAL | ⬜ | P1-012 | Configurable batch size |
+| P2-018 | GraphUpdater orchestration | 🔴 CRITICAL | ⬜ | P2-017 | Ref: graph_updater.py |
+| P2-019 | Incremental parsing (Tree-sitter edit API) | 🟡 HIGH | ⬜ | P2-015 | **REQ-2**: 30-100x speedup |
+
+### 2.4 Real-time Updates (REQ-4)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P2-020 | AffectedScopeAnalyzer | 🔴 CRITICAL | ⬜ | P2-018 | **REQ-4**: Detect change scope |
+| P2-021 | Smart CALLS edge update | 🔴 CRITICAL | ⬜ | P2-020 | O(1) for local changes |
+| P2-022 | File watcher (notify-rs) | 🟡 HIGH | ⬜ | P2-021 | RealtimeUpdater |
+
+---
+
+## 📅 PHASE 3: Project Management & Upload
+
+### 3.1 Project CRUD
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P3-001 | ProjectService: create, update, delete, list | 🔴 CRITICAL | ⬜ | P1-011 | See BACKEND_ARCHITECTURE_SPEC |
+| P3-002 | Project API endpoints | 🔴 CRITICAL | ⬜ | P3-001 | REST API |
+| P3-003 | Project status state machine | 🔴 CRITICAL | ⬜ | P3-001 | 7 states |
+| P3-004 | Multi-tenant isolation (graph-per-tenant) | 🔴 CRITICAL | ⬜ | P3-001, P1-012 | **REQ-8** |
+
+### 3.2 Source Upload & Storage
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P3-005 | File upload endpoint (multipart) | 🔴 CRITICAL | ⬜ | P3-002 | POST /api/projects/{id}/upload |
+| P3-006 | ZIP/tar.gz extraction | 🔴 CRITICAL | ⬜ | P3-005 | zip, tar crates |
+| P3-007 | Git repository cloning | 🟡 HIGH | ⬜ | P3-005 | git2 crate |
+| P3-008 | Storage service (local filesystem) | 🔴 CRITICAL | ⬜ | P3-006 | STORAGE_PATH from .env |
+| P3-009 | File validation & sanitization | 🟡 HIGH | ⬜ | P3-005 | Size, type checks |
+
+### 3.3 Indexing Job System
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P3-010 | Job queue (Redis) | 🔴 CRITICAL | ⬜ | P1-003 | Background processing |
+| P3-011 | Background worker for indexing | 🔴 CRITICAL | ⬜ | P3-010 | Tokio tasks |
+| P3-012 | Job status tracking (8 stages) | 🔴 CRITICAL | ⬜ | P3-011 | See USER_WORKFLOW_SPEC |
+| P3-013 | WebSocket server (real-time progress) | 🔴 CRITICAL | ⬜ | P3-012 | actix-ws |
+| P3-014 | Redis pub/sub for job events | 🔴 CRITICAL | ⬜ | P3-013 | indexing:{project_id} |
+| P3-015 | Cost estimation before indexing | 🟡 HIGH | ⬜ | P3-012 | LLM API cost |
+
+---
+
+## 📅 PHASE 4: Embedding & Vector Search
+
+### 4.1 Embedding Generation (REQ-5, REQ-7)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P4-001 | ONNX Runtime integration | 🔴 CRITICAL | ⬜ | P1-001 | ort = "2.0" |
+| P4-002 | UniXcoder model loading | 🔴 CRITICAL | ⬜ | P4-001 | unixcoder-base.onnx |
+| P4-003 | Batched embedding (batch 16-32) | 🔴 CRITICAL | ⬜ | P4-002 | **REQ-5**: 30-60x speedup |
+| P4-004 | GPU acceleration (CUDA) | 🟡 HIGH | ⬜ | P4-003 | Optional fallback |
+| P4-005 | Real-time embedding update queue | 🔴 CRITICAL | ⬜ | P4-003 | **REQ-7**: <1s latency |
+
+### 4.2 FalkorDB Vector Integration (REQ-12)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P4-006 | Store embeddings as node properties | 🔴 CRITICAL | ⬜ | P4-003, P1-014 | **REQ-12** |
+| P4-007 | Vector search (db.idx.vector.queryNodes) | 🔴 CRITICAL | ⬜ | P4-006 | FalkorDB native |
+| P4-008 | Hybrid search: vector + keyword | 🟡 HIGH | ⬜ | P4-007 | **REQ-9**: 70/30 weight |
+
+### 4.3 Expanded Embedding Scope (REQ-6)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P4-009 | Embed Class nodes | 🟡 HIGH | ⬜ | P4-003 | **REQ-6** |
+| P4-010 | Embed Module nodes | 🟡 HIGH | ⬜ | P4-003 | **REQ-6** |
+| P4-011 | Chunking for long functions | 🟢 MEDIUM | ⬜ | P4-003 | **REQ-10**: 2048 tokens |
+
+---
+
+## 📅 PHASE 5: LLM Integration & Enrichment
+
+### 5.1 LLM Provider Abstraction
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-001 | LLMProvider trait | 🔴 CRITICAL | ⬜ | P1-001 | Async trait |
+| P5-002 | Gemini API client | 🔴 CRITICAL | ⬜ | P5-001 | Default provider |
+| P5-003 | OpenAI API client | 🟡 HIGH | ⬜ | P5-001 | Alternative |
+| P5-004 | Rate limiting & retry logic | 🔴 CRITICAL | ⬜ | P5-001 | Exponential backoff |
+
+### 5.2 Data Enrichment Pipeline (REQ-13)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-005 | System overview extraction | 🟡 HIGH | ⬜ | P5-002 | Architecture, tech stack |
+| P5-006 | Class enrichment (30+ fields) | 🟡 HIGH | ⬜ | P5-002 | See DATA_ENRICHMENT_SPEC |
+| P5-007 | Method enrichment (35+ fields) | 🟡 HIGH | ⬜ | P5-002 | Logic steps, errors |
+| P5-008 | Module enrichment | 🟡 HIGH | ⬜ | P5-002 | Business capabilities |
+| P5-009 | Redis caching (1-week TTL) | 🔴 CRITICAL | ⬜ | P5-006, P1-003 | 90% cache hit target |
+| P5-010 | Batched LLM requests (5 entities/call) | 🟡 HIGH | ⬜ | P5-006 | Cost optimization |
+| P5-011 | Cost estimation tool | 🟡 HIGH | ⬜ | P5-010 | <$100 per 100K LOC |
+
+### 5.3 Cypher Generation & RAG
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-012 | CypherGenerator | 🔴 CRITICAL | ⬜ | P5-002 | NL → Cypher |
+| P5-013 | RAGOrchestrator | 🔴 CRITICAL | ⬜ | P5-012 | Main agent |
+| P5-014 | Query response formatting | 🔴 CRITICAL | ⬜ | P5-013 | Markdown output |
+| P5-015 | Tool definitions for agent | 🟡 HIGH | ⬜ | P5-013 | Ref: tools/*.py |
+| P5-016 | Prompt templates | 🟡 HIGH | ⬜ | P5-013 | Ref: prompts.py |
+
+---
+
+## 📅 PHASE 6: Query & Search APIs
+
+### 6.1 Query Endpoints
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P6-001 | Natural language query endpoint | 🔴 CRITICAL | ⬜ | P5-013 | POST /api/projects/{id}/query |
+| P6-002 | Semantic search endpoint | 🔴 CRITICAL | ⬜ | P4-007 | POST /api/projects/{id}/search |
+| P6-003 | Graph traversal query endpoint | 🟡 HIGH | ⬜ | P2-018 | Graph exploration |
+| P6-004 | Code retrieval by qualified name | 🔴 CRITICAL | ⬜ | P2-014 | FQN lookup |
+| P6-005 | Hybrid search endpoint | 🟡 HIGH | ⬜ | P4-008 | 70% semantic + 30% keyword |
+
+### 6.2 Search Filters & Ranking
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P6-006 | Filters: entity type, file path, language | 🟡 HIGH | ⬜ | P6-002 | Query parameters |
+| P6-007 | Weighted scoring system | 🟡 HIGH | ⬜ | P6-005 | Configurable weights |
+| P6-008 | Pagination | 🔴 CRITICAL | ⬜ | P6-002 | limit, offset |
+| P6-009 | Search suggestions/autocomplete | 🟢 MEDIUM | ⬜ | P6-002 | Qualified name prefix |
+| P6-010 | Search history | 🟢 MEDIUM | ⬜ | P6-002 | Per-user |
+
+---
+
+## 📅 PHASE 7: Frontend Development
+
+### 7.1 Core UI Components
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-001 | Layout: Header, Sidebar, Footer | 🔴 CRITICAL | ⬜ | P1-002 | Base layout |
+| P7-002 | UI primitives: Button, Input, Modal | 🔴 CRITICAL | ⬜ | P7-001 | Radix UI + Tailwind |
+| P7-003 | Form components (React Hook Form + Zod) | 🔴 CRITICAL | ⬜ | P7-002 | Validation |
+| P7-004 | Toast notifications | 🟡 HIGH | ⬜ | P7-002 | Success, error, info |
+| P7-005 | Loading skeletons | 🟡 HIGH | ⬜ | P7-002 | UX improvement |
+
+### 7.2 Authentication Pages
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-006 | LoginPage | 🔴 CRITICAL | ⬜ | P1-022 | /login route |
+| P7-007 | RegisterPage | 🔴 CRITICAL | ⬜ | P1-023 | /register route |
+| P7-008 | Password reset flow | 🟡 HIGH | ⬜ | P7-006 | Email verification |
+
+### 7.3 Project Management Pages
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-009 | DashboardPage | 🔴 CRITICAL | ⬜ | P1-024 | Project list |
+| P7-010 | ProjectCard component | 🔴 CRITICAL | ⬜ | P7-009 | Status, actions |
+| P7-011 | CreateProjectModal | 🔴 CRITICAL | ⬜ | P7-009 | Name, description |
+| P7-012 | ProjectDetailPage | 🔴 CRITICAL | ⬜ | P7-009 | Project overview |
+| P7-013 | ProjectConfigPage | 🟡 HIGH | ⬜ | P7-012 | System overview wizard |
+| P7-014 | SystemOverviewWizard | 🟡 HIGH | ⬜ | P7-013 | Multi-step form |
+
+### 7.4 Upload & Indexing Pages
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-015 | FileUploader (drag-and-drop) | 🔴 CRITICAL | ⬜ | P7-012 | ZIP upload |
+| P7-016 | GitCloneForm | 🟡 HIGH | ⬜ | P7-012 | Git URL input |
+| P7-017 | IndexingProgressPage | 🔴 CRITICAL | ⬜ | P3-013 | Real-time via WebSocket |
+| P7-018 | StageIndicator (8 stages) | 🔴 CRITICAL | ⬜ | P7-017 | Visual progress |
+| P7-019 | ActivityLog component | 🟡 HIGH | ⬜ | P7-017 | Streaming log |
+| P7-020 | CostEstimate component | 🟡 HIGH | ⬜ | P7-017 | LLM cost preview |
+
+### 7.5 Query & Search Pages
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-021 | QueryPage | 🔴 CRITICAL | ⬜ | P6-001 | Natural language input |
+| P7-022 | SearchBar with suggestions | 🔴 CRITICAL | ⬜ | P6-002 | Autocomplete |
+| P7-023 | SearchResults + ResultCard | 🔴 CRITICAL | ⬜ | P7-022 | Result display |
+| P7-024 | FilterPanel | 🟡 HIGH | ⬜ | P7-023 | Type, language filters |
+| P7-025 | CodeViewer (syntax highlighting) | 🔴 CRITICAL | ⬜ | P7-023 | Monaco or Prism |
+
+### 7.6 Graph Visualization
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-026 | GraphViewer (Cytoscape) | 🟡 HIGH | ⬜ | P7-012 | Interactive graph |
+| P7-027 | NodeDetails panel | 🟡 HIGH | ⬜ | P7-026 | Node properties |
+| P7-028 | RelationshipExplorer | 🟡 HIGH | ⬜ | P7-026 | CALLS, DEFINES, etc. |
+
+---
+
+## 📅 PHASE 8: Testing & Optimization
+
+### 8.1 Backend Testing
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P8-001 | Unit tests: parsers | 🔴 CRITICAL | ⬜ | P2-012 | cargo test |
+| P8-002 | Unit tests: services | 🔴 CRITICAL | ⬜ | P3-001 | Mocking |
+| P8-003 | Integration tests: API endpoints | 🔴 CRITICAL | ⬜ | P6-005 | End-to-end |
+| P8-004 | Performance benchmarks | 🟡 HIGH | ⬜ | P2-015 | Parse 10K files <60s |
+| P8-005 | Multi-language parser tests | 🟡 HIGH | ⬜ | P2-006 | Port from Python tests |
+
+### 8.2 Frontend Testing
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P8-006 | Unit tests (Vitest) | 🟡 HIGH | ⬜ | P7-025 | Component tests |
+| P8-007 | Integration tests | 🟡 HIGH | ⬜ | P7-021 | Hook testing |
+| P8-008 | E2E tests (Cypress) | 🟢 MEDIUM | ⬜ | P7-021 | User flows |
+
+### 8.3 Performance Optimization
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P8-009 | AST cache with disk backing | 🟡 HIGH | ⬜ | P2-016 | **REQ-3** |
+| P8-010 | Model optimization: INT8 quantization | 🟢 MEDIUM | ⬜ | P4-002 | **REQ-11** |
+| P8-011 | Frontend code splitting | 🟡 HIGH | ⬜ | P7-001 | Lazy loading |
+| P8-012 | WebSocket reconnection (exponential backoff) | 🟡 HIGH | ⬜ | P7-017 | Reliability |
+| P8-013 | API response caching | 🟡 HIGH | ⬜ | P6-001 | Redis/memory |
+| P8-014 | Database query optimization | 🟡 HIGH | ⬜ | P6-002 | Indexes, EXPLAIN |
+
+---
+
+## 🐛 ISSUES & BUGS (To Be Added During Development)
+
+| ID | Issue | Priority | Status | Related Task | Notes |
+|----|-------|----------|--------|--------------|-------|
+| - | - | - | - | - | No issues yet |
+
+---
+
+## 💡 ENHANCEMENTS (Future/Nice-to-Have)
+
+| ID | Enhancement | Priority | Status | Notes |
+|----|-------------|----------|--------|-------|
+| E-001 | S3 storage support | 🟢 MEDIUM | ⬜ | Alternative to local |
+| E-002 | OAuth2 login (Google, GitHub) | 🟢 MEDIUM | ⬜ | Social login |
+| E-003 | Team collaboration | 🟢 MEDIUM | ⬜ | Share projects |
+| E-004 | Export/Import projects | 🟢 MEDIUM | ⬜ | Backup/restore |
+| E-005 | Custom LLM models | 🟢 MEDIUM | ⬜ | Ollama support |
+| E-006 | Relationship embeddings | 🟢 MEDIUM | ⬜ | Beyond nodes |
+| E-007 | Code diff visualization | 🟢 MEDIUM | ⬜ | Git integration |
+| E-008 | API documentation (OpenAPI) | 🟡 HIGH | ⬜ | Swagger UI |
+| E-009 | Metrics dashboard | 🟢 MEDIUM | ⬜ | Prometheus/Grafana |
+| E-010 | Multi-language UI | 🟢 LOW | ⬜ | i18n support |
+
+---
+
+## 📖 Legend
+
+**Status**:
+- ⬜ Not Started
+- 🔄 In Progress
+- ✅ Completed
+- ⏸️ Blocked
+- ❌ Cancelled
+
+**Priority**:
+- 🔴 CRITICAL - Must have for MVP
+- 🟡 HIGH - Important for complete experience
+- 🟢 MEDIUM - Nice to have
+
+---
+
+## 🔀 Git Flow
+
+### Branch Naming Convention
+
+```
+feature/<task-id>-<short-description>
+```
+
+**Examples**:
+- `feature/P1-001-setup-rust-backend`
+- `feature/P2-009-definition-processor`
+- `feature/P7-015-file-uploader`
+
+### Workflow Per Task
+
+```bash
+# 1. Start from main
+git checkout main && git pull origin main
+
+# 2. Create feature branch
+git checkout -b feature/P1-001-setup-rust-backend
+
+# 3. Work & commit
+git add .
+git commit -m "P1-001: feat: Setup Actix-web project structure"
+
+# 4. Push & merge when done
+git push origin feature/P1-001-setup-rust-backend
+git checkout main
+git merge feature/P1-001-setup-rust-backend
+git push origin main
+
+# 5. Update BACKLOG.md status to ✅
+```
+
+### Commit Message Format
+
+```
+<task-id>: <type>: <description>
+
+Types: feat | fix | refactor | test | docs | chore
+```
+
+**Examples**:
+```
+P1-001: feat: Setup Actix-web project with Cargo workspace
+P2-009: feat: Implement DefinitionProcessor for functions
+P8-001: test: Add unit tests for parser module
+P1-006: fix: Correct foreign key in MySQL schema
+P5-012: refactor: Extract LLM client to separate module
+```
+
+### When to Commit
+
+- ✅ After completing a logical unit of work
+- ✅ Before switching to a different sub-task
+- ✅ After passing tests
+- ✅ End of work session
+
+### Multi-Task Branch (Optional)
+
+For related tasks that make sense together:
+```bash
+git checkout -b feature/P1-006-to-P1-009-mysql-schema
+```
+
+---
+
+## 📝 Notes
+
+1. **Reference Implementation**: Always check `refer_python_source/` for logic reference
+2. **Specs**: Each task maps to specifications in `docs/specifications/`
+3. **Dependencies**: Complete tasks in order (check Dependencies column)
+4. **Testing**: Write tests immediately after implementation
+5. **Commits**: Small, focused commits for each task
+6. **Git Flow**: One feature branch per task, merge to main when done
+
+---
+
+**Created**: 2025-12-02
+**Maintainer**: Solo Dev + AI Agent

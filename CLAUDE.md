@@ -2,6 +2,105 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+---
+
+## 🎯 QUICK START FOR AI AGENT
+
+### Before Starting Any Task
+
+1. **Check BACKLOG.md** - Find current task status and pick next available task
+2. **Check Dependencies** - Ensure all dependent tasks are completed (✅)
+3. **Read Related Spec** - Each task maps to a spec in `docs/specifications/`
+4. **Reference Python Code** - Logic patterns are in `refer_python_source/`
+
+### Task Workflow
+
+```
+1. Pick task from BACKLOG.md (Priority: 🔴 > 🟡 > 🟢)
+2. Update task status to 🔄 In Progress
+3. Read related specification document
+4. Check refer_python_source/ for reference implementation
+5. Implement with tests
+6. Run tests to verify
+7. Git: Commit & Push (see Git Flow below)
+8. Update task status to ✅ Completed in BACKLOG.md
+```
+
+### Git Flow (Per Task)
+
+```bash
+# 1. Before starting a new task - ensure you're on main and up-to-date
+git checkout main
+git pull origin main
+
+# 2. Create feature branch for the task
+git checkout -b feature/<task-id>-<short-description>
+# Example: git checkout -b feature/P1-001-setup-rust-backend
+
+# 3. Work on the task, commit frequently
+git add .
+git commit -m "<task-id>: <descriptive message>"
+# Example: git commit -m "P1-001: Setup Actix-web project structure"
+
+# 4. When task is complete, push branch
+git push origin feature/<task-id>-<short-description>
+
+# 5. Merge to main (solo dev - direct merge, no PR needed)
+git checkout main
+git merge feature/<task-id>-<short-description>
+git push origin main
+
+# 6. Clean up feature branch (optional)
+git branch -d feature/<task-id>-<short-description>
+git push origin --delete feature/<task-id>-<short-description>
+```
+
+### Commit Message Convention
+
+```
+<task-id>: <type>: <short description>
+
+Types:
+- feat: New feature
+- fix: Bug fix
+- refactor: Code refactoring
+- test: Adding tests
+- docs: Documentation
+- chore: Maintenance tasks
+
+Examples:
+- P1-001: feat: Setup Actix-web project with basic structure
+- P2-009: feat: Implement DefinitionProcessor for functions and classes
+- P8-001: test: Add unit tests for parser module
+- P1-006: fix: Correct MySQL schema foreign key constraint
+```
+
+### Current Project Status
+
+📋 **See [BACKLOG.md](BACKLOG.md) for full task list and progress tracking**
+
+| Phase | Status |
+|-------|--------|
+| Phase 1: Foundation & Infrastructure | 🔴 Not Started |
+| Phase 2: Parser & Indexing Engine | 🔴 Not Started |
+| Phase 3: Project Management & Upload | 🔴 Not Started |
+| Phase 4: Embedding & Vector Search | 🔴 Not Started |
+| Phase 5: LLM Integration & Enrichment | 🔴 Not Started |
+| Phase 6: Query & Search APIs | 🔴 Not Started |
+| Phase 7: Frontend Development | 🔴 Not Started |
+| Phase 8: Testing & Optimization | 🔴 Not Started |
+
+### Critical Requirements (from REQ docs)
+
+| REQ | Target | Related Tasks |
+|-----|--------|---------------|
+| REQ-1: Parallel AST Parsing | <60s for 10K files | P2-015, P2-016 |
+| REQ-4: Smart Real-Time Updates | <500ms updates | P2-020, P2-021 |
+| REQ-5: Batched Embedding | <2s for 1K funcs | P4-003 |
+| REQ-12: FalkorDB Vector Integration | Single DB | P4-006, P4-007 |
+
+---
+
 ## Project Overview
 
 Graph-Code is a multi-language code analysis system that builds knowledge graphs from codebases using Tree-sitter parsers. It provides natural language querying, code editing, and semantic search capabilities through a web application with user management, project management, and source code indexing features.
@@ -631,6 +730,54 @@ Detailed technical specifications for system architecture and implementation:
 
 - **[AST_ISSUES_ANALYSIS.md](docs/specifications/AST_ISSUES_ANALYSIS.md)** - Known AST processing issues and solutions
 - **[EDGE_PROCESSING_ANALYSIS.md](docs/specifications/EDGE_PROCESSING_ANALYSIS.md)** - Edge case handling strategies
+
+---
+
+## 📋 Task Management (BACKLOG)
+
+**📄 Full Backlog: [BACKLOG.md](BACKLOG.md)**
+
+### How to Use BACKLOG.md
+
+1. **Find Next Task**: Look for ⬜ (Not Started) tasks with highest priority (🔴 > 🟡 > 🟢)
+2. **Check Dependencies**: Ensure all tasks in "Dependencies" column are ✅
+3. **Update Status**: Change ⬜ → 🔄 when starting, 🔄 → ✅ when done
+4. **Log Issues**: Add discovered bugs to "ISSUES & BUGS" section
+5. **Add Enhancements**: Future ideas go to "ENHANCEMENTS" section
+
+### Status Legend
+
+| Symbol | Meaning |
+|--------|---------|
+| ⬜ | Not Started |
+| 🔄 | In Progress |
+| ✅ | Completed |
+| ⏸️ | Blocked |
+| ❌ | Cancelled |
+
+### Priority Legend
+
+| Symbol | Meaning |
+|--------|---------|
+| 🔴 CRITICAL | Must have for MVP |
+| 🟡 HIGH | Important for complete experience |
+| 🟢 MEDIUM | Nice to have |
+
+### Recommended Task Order
+
+```
+Phase 1 (Foundation) → Must complete first
+  ↓
+Phase 2 (Parser) → Core engine, reference Python code
+  ↓
+Phase 3 (Project Management) → User-facing features
+  ↓
+Phase 4-5 (AI/ML) → Embedding & LLM integration
+  ↓
+Phase 6-7 (API & Frontend) → Complete user experience
+  ↓
+Phase 8 (Testing) → Polish and optimize
+```
 
 ---
 

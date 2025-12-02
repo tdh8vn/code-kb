@@ -1,0 +1,83 @@
+[package]
+name = "code_graph_rag"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Web Framework
+actix-web = "4.9"
+actix-rt = "2.10"
+actix-cors = "0.7"
+actix-files = "0.6"
+
+# WebSocket
+actix-ws = "0.3"
+
+# Async Runtime
+tokio = { version = "1.41", features = ["full"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Database - MySQL
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "uuid"] }
+
+# Database - Redis
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+
+# Database - FalkorDB (Redis protocol)
+# Using redis crate with custom commands
+
+# Authentication & Security
+jsonwebtoken = "9.3"
+argon2 = "0.5"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+
+# Environment & Config
+dotenv = "0.15"
+config = "0.14"
+
+# Error Handling
+anyhow = "1.0"
+thiserror = "2.0"
+
+# Logging
+log = "0.4"
+env_logger = "0.11"
+
+# Tree-sitter
+tree-sitter = "0.24"
+tree-sitter-python = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-cpp = "0.23"
+tree-sitter-c = "0.23"
+tree-sitter-go = "0.23"
+tree-sitter-rust = "0.23"
+
+# Parallelism
+rayon = "1.10"
+dashmap = "6.1"
+
+# File Processing
+zip = "2.2"
+tar = "0.4"
+flate2 = "1.0"
+git2 = "0.19"
+
+# ONNX Runtime
+ort = { version = "2.0.0-rc.10", features = ["cuda"] }
+
+# HTTP Client
+reqwest = { version = "0.12", features = ["json"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Validation
+validator = { version = "0.18", features = ["derive"] }
+
+[dev-dependencies]
+mockall = "0.13"
