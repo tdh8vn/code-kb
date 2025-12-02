@@ -1,0 +1,143 @@
+/// Authentication API endpoints
+///
+/// This module provides HTTP endpoints for user authentication:
+/// - POST /api/auth/register - User registration
+/// - POST /api/auth/login - User login
+
+use actix_web::{web, HttpResponse, Responder};
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+use crate::models::{CreateUserRequest, LoginRequest};
+use crate::services::AuthService;
+
+// Response structures
+#[derive(Debug, Serialize)]
+pub struct AuthResponse {
+    pub user: crate::models::UserResponse,
+    pub token: String,
+}
+
+/// POST /api/auth/register
+/// Register a new user
+pub async fn register(
+    auth_service: web::Data<AuthService>,
+    request: web::Json<CreateUserRequest>,
+) -> Result<impl Responder, AppError> {
+    let (user, token) = auth_service.register(request.into_inner()).await?;
+
+    Ok(HttpResponse::Created().json(AuthResponse { user, token }))
+}
+
+/// POST /api/auth/login
+/// Login an existing user
+pub async fn login(
+    auth_service: web::Data<AuthService>,
+    request: web::Json<LoginRequest>,
+) -> Result<impl Responder, AppError> {
+    let (user, token) = auth_service.login(request.into_inner()).await?;
+
+    Ok(HttpResponse::Ok().json(AuthResponse { user, token }))
+}
+
+/// GET /api/auth/me
+/// Get current user information (requires authentication)
+pub async fn get_current_user(
+    auth_service: web::Data<AuthService>,
+    user_id: web::ReqData<String>, // Injected by JWT middleware
+) -> Result<impl Responder, AppError> {
+    let user = auth_service.get_user_by_id(&user_id).await?;
+
+    Ok(HttpResponse::Ok().json(user))
+}
+
+/// Configure authentication routes
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/auth")
+            .route("/register", web::post().to(register))
+            .route("/login", web::post().to(login))
+            .route("/me", web::get().to(get_current_user)),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::{test, App};
+    use sqlx::MySqlPool;
+
+    // Note: These tests require a running MySQL database
+    // Run with: cargo test --test auth_api_tests -- --ignored
+
+    async fn create_test_auth_service() -> AuthService {
+        let database_url = std::env::var("TEST_DATABASE_URL")
+            .unwrap_or_else(|_| "mysql://root:password@localhost:3306/graphcode_test".to_string());
+
+        let pool = MySqlPool::connect(&database_url)
+            .await
+            .expect("Failed to connect to test database");
+
+        AuthService::new(pool, "test_secret".to_string(), 24)
+    }
+
+    #[actix_web::test]
+    #[ignore]
+    async fn test_register_endpoint() {
+        let auth_service = create_test_auth_service().await;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(auth_service))
+                .configure(configure),
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri("/auth/register")
+            .set_json(&CreateUserRequest {
+                email: "test@example.com".to_string(),
+                password: "password123".to_string(),
+            })
+            .to_request();
+
+        let resp = test::call_service(&app, req).await;
+        assert!(resp.status().is_success());
+    }
+
+    #[actix_web::test]
+    #[ignore]
+    async fn test_login_endpoint() {
+        let auth_service = create_test_auth_service().await;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(auth_service))
+                .configure(configure),
+        )
+        .await;
+
+        // First register a user
+        let register_req = test::TestRequest::post()
+            .uri("/auth/register")
+            .set_json(&CreateUserRequest {
+                email: "login_test@example.com".to_string(),
+                password: "password123".to_string(),
+            })
+            .to_request();
+
+        test::call_service(&app, register_req).await;
+
+        // Then try to login
+        let login_req = test::TestRequest::post()
+            .uri("/auth/login")
+            .set_json(&LoginRequest {
+                email: "login_test@example.com".to_string(),
+                password: "password123".to_string(),
+            })
+            .to_request();
+
+        let resp = test::call_service(&app, login_req).await;
+        assert!(resp.status().is_success());
+    }
+}
