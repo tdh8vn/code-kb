@@ -10,7 +10,7 @@
 
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
-| Phase 1: Foundation | 🔄 In Progress | 16% | 4/25 |
+| Phase 1: Foundation | 🔄 In Progress | 36% | 9/25 |
 | Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
@@ -18,7 +18,7 @@
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **3%** | **4/144** |
+| **Total** | 🔄 In Progress | **6%** | **9/144** |
 
 ---
 
@@ -58,12 +58,12 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P1-006 | MySQL schema: users table | 🔴 CRITICAL | ⬜ | P1-003 | See DATABASE_SCHEMA_SPEC.md |
-| P1-007 | MySQL schema: projects table | 🔴 CRITICAL | ⬜ | P1-006 | Includes user_id FK |
-| P1-008 | MySQL schema: project_configs table | 🔴 CRITICAL | ⬜ | P1-007 | JSON for system_overview |
-| P1-009 | MySQL schema: indexing_jobs table | 🔴 CRITICAL | ⬜ | P1-007 | Status tracking |
-| P1-010 | MySQL schema: api_keys table | 🟡 HIGH | ⬜ | P1-006 | For API authentication |
-| P1-011 | Diesel ORM setup & migrations | 🔴 CRITICAL | ⬜ | P1-006 | diesel migration run |
+| P1-006 | MySQL schema: users table | 🔴 CRITICAL | ✅ | P1-003 | Created migrations/001_create_users_table.sql |
+| P1-007 | MySQL schema: projects table | 🔴 CRITICAL | ✅ | P1-006 | Created migrations/002_create_projects_table.sql |
+| P1-008 | MySQL schema: project_configs table | 🔴 CRITICAL | ✅ | P1-007 | Created migrations/003_create_project_configs_table.sql |
+| P1-009 | MySQL schema: indexing_jobs table | 🔴 CRITICAL | ✅ | P1-007 | Created migrations/004_create_indexing_jobs_table.sql |
+| P1-010 | MySQL schema: api_keys table | 🟡 HIGH | ✅ | P1-006 | Created migrations/005_create_api_keys_table.sql |
+| P1-011 | SQLx models & database connections | 🔴 CRITICAL | ✅ | P1-006 | Models in src/models/, DB in src/db/ |
 | P1-012 | FalkorDB graph schema: Node types | 🔴 CRITICAL | ⬜ | P1-003 | 15 node types |
 | P1-013 | FalkorDB graph schema: Relationships | 🔴 CRITICAL | ⬜ | P1-012 | CALLS, DEFINES, etc. |
 | P1-014 | FalkorDB vector index setup (HNSW, 768-dim) | 🟡 HIGH | ⬜ | P1-012 | REQ-12 |
