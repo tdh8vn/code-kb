@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-02
+**Last Updated**: 2025-12-03
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Planning → Implementation
 
@@ -10,7 +10,7 @@
 
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
-| Phase 1: Foundation | ✅ **COMPLETE** | **100%** | **25/25** |
+| Phase 1: Foundation | ✅ **COMPLETE** | **100%** | **27/27** |
 | Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
@@ -18,7 +18,7 @@
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **17%** | **25/144** |
+| **Total** | 🔄 In Progress | **18%** | **27/146** |
 
 ---
 
@@ -83,6 +83,8 @@
 | P1-023 | Frontend: Register form component | 🔴 CRITICAL | ✅ | P1-021 | components/auth/RegisterForm.tsx with password validation |
 | P1-024 | Frontend: ProtectedRoute component | 🔴 CRITICAL | ✅ | P1-021 | components/auth/ProtectedRoute.tsx |
 | P1-025 | Rate limiting middleware | 🟡 HIGH | ✅ | P1-018 | services/rate_limiter_service.rs + api/middleware.rs |
+| P1-026 | E2E test infrastructure (Playwright) | 🟡 HIGH | ✅ | P1-002 | playwright.config.ts + e2e/ folder |
+| P1-027 | E2E authentication tests (26 tests) | 🟡 HIGH | ✅ | P1-026 | auth-flow.spec.ts (16 UI) + api-integration.spec.ts (10 API) |
 
 ---
 
@@ -354,7 +356,8 @@
 
 | ID | Issue | Priority | Status | Related Task | Notes |
 |----|-------|----------|--------|--------------|-------|
-| - | - | - | - | - | No issues yet |
+| BUG-001 | Docker build fails on Windows (missing .dockerignore) | 🟡 HIGH | ⬜ | P1-001 | Error: `file not found or excluded by .dockerignore` - Need to create `backend/.dockerignore` with `target/`, `Cargo.lock`, `.git/` |
+| BUG-002 | Rust nightly "never type fallback" warnings | 🟢 MEDIUM | ✅ | P1-001 | Fixed with `[lints.rust] dependency_on_unit_never_type_fallback = "allow"` in Cargo.toml |
 
 ---
 

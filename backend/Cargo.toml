@@ -3,6 +3,9 @@ name = "code_graph_rag"
 version = "0.1.0"
 edition = "2021"
 
+[lints.rust]
+dependency_on_unit_never_type_fallback = "allow"
+
 [dependencies]
 # Web Framework
 actix-web = "4.9"
@@ -68,8 +71,9 @@ tar = "0.4"
 flate2 = "1.0"
 git2 = "0.19"
 
-# ONNX Runtime
-ort = { version = "2.0.0-rc.10", features = ["cuda"] }
+# ONNX Runtime (Phase 4 - Embedding generation)
+# Disabled for Phase 1 - will enable in Phase 4
+# ort = { version = "2.0.0-rc.10", features = ["download-binaries"] }
 
 # HTTP Client
 reqwest = { version = "0.12", features = ["json"] }
