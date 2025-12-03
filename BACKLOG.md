@@ -10,15 +10,16 @@
 
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
+| Phase 0: Preparation | 🔴 Not Started | 0% | 0/4 |
 | Phase 1: Foundation | ✅ **COMPLETE** | **100%** | **27/27** |
-| Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/22 |
+| Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/25 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **18%** | **27/146** |
+| **Total** | 🔄 In Progress | **17%** | **27/153** |
 
 ---
 
@@ -39,6 +40,32 @@
 | REQ-11: Model Optimization | 🔧 MEDIUM | P8-009 | ⬜ |
 | REQ-12: FalkorDB Vector Integration | ⚡ CRITICAL | P4-006, P4-007 | ⬜ |
 | REQ-13: LLM-Based Data Enrichment | 📊 HIGH | P5-005 to P5-011 | ⬜ |
+| REQ-14: Generic Type Tracking | ⚡ CRITICAL | P2-013-A | ⬜ |
+| REQ-15: Method Reference Support | 📊 HIGH | P2-013-B | ⬜ |
+| REQ-16: Callback Body Call Tracking | ⚡ CRITICAL | P2-013-C | ⬜ |
+
+---
+
+## 📅 PHASE 0: Preparation (Before Phase 2)
+
+**Purpose**: Create essential Rust-specific specifications and test infrastructure before starting Phase 2 implementation.
+
+**Duration**: 3 days
+
+**Prerequisites**: Phase 1 complete ✅
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P2-000 | Create ERROR_HANDLING_SPEC.md | 🔴 CRITICAL | ✅ | Phase 1 | Define Rust error types hierarchy (ParserError, IndexingError, CodeAnalysisError) |
+| P2-000-A | Create ASYNC_SYNC_INTEGRATION.md | 🔴 CRITICAL | ✅ | Phase 1 | Document spawn_blocking patterns for CPU-intensive parsing |
+| P2-000-B | Create AST_CACHE_DESIGN.md | 🔴 CRITICAL | ✅ | Phase 1 | LRU cache design with DashMap and memory estimation |
+| P2-000-C | Setup test framework & fixtures | 🔴 CRITICAL | ⬜ | Phase 1 | Add criterion, tempfile to Cargo.toml; create test structure |
+
+**Deliverables**:
+- ✅ 3 new specification files with complete Rust implementations
+- ⬜ Test framework configured (criterion for benchmarks, tempfile for integration tests)
+- ⬜ Test directory structure created (unit/, integration/, benchmarks/, fixtures/)
+- ⬜ Test fixtures for multiple languages (Java, Python, JavaScript samples)
 
 ---
 
@@ -112,6 +139,9 @@
 | P2-011 | StructureProcessor | 🔴 CRITICAL | ⬜ | P2-008 | Packages, folders |
 | P2-012 | CallProcessor | 🔴 CRITICAL | ⬜ | P2-009, P2-010 | CALLS relationships |
 | P2-013 | TypeInferenceEngine | 🟡 HIGH | ⬜ | P2-012 | Cross-language |
+| P2-013-A | Generic Type Tracker (REQ-14) | 🔴 CRITICAL | ⬜ | P2-013 | Track List<User>, Map<K,V> type parameters |
+| P2-013-B | Method Reference Support (REQ-15) | 🟡 HIGH | ⬜ | P2-012, P2-013 | Java 8+ Class::method resolution |
+| P2-013-C | Callback Body Call Tracking (REQ-16) | 🔴 CRITICAL | ⬜ | P2-012 | Track calls inside lambdas/arrows |
 
 ### 2.3 Graph Indexing (REQ-1, REQ-2)
 

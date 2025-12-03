@@ -3650,6 +3650,331 @@ class RecoveryStrategies:
 
 ---
 
+## 🦀 RUST IMPLEMENTATION SPECIFICS
+
+### Error Handling & Recovery (Rust Implementation)
+
+See [ERROR_HANDLING_SPEC.md](ERROR_HANDLING_SPEC.md) for complete error type hierarchy.
+
+#### Error Types Summary
+
+The Rust implementation uses a hierarchical error type system with `thiserror` for rich error context:
+
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum CodeAnalysisError {
+    #[error("Parser error: {0}")]
+    Parser(#[from] ParserError),
+
+    #[error("Indexing error: {0}")]
+    Indexing(#[from] IndexingError),
+
+    #[error("Configuration error: {0}")]
+    Config(#[from] config::ConfigError),
+
+    #[error("Internal error: {0}")]
+    Internal(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ParserError {
+    #[error("IO error reading file {path}: {source}")]
+    Io { path: PathBuf, #[source] source: std::io::Error },
+
+    #[error("Parse failed for {file}: {reason}")]
+    ParseFailed {
+        file: PathBuf,
+        reason: String,
+        line: Option<usize>,
+        column: Option<usize>,
+    },
+
+    #[error("Unsupported language: {0}")]
+    UnsupportedLanguage(String),
+
+    #[error("Encoding error in {file}: {reason}")]
+    EncodingError {
+        file: PathBuf,
+        reason: String,
+        detected_encoding: Option<String>,
+    },
+}
+```
+
+#### Recovery Strategies
+
+**1. Partial Parse Recovery**: Extract valid subtrees when parsing fails
+
+```rust
+pub enum ParseResult {
+    Success(Tree),
+    Partial {
+        tree: Tree,
+        valid_nodes: Vec<Node<'static>>,
+        errors: Vec<ParseError>,
+    },
+    Failed(ParserError),
+}
+
+pub fn parse_with_recovery(&self, path: &Path) -> ParseResult {
+    match self.parse_file(path) {
+        Ok(tree) if !tree.root_node().has_error() => {
+            ParseResult::Success(tree)
+        }
+        Ok(tree) => {
+            let valid_nodes = self.extract_valid_subtrees(&tree.root_node());
+            let errors = self.extract_parse_errors(&tree.root_node());
+            ParseResult::Partial { tree, valid_nodes, errors }
+        }
+        Err(e) => ParseResult::Failed(e),
+    }
+}
+```
+
+**2. Type Inference Fallback**: Use heuristics when exact inference fails
+
+```rust
+pub struct TypeInferenceResult {
+    pub inferred_type: String,
+    pub confidence: f32,  // 0.0 to 1.0
+    pub method: InferenceMethod,
+}
+
+pub enum InferenceMethod {
+    Exact,           // From type annotation
+    FlowAnalysis,    // From data flow analysis
+    Heuristic,       // From naming conventions
+    Unknown,         // No information available
+}
+```
+
+**3. Best-Effort Call Resolution**: Skip unresolved calls but log warnings
+
+```rust
+pub fn resolve_calls_in_function(
+    &self,
+    function_node: &Node,
+    caller_qn: &str,
+) -> Vec<CallRelationship> {
+    let mut relationships = Vec::new();
+
+    for call in self.find_call_expressions(function_node) {
+        match self.resolve_call(&call, caller_qn) {
+            Ok(rel) => relationships.push(rel),
+            Err(e) => {
+                log::warn!("Failed to resolve call in {}: {}", caller_qn, e);
+                // Create partial relationship with marker
+                relationships.push(CallRelationship {
+                    caller: caller_qn.to_string(),
+                    callee: format!("UNRESOLVED:{}", self.get_call_text(&call)),
+                    call_type: CallType::Unresolved,
+                    confidence: 0.0,
+                });
+            }
+        }
+    }
+
+    relationships
+}
+```
+
+### Async/Sync Integration
+
+See [ASYNC_SYNC_INTEGRATION.md](ASYNC_SYNC_INTEGRATION.md) for detailed patterns.
+
+#### Problem Statement
+
+The Rust backend uses Actix-web (async Tokio runtime), but Tree-sitter parsing is synchronous and CPU-intensive. We use `tokio::task::spawn_blocking` to integrate sync parsing without blocking the async runtime.
+
+#### Key Pattern: spawn_blocking for CPU-Intensive Work
+
+```rust
+use tokio::task;
+use std::sync::Arc;
+
+pub struct AsyncParser {
+    parser_pool: Arc<ParserPool>,
+}
+
+impl AsyncParser {
+    pub async fn parse_file(&self, path: PathBuf) -> Result<Tree, ParserError> {
+        // 1. Read file asynchronously (I/O-bound)
+        let source = tokio::fs::read(&path).await
+            .map_err(|e| ParserError::Io { path: path.clone(), source: e })?;
+
+        // 2. Detect language (fast, stays in async context)
+        let language = self.detect_language(&path)?;
+
+        // 3. Clone Arc for move into blocking task
+        let parser_pool = Arc::clone(&self.parser_pool);
+
+        // 4. Run sync parsing in dedicated thread pool
+        task::spawn_blocking(move || {
+            let mut parser = parser_pool.get_parser(&language)?;
+            parser.parse(&source, None)
+                .ok_or_else(|| ParserError::ParseFailed {
+                    file: path,
+                    reason: "Parser returned None".into(),
+                    line: None,
+                    column: None,
+                })
+        })
+        .await  // Wait for blocking task
+        .map_err(|e| ParserError::Internal(format!("Task panicked: {}", e)))?
+    }
+}
+```
+
+#### Parallel File Processing
+
+```rust
+use futures_util::stream::{self, StreamExt};
+
+pub async fn parse_files_parallel(
+    &self,
+    files: Vec<PathBuf>,
+) -> Vec<Result<Tree, ParserError>> {
+    stream::iter(files)
+        .map(|file| self.parse_file(file))
+        .buffer_unordered(num_cpus::get())  // Concurrent limit
+        .collect()
+        .await
+}
+```
+
+#### When to Use What
+
+| Operation | Pattern | Reason |
+|-----------|---------|--------|
+| File I/O | `tokio::fs` | Async I/O efficient |
+| Tree-sitter parse | `spawn_blocking` | CPU-bound, 10-100ms |
+| AST traversal | `spawn_blocking` if >10ms | CPU-bound |
+| Type inference | `spawn_blocking` | CPU-intensive |
+| Database query (sqlx) | `async` | I/O-bound, has async driver |
+| FalkorDB ingestion | `spawn_blocking` | Batch serialization is CPU-bound |
+
+#### Thread Pool Configuration
+
+```rust
+// In main.rs
+tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(num_cpus::get())         // Async workers
+    .max_blocking_threads(num_cpus::get() * 2)  // Blocking pool
+    .build()
+    .unwrap()
+```
+
+### AST Caching Architecture
+
+See [AST_CACHE_DESIGN.md](AST_CACHE_DESIGN.md) for complete design.
+
+#### LRU Cache with DashMap
+
+The AST cache stores parsed trees to avoid redundant parsing during multi-pass processing:
+
+```rust
+use dashmap::DashMap;
+use parking_lot::Mutex;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+pub struct LruAstCache {
+    /// Main cache storage (thread-safe concurrent hash map)
+    cache: Arc<DashMap<PathBuf, CacheEntry>>,
+
+    /// Access time tracking for LRU eviction
+    access_times: Arc<Mutex<BTreeMap<i64, PathBuf>>>,
+
+    /// Current memory usage (atomic for thread-safe updates)
+    current_memory: Arc<AtomicUsize>,
+
+    /// Configuration
+    config: CacheConfig,
+}
+
+#[derive(Clone)]
+pub struct CacheEntry {
+    pub tree: Tree,
+    pub language: String,
+    pub file_path: PathBuf,
+    pub file_mtime: i64,
+    pub cached_at: i64,
+    pub estimated_size: usize,
+    pub node_count: usize,
+    pub access_count: AtomicUsize,
+    pub last_access: AtomicI64,
+}
+```
+
+#### Memory Estimation
+
+Accurate memory tracking is critical for proper cache management:
+
+```rust
+fn estimate_tree_size(&self, node_count: usize, source_size: usize) -> usize {
+    // Components:
+    // 1. Node structs: ~250 bytes per node (conservative)
+    // 2. Source text: stored once in Tree
+    // 3. String interning overhead: ~20% of node memory
+    // 4. Tree metadata: ~1KB fixed cost
+
+    let node_memory = node_count * 250;
+    let source_memory = source_size;
+    let interning_overhead = (node_memory as f64 * 0.2) as usize;
+    let tree_overhead = 1024;
+
+    node_memory + source_memory + interning_overhead + tree_overhead
+}
+```
+
+#### Staleness Detection
+
+```rust
+pub fn get(&self, path: &Path) -> Option<CacheEntry> {
+    let entry = self.cache.get(path)?;
+
+    // Check if file modified since caching
+    if self.is_stale(&entry) {
+        drop(entry);
+        self.invalidate(path);
+        return None;
+    }
+
+    // Update access tracking
+    let now = chrono::Utc::now().timestamp();
+    entry.access_count.fetch_add(1, Ordering::Relaxed);
+    entry.last_access.store(now, Ordering::Relaxed);
+
+    Some(entry.clone())
+}
+
+fn is_stale(&self, entry: &CacheEntry) -> bool {
+    let current_mtime = std::fs::metadata(&entry.file_path)
+        .and_then(|m| m.modified())
+        .map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64)
+        .unwrap_or(0);
+
+    current_mtime != entry.file_mtime
+}
+```
+
+#### Performance Characteristics
+
+| Operation | Time Complexity | Notes |
+|-----------|----------------|-------|
+| `get()` | O(1) average | DashMap lookup + atomic updates |
+| `put()` | O(1) average | DashMap insert + BTreeMap O(log n) |
+| `evict_lru_batch()` | O(k log n) | k = batch size, n = entries |
+| `is_stale()` | O(1) | File metadata check |
+
+**Expected Performance**:
+- Cache hit: <1μs
+- Cache miss: 10-100ms (parse file)
+- Hit rate: >80% during multi-pass processing
+
+---
+
 ## 📊 DATA STRUCTURES
 
 ### Core Data Types

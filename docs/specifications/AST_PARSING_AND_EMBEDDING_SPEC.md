@@ -469,6 +469,443 @@ Methods (35+ fields):
 
 See [DATA_ENRICHMENT_SPEC.md](DATA_ENRICHMENT_SPEC.md) for complete specification.
 
+### REQ-14: Generic Type Tracking [CRITICAL]
+
+**Current Issue**: Generic types not tracked - Java `List<User>`, C++ templates, TypeScript generics all treated as untyped
+
+**Impact**: High - Affects 40%+ of modern Java/TypeScript codebases using generic collections
+
+**Requirements**:
+- ✅ **REQ-14.1**: Track type parameters in variable declarations (`List<User> users`)
+- ✅ **REQ-14.2**: Resolve generic method return types (`list.get(0)` → `User`)
+- ✅ **REQ-14.3**: Support nested generics (`Map<String, List<User>>`)
+- ✅ **REQ-14.4**: Handle type parameter substitution in method calls
+- ✅ **REQ-14.5**: Support wildcard/bounded types (`? extends Number`, `? super String`)
+
+**Success Criteria**: 90%+ accuracy for generic method call resolution
+
+**Rust Implementation**:
+
+```rust
+pub struct GenericTypeTracker {
+    /// Variable name → Type with parameters
+    /// "users" → GenericType { base: "List", params: ["User"] }
+    var_types: HashMap<String, GenericType>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GenericType {
+    pub base_type: String,           // "List", "Map", "Optional"
+    pub type_params: Vec<String>,    // ["User"], ["String", "List<User>"]
+}
+
+impl GenericTypeTracker {
+    pub fn track_declaration(&mut self, var_name: &str, type_expr: &Node, source: &[u8]) {
+        // Parse: List<User> users = ...
+        let generic_type = self.parse_generic_type(type_expr, source);
+        self.var_types.insert(var_name.to_string(), generic_type);
+    }
+
+    pub fn resolve_method_return_type(
+        &self,
+        object_type: &GenericType,
+        method_name: &str,
+    ) -> Option<String> {
+        // List<User>.get(0) → User
+        // Map<String,User>.get("key") → User
+        // Optional<User>.orElse(null) → User
+
+        match (object_type.base_type.as_str(), method_name) {
+            ("List" | "ArrayList" | "LinkedList", "get") => {
+                Some(object_type.type_params.get(0)?.clone())
+            }
+            ("Map" | "HashMap" | "TreeMap", "get") => {
+                Some(object_type.type_params.get(1)?.clone())
+            }
+            ("Optional", "orElse" | "orElseGet" | "get") => {
+                Some(object_type.type_params.get(0)?.clone())
+            }
+            ("Stream", "findFirst" | "findAny") => {
+                // Returns Optional<T>
+                Some(format!("Optional<{}>", object_type.type_params.get(0)?))
+            }
+            _ => None,
+        }
+    }
+
+    fn parse_generic_type(&self, type_node: &Node, source: &[u8]) -> GenericType {
+        // Parse AST node like:
+        // generic_type
+        //   name: "List"
+        //   type_arguments: ["User"]
+
+        let base_type = type_node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(source).ok())
+            .unwrap_or("Unknown")
+            .to_string();
+
+        let type_params = type_node
+            .child_by_field_name("type_arguments")
+            .map(|args| {
+                args.children(&mut args.walk())
+                    .filter(|c| c.kind() == "type_identifier" || c.kind() == "generic_type")
+                    .filter_map(|c| c.utf8_text(source).ok())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        GenericType {
+            base_type,
+            type_params,
+        }
+    }
+}
+```
+
+**Test Cases**:
+
+```java
+// Test 1: Simple generic
+List<User> users = new ArrayList<>();
+User user = users.get(0);
+// Should resolve: users.get(0) → User
+
+// Test 2: Nested generic
+Map<String, List<User>> userGroups = new HashMap<>();
+List<User> admins = userGroups.get("admin");
+User admin = admins.get(0);
+// Should resolve:
+//   userGroups.get("admin") → List<User>
+//   admins.get(0) → User
+
+// Test 3: Method chaining with generics
+Optional<User> result = userRepository.findAll()  // List<User>
+    .stream()                                     // Stream<User>
+    .filter(u -> u.isActive())                    // Stream<User>
+    .findFirst();                                 // Optional<User>
+User user = result.orElse(null);                  // User
+```
+
+**Coverage Matrix**:
+
+| Language | Support | Example | Priority |
+|----------|---------|---------|----------|
+| Java | ✅ Full | `List<User>`, `Map<K,V>` | CRITICAL |
+| TypeScript | ✅ Full | `Array<User>`, `Map<K,V>` | CRITICAL |
+| C++ | ⚠️ Partial | `vector<User>` | HIGH |
+| Go | ❌ N/A | No generics (until Go 1.18) | LOW |
+| Rust | ⚠️ Partial | `Vec<User>`, `Option<T>` | MEDIUM |
+
+### REQ-15: Method Reference Support [HIGH]
+
+**Current Issue**: Java 8+ method references (::) not tracked as function calls
+
+**Impact**: Medium - Affects 15-20% of modern Java codebases using functional programming
+
+**Requirements**:
+- ✅ **REQ-15.1**: Detect method reference syntax (::)
+- ✅ **REQ-15.2**: Resolve static method references (`Class::staticMethod`)
+- ✅ **REQ-15.3**: Resolve instance method references (`instance::method`)
+- ✅ **REQ-15.4**: Resolve constructor references (`User::new`)
+- ✅ **REQ-15.5**: Create CALLS relationships for all method references
+
+**Success Criteria**: 95%+ method references resolved to correct qualified names
+
+**Rust Implementation**:
+
+```rust
+impl CallProcessor {
+    pub fn process_method_reference(
+        &self,
+        ref_node: &Node,
+        caller_qn: &str,
+        source: &[u8],
+    ) -> Result<CallRelationship, IndexingError> {
+        // Tree-sitter AST for Java method reference:
+        // method_reference
+        //   object: identifier "System.out"
+        //   operator: "::"
+        //   name: identifier "println"
+
+        let object = ref_node.child_by_field_name("object")
+            .ok_or_else(|| IndexingError::MethodReferenceError {
+                reference: "Missing object".into(),
+                reason: "No object in method reference".into(),
+            })?;
+
+        let method = ref_node.child_by_field_name("name")
+            .ok_or_else(|| IndexingError::MethodReferenceError {
+                reference: "Missing method".into(),
+                reason: "No method name in reference".into(),
+            })?;
+
+        let object_text = object.utf8_text(source)?;
+        let method_text = method.utf8_text(source)?;
+
+        // Resolve object to qualified name
+        let object_qn = if self.is_type_name(object_text) {
+            // Static reference: Class::method
+            self.resolve_type_name(object_text, caller_qn)?
+        } else {
+            // Instance reference: variable::method
+            self.type_inference.infer_variable_type(object_text, caller_qn)?
+        };
+
+        // Build method qualified name
+        let method_qn = if method_text == "new" {
+            // Constructor reference: User::new
+            format!("{}.<init>", object_qn)
+        } else {
+            // Regular method: Class::method
+            format!("{}.{}", object_qn, method_text)
+        };
+
+        Ok(CallRelationship {
+            caller: caller_qn.to_string(),
+            callee: method_qn,
+            call_type: CallType::MethodReference,
+            line: ref_node.start_position().row + 1,
+            confidence: 0.95,
+        })
+    }
+
+    fn is_type_name(&self, text: &str) -> bool {
+        // Type names start with uppercase
+        text.chars().next().map_or(false, |c| c.is_uppercase())
+    }
+}
+```
+
+**Test Cases**:
+
+```java
+// Test 1: Static method reference
+List<String> names = Arrays.asList("Alice", "Bob");
+names.forEach(System.out::println);
+// Should create: CALLS from current_method → System.out.println
+
+// Test 2: Instance method reference
+List<User> users = getUsers();
+List<String> names = users.stream()
+    .map(User::getName)
+    .collect(Collectors.toList());
+// Should create: CALLS from current_method → User.getName
+
+// Test 3: Constructor reference
+List<Integer> ids = Arrays.asList(1, 2, 3);
+List<User> users = ids.stream()
+    .map(User::new)
+    .collect(Collectors.toList());
+// Should create: CALLS from current_method → User.<init>
+
+// Test 4: Bound method reference
+Logger logger = Logger.getLogger("App");
+Runnable task = logger::info;
+// Should create: CALLS from current_method → Logger.info
+```
+
+**Tree-sitter AST Pattern (Java)**:
+
+```
+method_reference
+├── object: identifier "User"
+├── operator: "::"
+└── name: identifier "getName"
+```
+
+### REQ-16: Callback Body Call Tracking [CRITICAL]
+
+**Current Issue**: Calls inside lambda/callback bodies not tracked - major gap in JavaScript/TypeScript/Java call graphs
+
+**Impact**: Very High - Affects 50%+ of JavaScript/TypeScript code using callbacks, promises, async/await
+
+**Requirements**:
+- ✅ **REQ-16.1**: Detect lambda expressions (Java, JS arrow functions, Python lambdas)
+- ✅ **REQ-16.2**: Extract call expressions from callback bodies
+- ✅ **REQ-16.3**: Resolve calls with proper context (capture variables)
+- ✅ **REQ-16.4**: Handle nested callbacks (callback hell)
+- ✅ **REQ-16.5**: Track async callbacks and promises
+- ✅ **REQ-16.6**: Create CALLS relationships with `called_from_callback` flag
+
+**Success Criteria**: 85%+ of callback body calls tracked
+
+**Rust Implementation**:
+
+```rust
+impl CallProcessor {
+    pub fn process_callback_calls(
+        &self,
+        callback_node: &Node,
+        enclosing_function_qn: &str,
+        source: &[u8],
+    ) -> Vec<CallRelationship> {
+        let mut relationships = Vec::new();
+
+        // Find callback body (different node kinds per language)
+        let body = self.find_callback_body(callback_node);
+
+        if let Some(body_node) = body {
+            // Recursively find all call expressions in body
+            let calls = self.find_call_expressions_recursive(&body_node);
+
+            for call in calls {
+                match self.resolve_call(&call, enclosing_function_qn, source) {
+                    Ok(mut rel) => {
+                        // Mark as callback call for graph queries
+                        rel.call_type = CallType::FromCallback;
+                        relationships.push(rel);
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "Failed to resolve callback call in {}: {}",
+                            enclosing_function_qn,
+                            e
+                        );
+                    }
+                }
+            }
+        }
+
+        relationships
+    }
+
+    fn find_callback_body(&self, callback_node: &Node) -> Option<Node> {
+        // Different patterns per language:
+        // Java: lambda_expression → block
+        // JavaScript: arrow_function → statement_block
+        // Python: lambda → expression
+
+        match callback_node.kind() {
+            "lambda_expression" => callback_node.child_by_field_name("body"),
+            "arrow_function" => callback_node.child_by_field_name("body"),
+            "function_expression" => callback_node.child_by_field_name("body"),
+            "lambda" => {
+                // Python lambda: single expression, no block
+                callback_node.named_child(0)
+            }
+            _ => None,
+        }
+    }
+
+    fn find_call_expressions_recursive(&self, node: &Node) -> Vec<Node> {
+        let mut calls = Vec::new();
+        let mut cursor = node.walk();
+
+        for child in node.children(&mut cursor) {
+            if child.kind() == "call_expression"
+                || child.kind() == "method_invocation"
+                || child.kind() == "function_call" {
+                calls.push(child);
+            }
+
+            // Recurse into nested structures
+            calls.extend(self.find_call_expressions_recursive(&child));
+        }
+
+        calls
+    }
+}
+```
+
+**Test Cases**:
+
+```javascript
+// Test 1: Simple arrow function callback
+button.addEventListener('click', (event) => {
+    analytics.trackClick(event);      // ← Should track this call
+    service.logEvent(event);          // ← And this
+});
+// Should create:
+//   CALLS from addEventListener → analytics.trackClick
+//   CALLS from addEventListener → service.logEvent
+
+// Test 2: Nested callbacks (callback hell)
+fetchUser((user) => {
+    processUser(user, (result) => {
+        saveResult(result);           // ← Track nested callback call
+    });
+});
+// Should create:
+//   CALLS from fetchUser → processUser
+//   CALLS from processUser → saveResult
+
+// Test 3: Promise chains
+fetch('/api/users')
+    .then(response => response.json())    // ← Track response.json()
+    .then(data => saveData(data))         // ← Track saveData()
+    .catch(error => logError(error));     // ← Track logError()
+
+// Test 4: Java lambda with multiple calls
+users.stream()
+    .filter(u -> {
+        return u.getAge() > 18           // ← Track u.getAge()
+            && u.isActive();             // ← Track u.isActive()
+    })
+    .map(u -> u.getName())               // ← Track u.getName()
+    .forEach(name -> logger.log(name));   // ← Track logger.log()
+```
+
+**Tree-sitter AST Pattern (JavaScript)**:
+
+```
+arrow_function
+├── parameters: formal_parameters
+│   └── identifier "event"
+└── body: statement_block
+    ├── expression_statement
+    │   └── call_expression
+    │       └── member_expression
+    │           ├── object: "analytics"
+    │           └── property: "trackClick"
+    └── expression_statement
+        └── call_expression
+            └── member_expression
+                ├── object: "service"
+                └── property: "logEvent"
+```
+
+**Coverage Matrix**:
+
+| Language | Arrow Functions | Function Expressions | Lambdas | Async Callbacks |
+|----------|----------------|---------------------|---------|----------------|
+| JavaScript | ✅ Full | ✅ Full | N/A | ✅ Full |
+| TypeScript | ✅ Full | ✅ Full | N/A | ✅ Full |
+| Java | ✅ Full (Java 8+) | N/A | ✅ Full | ⚠️ Partial |
+| Python | N/A | ✅ Full (def) | ⚠️ Partial | ⚠️ Partial |
+| Go | N/A | ✅ Full | N/A | ✅ Full |
+
+**Performance Impact**:
+
+- Adds ~10-15% parsing time (recursive traversal of callbacks)
+- Increases graph edges by 20-30% (more CALLS relationships)
+- Critical for accurate call graph in modern codebases
+
+**Integration with Existing System**:
+
+```rust
+// In DefinitionProcessor, after processing function body:
+pub fn process_function_definition(&self, func_node: &Node) -> Result<FunctionInfo> {
+    // ... existing definition processing ...
+
+    // NEW: Process callbacks in function body
+    let callback_nodes = self.find_callbacks_in_function(func_node);
+    for callback in callback_nodes {
+        let callback_calls = self.call_processor.process_callback_calls(
+            &callback,
+            &function_qn,
+            source,
+        );
+
+        // Add to relationship list
+        all_calls.extend(callback_calls);
+    }
+
+    Ok(function_info)
+}
+```
+
 ## Strengths and Weaknesses
 
 ### Step 1: AST Parsing

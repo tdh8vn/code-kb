@@ -86,3 +86,6 @@ validator = { version = "0.18", features = ["derive"] }
 
 [dev-dependencies]
 mockall = "0.13"
+criterion = "0.5"              # Benchmarking framework
+tempfile = "3.8"               # Temporary files/directories for tests
+pretty_assertions = "1.4"      # Better assertion output
