@@ -10,6 +10,7 @@ use crate::error::AppError;
 use crate::models::{CreateUserRequest, LoginRequest, User, UserResponse};
 use crate::utils::{generate_token, hash_password, verify_password};
 
+#[derive(Clone)]
 pub struct AuthService {
     db_pool: MySqlPool,
     jwt_secret: String,

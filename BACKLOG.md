@@ -10,7 +10,7 @@
 
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
-| Phase 1: Foundation | 🔄 In Progress | 36% | 9/25 |
+| Phase 1: Foundation | 🔄 In Progress | 72% | 18/25 |
 | Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
@@ -18,7 +18,7 @@
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **6%** | **9/144** |
+| **Total** | 🔄 In Progress | **13%** | **18/144** |
 
 ---
 
@@ -64,18 +64,18 @@
 | P1-009 | MySQL schema: indexing_jobs table | 🔴 CRITICAL | ✅ | P1-007 | Created migrations/004_create_indexing_jobs_table.sql |
 | P1-010 | MySQL schema: api_keys table | 🟡 HIGH | ✅ | P1-006 | Created migrations/005_create_api_keys_table.sql |
 | P1-011 | SQLx models & database connections | 🔴 CRITICAL | ✅ | P1-006 | Models in src/models/, DB in src/db/ |
-| P1-012 | FalkorDB graph schema: Node types | 🔴 CRITICAL | ⬜ | P1-003 | 15 node types |
-| P1-013 | FalkorDB graph schema: Relationships | 🔴 CRITICAL | ⬜ | P1-012 | CALLS, DEFINES, etc. |
-| P1-014 | FalkorDB vector index setup (HNSW, 768-dim) | 🟡 HIGH | ⬜ | P1-012 | REQ-12 |
+| P1-012 | FalkorDB graph schema: Node types | 🔴 CRITICAL | ✅ | P1-003 | 15 node types in graph_schema.rs |
+| P1-013 | FalkorDB graph schema: Relationships | 🔴 CRITICAL | ✅ | P1-012 | CALLS, DEFINES, etc. |
+| P1-014 | FalkorDB vector index setup (HNSW, 768-dim) | 🟡 HIGH | ✅ | P1-012 | Vector index utilities in graph_schema.rs |
 
 ### 1.3 Authentication System
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P1-015 | User registration endpoint | 🔴 CRITICAL | ⬜ | P1-011 | POST /api/auth/register |
-| P1-016 | Argon2 password hashing | 🔴 CRITICAL | ⬜ | P1-015 | argon2 crate |
-| P1-017 | User login endpoint + JWT generation | 🔴 CRITICAL | ⬜ | P1-015 | jsonwebtoken crate |
-| P1-018 | JWT middleware for protected routes | 🔴 CRITICAL | ⬜ | P1-017 | See BACKEND_ARCHITECTURE_SPEC |
+| P1-015 | User registration endpoint | 🔴 CRITICAL | ✅ | P1-011 | api/auth.rs - POST /api/auth/register |
+| P1-016 | Argon2 password hashing | 🔴 CRITICAL | ✅ | P1-015 | utils/password.rs with argon2 |
+| P1-017 | User login endpoint + JWT generation | 🔴 CRITICAL | ✅ | P1-015 | api/auth.rs - login, utils/jwt.rs |
+| P1-018 | JWT middleware for protected routes | 🔴 CRITICAL | ✅ | P1-017 | api/middleware.rs - JwtAuth middleware |
 | P1-019 | Token refresh mechanism | 🟡 HIGH | ⬜ | P1-018 | refresh_token support |
 | P1-020 | Token blacklist (Redis) | 🟡 HIGH | ⬜ | P1-019, P1-003 | For logout |
 | P1-021 | Frontend: Auth context provider | 🔴 CRITICAL | ⬜ | P1-002 | Zustand store |

@@ -12,36 +12,88 @@ mod error;
 use actix_web::{web, App, HttpServer, middleware};
 use actix_cors::Cors;
 use dotenv::dotenv;
-use std::env;
+
+use crate::config::Config;
+use crate::db::{mysql, redis, falkordb};
+use crate::services::AuthService;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Load environment variables
     dotenv().ok();
-    
+
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
-    
-    // Get configuration from environment
-    let host = env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port = env::var("SERVER_PORT")
-        .unwrap_or_else(|_| "8080".to_string())
-        .parse::<u16>()
-        .expect("SERVER_PORT must be a valid port number");
-    
-    log::info!("Starting Code Graph RAG server at {}:{}", host, port);
-    
+
+    // Load configuration
+    let config = Config::from_env()
+        .expect("Failed to load configuration from environment");
+
+    log::info!("Starting Code Graph RAG server at {}:{}", config.server.host, config.server.port);
+
+    // Initialize MySQL connection pool
+    let database_url = format!(
+        "mysql://{}:{}@{}:{}/{}",
+        config.database.user,
+        config.database.password,
+        config.database.host,
+        config.database.port,
+        config.database.database
+    );
+
+    log::info!("Connecting to MySQL at {}:{}...", config.database.host, config.database.port);
+    let mysql_pool = mysql::create_pool(&database_url)
+        .await
+        .expect("Failed to create MySQL connection pool");
+
+    log::info!("Running database migrations...");
+    mysql::run_migrations(&mysql_pool)
+        .await
+        .expect("Failed to run database migrations");
+
+    // Initialize Redis connection
+    log::info!("Connecting to Redis at {}:{}...", config.redis.host, config.redis.port);
+    let redis_url = format!("redis://{}:{}", config.redis.host, config.redis.port);
+    let redis_client = redis::create_client(&redis_url)
+        .expect("Failed to create Redis client");
+
+    // Initialize FalkorDB connection
+    log::info!("Connecting to FalkorDB at {}:{}...", config.falkordb.host, config.falkordb.port);
+    let falkordb_url = format!("redis://{}:{}", config.falkordb.host, config.falkordb.port);
+    let falkordb_client = falkordb::FalkorDBClient::new(&falkordb_url)
+        .expect("Failed to create FalkorDB client");
+
+    // Create AuthService
+    let jwt_expiration_hours = config.jwt.expiration / 3600; // Convert seconds to hours
+    let auth_service = AuthService::new(
+        mysql_pool.clone(),
+        config.jwt.secret.clone(),
+        jwt_expiration_hours,
+    );
+
+    log::info!("✅ All services initialized successfully");
+    log::info!("🚀 Server starting at http://{}:{}", config.server.host, config.server.port);
+
+    // Clone config for use in closure
+    let server_host = config.server.host.clone();
+    let server_port = config.server.port;
+
     // Start HTTP server
-    HttpServer::new(|| {
+    HttpServer::new(move || {
         let cors = Cors::permissive(); // TODO: Configure CORS properly for production
-        
+
         App::new()
             .wrap(middleware::Logger::default())
             .wrap(cors)
+            .app_data(web::Data::new(auth_service.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
+            .service(
+                web::scope("/api")
+                    .configure(api::auth::configure)
+            )
     })
-    .bind((host, port))?
+    .bind((server_host, server_port))?
     .run()
     .await
 }
