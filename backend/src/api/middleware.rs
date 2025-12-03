@@ -101,6 +101,125 @@ pub fn extract_user_id(req: &ServiceRequest) -> Option<String> {
     req.extensions().get::<String>().cloned()
 }
 
+// ============================================================================
+// RATE LIMITING MIDDLEWARE
+// ============================================================================
+
+use actix_web::error::ErrorTooManyRequests;
+use crate::services::{RateLimiterService, RateLimitConfig};
+
+/// Rate Limiting Middleware
+pub struct RateLimit {
+    rate_limiter: RateLimiterService,
+    config: RateLimitConfig,
+}
+
+impl RateLimit {
+    pub fn new(rate_limiter: RateLimiterService, config: RateLimitConfig) -> Self {
+        RateLimit {
+            rate_limiter,
+            config,
+        }
+    }
+}
+
+impl<S, B> Transform<S, ServiceRequest> for RateLimit
+where
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S::Future: 'static,
+    B: 'static,
+{
+    type Response = ServiceResponse<B>;
+    type Error = Error;
+    type InitError = ();
+    type Transform = RateLimitMiddleware<S>;
+    type Future = Ready<Result<Self::Transform, Self::InitError>>;
+
+    fn new_transform(&self, service: S) -> Self::Future {
+        ready(Ok(RateLimitMiddleware {
+            service: Rc::new(service),
+            rate_limiter: self.rate_limiter.clone(),
+            config: self.config.clone(),
+        }))
+    }
+}
+
+pub struct RateLimitMiddleware<S> {
+    service: Rc<S>,
+    rate_limiter: RateLimiterService,
+    config: RateLimitConfig,
+}
+
+impl<S, B> Service<ServiceRequest> for RateLimitMiddleware<S>
+where
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S::Future: 'static,
+    B: 'static,
+{
+    type Response = ServiceResponse<B>;
+    type Error = Error;
+    type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
+
+    forward_ready!(service);
+
+    fn call(&self, req: ServiceRequest) -> Self::Future {
+        let service = Rc::clone(&self.service);
+        let rate_limiter = self.rate_limiter.clone();
+        let config = self.config.clone();
+
+        Box::pin(async move {
+            // Get client IP address
+            let ip = req
+                .connection_info()
+                .realip_remote_addr()
+                .unwrap_or("unknown")
+                .to_string();
+
+            // Check rate limit by IP
+            match rate_limiter.check_ip_rate_limit(&ip, &config) {
+                Ok((allowed, remaining, reset_time)) => {
+                    if !allowed {
+                        return Err(ErrorTooManyRequests(format!(
+                            "Rate limit exceeded. Try again after {} seconds",
+                            reset_time - std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap()
+                                .as_secs()
+                        )));
+                    }
+
+                    // Add rate limit headers to response
+                    let fut = service.call(req);
+                    let mut res = fut.await?;
+
+                    res.headers_mut().insert(
+                        actix_web::http::header::HeaderName::from_static("x-ratelimit-limit"),
+                        actix_web::http::header::HeaderValue::from_str(&config.max_requests.to_string())
+                            .unwrap(),
+                    );
+                    res.headers_mut().insert(
+                        actix_web::http::header::HeaderName::from_static("x-ratelimit-remaining"),
+                        actix_web::http::header::HeaderValue::from_str(&remaining.to_string())
+                            .unwrap(),
+                    );
+                    res.headers_mut().insert(
+                        actix_web::http::header::HeaderName::from_static("x-ratelimit-reset"),
+                        actix_web::http::header::HeaderValue::from_str(&reset_time.to_string())
+                            .unwrap(),
+                    );
+
+                    Ok(res)
+                }
+                Err(e) => {
+                    log::error!("Rate limit check failed: {}", e);
+                    // On error, allow the request (fail open)
+                    service.call(req).await
+                }
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
