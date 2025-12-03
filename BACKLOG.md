@@ -10,16 +10,15 @@
 
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
-| Phase 0: Preparation | 🔴 Not Started | 0% | 0/4 |
-| Phase 1: Foundation | ✅ **COMPLETE** | **100%** | **27/27** |
-| Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/25 |
+| Phase 1: Foundation | 🔄 In Progress | 56% | 14/25 |
+| Phase 2: Parser & Indexing | 🔴 Not Started | 0% | 0/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **17%** | **27/153** |
+| **Total** | 🔄 In Progress | **10%** | **14/144** |
 
 ---
 
@@ -91,27 +90,25 @@
 | P1-009 | MySQL schema: indexing_jobs table | 🔴 CRITICAL | ✅ | P1-007 | Created migrations/004_create_indexing_jobs_table.sql |
 | P1-010 | MySQL schema: api_keys table | 🟡 HIGH | ✅ | P1-006 | Created migrations/005_create_api_keys_table.sql |
 | P1-011 | SQLx models & database connections | 🔴 CRITICAL | ✅ | P1-006 | Models in src/models/, DB in src/db/ |
-| P1-012 | FalkorDB graph schema: Node types | 🔴 CRITICAL | ✅ | P1-003 | 15 node types in graph_schema.rs |
-| P1-013 | FalkorDB graph schema: Relationships | 🔴 CRITICAL | ✅ | P1-012 | CALLS, DEFINES, etc. |
-| P1-014 | FalkorDB vector index setup (HNSW, 768-dim) | 🟡 HIGH | ✅ | P1-012 | Vector index utilities in graph_schema.rs |
+| P1-012 | FalkorDB graph schema: Node types | 🔴 CRITICAL | ✅ | P1-003 | Created db/graph_schema.rs with 15 node types |
+| P1-013 | FalkorDB graph schema: Relationships | 🔴 CRITICAL | ✅ | P1-012 | Relationship types in graph_schema.rs |
+| P1-014 | FalkorDB vector index setup (HNSW, 768-dim) | 🟡 HIGH | ✅ | P1-012 | Vector index in db/graph_operations.rs |
 
 ### 1.3 Authentication System
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P1-015 | User registration endpoint | 🔴 CRITICAL | ✅ | P1-011 | api/auth.rs - POST /api/auth/register |
-| P1-016 | Argon2 password hashing | 🔴 CRITICAL | ✅ | P1-015 | utils/password.rs with argon2 |
-| P1-017 | User login endpoint + JWT generation | 🔴 CRITICAL | ✅ | P1-015 | api/auth.rs - login, utils/jwt.rs |
-| P1-018 | JWT middleware for protected routes | 🔴 CRITICAL | ✅ | P1-017 | api/middleware.rs - JwtAuth middleware |
-| P1-019 | Token refresh mechanism | 🟡 HIGH | ✅ | P1-018 | POST /api/auth/refresh + refresh_tokens table |
-| P1-020 | Token blacklist (Redis) | 🟡 HIGH | ✅ | P1-019, P1-003 | TokenBlacklistService + POST /api/auth/logout |
-| P1-021 | Frontend: Auth context provider | 🔴 CRITICAL | ✅ | P1-002 | stores/authStore.ts with Zustand |
-| P1-022 | Frontend: Login form component | 🔴 CRITICAL | ✅ | P1-021 | components/auth/LoginForm.tsx (React Hook Form + Zod) |
-| P1-023 | Frontend: Register form component | 🔴 CRITICAL | ✅ | P1-021 | components/auth/RegisterForm.tsx with password validation |
-| P1-024 | Frontend: ProtectedRoute component | 🔴 CRITICAL | ✅ | P1-021 | components/auth/ProtectedRoute.tsx |
-| P1-025 | Rate limiting middleware | 🟡 HIGH | ✅ | P1-018 | services/rate_limiter_service.rs + api/middleware.rs |
-| P1-026 | E2E test infrastructure (Playwright) | 🟡 HIGH | ✅ | P1-002 | playwright.config.ts + e2e/ folder |
-| P1-027 | E2E authentication tests (26 tests) | 🟡 HIGH | ✅ | P1-026 | auth-flow.spec.ts (16 UI) + api-integration.spec.ts (10 API) |
+| P1-015 | User registration endpoint | 🔴 CRITICAL | ✅ | P1-011 | Created api/auth.rs with register endpoint |
+| P1-016 | Argon2 password hashing | 🔴 CRITICAL | ✅ | P1-015 | Created utils/password.rs with Argon2 |
+| P1-017 | User login endpoint + JWT generation | 🔴 CRITICAL | ✅ | P1-015 | Login endpoint + utils/jwt.rs |
+| P1-018 | JWT middleware for protected routes | 🔴 CRITICAL | ✅ | P1-017 | Created api/middleware.rs with JwtAuth |
+| P1-019 | Token refresh mechanism | 🟡 HIGH | ⬜ | P1-018 | refresh_token support |
+| P1-020 | Token blacklist (Redis) | 🟡 HIGH | ⬜ | P1-019, P1-003 | For logout |
+| P1-021 | Frontend: Auth context provider | 🔴 CRITICAL | ⬜ | P1-002 | Zustand store |
+| P1-022 | Frontend: Login form component | 🔴 CRITICAL | ⬜ | P1-021 | React Hook Form + Zod |
+| P1-023 | Frontend: Register form component | 🔴 CRITICAL | ⬜ | P1-021 | Password validation |
+| P1-024 | Frontend: ProtectedRoute component | 🔴 CRITICAL | ⬜ | P1-021 | Redirect to login |
+| P1-025 | Rate limiting middleware | 🟡 HIGH | ⬜ | P1-018 | Redis-based |
 
 ---
 

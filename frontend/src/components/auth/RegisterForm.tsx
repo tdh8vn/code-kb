@@ -15,9 +15,9 @@ const registerSchema = z
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters')
-      .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
-      .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
-      .regex(/[0-9]/, 'Password must contain at least one number'),
+      .regex(/[a-z]/, 'Must contain lowercase letter')
+      .regex(/[A-Z]/, 'Must contain uppercase letter')
+      .regex(/[0-9]/, 'Must contain number'),
     confirmPassword: z.string().min(1, 'Please confirm your password'),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -154,7 +154,7 @@ export function RegisterForm() {
                 : 'bg-blue-600 hover:bg-blue-700'
             }`}
           >
-            {isSubmitting ? 'Creating account...' : 'Create Account'}
+            {isSubmitting ? 'Signing up...' : 'Sign Up'}
           </button>
         </form>
 
@@ -165,7 +165,7 @@ export function RegisterForm() {
             to="/login"
             className="text-blue-600 hover:text-blue-700 font-medium"
           >
-            Login here
+            Sign In
           </Link>
         </div>
       </div>

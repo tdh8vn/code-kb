@@ -115,7 +115,7 @@ export function LoginForm() {
                 : 'bg-blue-600 hover:bg-blue-700'
             }`}
           >
-            {isSubmitting ? 'Logging in...' : 'Login'}
+            {isSubmitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 
@@ -126,7 +126,7 @@ export function LoginForm() {
             to="/register"
             className="text-blue-600 hover:text-blue-700 font-medium"
           >
-            Register here
+            Sign Up
           </Link>
         </div>
       </div>

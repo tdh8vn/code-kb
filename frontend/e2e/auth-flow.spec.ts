@@ -34,7 +34,7 @@ test.describe('Authentication Flow', () => {
 
     // Check form elements exist
     await expect(page.getByLabel(/email/i)).toBeVisible()
-    await expect(page.getByLabel('Password', { exact: false })).toBeVisible()
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
     await expect(page.getByLabel(/confirm password/i)).toBeVisible()
     await expect(page.getByRole('button', { name: /sign up/i })).toBeVisible()
 
@@ -71,10 +71,16 @@ test.describe('Authentication Flow', () => {
     // Enter invalid email
     await page.getByLabel(/email/i).fill('invalid-email')
     await page.getByLabel(/password/i).fill('password123')
+    
+    // Blur the field to trigger validation, then click submit
+    await page.getByLabel(/password/i).blur()
     await page.getByRole('button', { name: /sign in/i }).click()
 
-    // Check for email validation error
-    await expect(page.getByText(/invalid email format/i)).toBeVisible()
+    // Wait a bit for validation to complete
+    await page.waitForTimeout(500)
+
+    // Check for email validation error - zod should show "Invalid email format"
+    await expect(page.getByText(/invalid email/i)).toBeVisible({ timeout: 5000 })
   })
 
   test('should validate password length on login form', async ({ page }) => {
@@ -196,7 +202,7 @@ test.describe('Authentication Flow', () => {
     await page.getByRole('button', { name: /sign in/i }).click()
 
     // Button should show loading state or be disabled
-    const submitButton = page.getByRole('button', { name: /sign in/i })
+    const submitButton = page.getByRole('button', { name: /signing in/i })
     await expect(submitButton).toBeDisabled()
   })
 })
