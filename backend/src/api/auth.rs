@@ -4,12 +4,13 @@
 /// - POST /api/auth/register - User registration
 /// - POST /api/auth/login - User login
 
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
-use crate::models::{CreateUserRequest, LoginRequest};
+use crate::models::{CreateUserRequest, LoginRequest, RefreshTokenRequest};
 use crate::services::AuthService;
+use crate::utils::extract_bearer_token;
 
 // Response structures
 #[derive(Debug, Serialize)]
@@ -51,13 +52,57 @@ pub async fn get_current_user(
     Ok(HttpResponse::Ok().json(user))
 }
 
+/// POST /api/auth/refresh
+/// Refresh access token using refresh token
+pub async fn refresh_token(
+    auth_service: web::Data<AuthService>,
+    request: web::Json<RefreshTokenRequest>,
+) -> Result<impl Responder, AppError> {
+    let response = auth_service.refresh_token(request.into_inner()).await?;
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LogoutRequest {
+    pub refresh_token: Option<String>,
+}
+
+/// POST /api/auth/logout
+/// Logout user - revoke tokens
+pub async fn logout(
+    auth_service: web::Data<AuthService>,
+    req: HttpRequest,
+    body: web::Json<LogoutRequest>,
+) -> Result<impl Responder, AppError> {
+    // Extract access token from Authorization header
+    let auth_header = req
+        .headers()
+        .get("Authorization")
+        .and_then(|h| h.to_str().ok())
+        .ok_or_else(|| AppError::Unauthorized("Missing authorization header".to_string()))?;
+
+    let access_token = extract_bearer_token(auth_header)?;
+
+    // Logout (blacklist tokens)
+    auth_service
+        .logout(&access_token, body.refresh_token.clone())
+        .await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "message": "Logged out successfully"
+    })))
+}
+
 /// Configure authentication routes
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/auth")
             .route("/register", web::post().to(register))
             .route("/login", web::post().to(login))
-            .route("/me", web::get().to(get_current_user)),
+            .route("/me", web::get().to(get_current_user))
+            .route("/refresh", web::post().to(refresh_token))
+            .route("/logout", web::post().to(logout)),
     );
 }
 

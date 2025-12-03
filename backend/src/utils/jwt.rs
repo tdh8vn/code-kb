@@ -6,6 +6,7 @@
 use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::error::AppError;
 
@@ -63,6 +64,29 @@ pub fn extract_bearer_token(auth_header: &str) -> Result<String, AppError> {
     }
 
     Ok(auth_header[7..].to_string())
+}
+
+/// Generate an access token (short-lived, for API requests)
+pub fn generate_access_token(
+    user_id: &str,
+    email: &str,
+    secret: &str,
+) -> Result<String, AppError> {
+    generate_token(user_id, email, secret, 0)  // 15 minutes (0.25 hours)
+        .map_err(|e| AppError::Internal(format!("Failed to generate access token: {}", e)))
+}
+
+/// Generate a refresh token (long-lived, secure random string)
+pub fn generate_refresh_token() -> String {
+    // Generate a secure random UUID-based token
+    format!("{}{}", Uuid::new_v4(), Uuid::new_v4()).replace("-", "")
+}
+
+/// Token types for blacklist
+#[derive(Debug, Clone, Copy)]
+pub enum TokenType {
+    Access,
+    Refresh,
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ pub async fn run_migrations(pool: &MySqlPool) -> Result<(), SqlxError> {
         include_str!("../../migrations/003_create_project_configs_table.sql"),
         include_str!("../../migrations/004_create_indexing_jobs_table.sql"),
         include_str!("../../migrations/005_create_api_keys_table.sql"),
+        include_str!("../../migrations/006_create_refresh_tokens_table.sql"),
     ];
 
     for migration in migrations {
