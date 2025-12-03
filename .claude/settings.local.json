@@ -5,7 +5,11 @@
       "Bash(cargo clean:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(cat:*)"
+      "Bash(cat:*)",
+      "Bash(npm install:*)",
+      "Bash(npx playwright install)",
+      "Bash(npm run build:*)",
+      "Bash(docker-compose up:*)"
     ],
     "deny": [],
     "ask": []
