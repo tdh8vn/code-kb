@@ -108,10 +108,19 @@ fn should_extract_function(node: &Node) -> bool {
         // assigned to a variable at statement level
         if matches!(node.kind(), "arrow_function" | "function_expression") {
             // Check if parent is a variable_declarator (const foo = () => {})
-            // or if grandparent is lexical_declaration/variable_declaration
             if parent.kind() == "variable_declarator" {
                 return true;
             }
+
+            // Check if it's an inline callback (parent is arguments, call_expression, etc.)
+            if matches!(
+                parent.kind(),
+                "arguments" | "call_expression" | "array" | "object" | "return_statement"
+                    | "expression_statement" | "parenthesized_expression"
+            ) {
+                return false;
+            }
+
             // Otherwise, this is an inline callback/nested function - don't extract
             return false;
         }

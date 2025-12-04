@@ -7,3 +7,6 @@
 
 #[cfg(test)]
 mod test_definition_processor;
+
+#[cfg(test)]
+mod test_definition_processor_advanced;
