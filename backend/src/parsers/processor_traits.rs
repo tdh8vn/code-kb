@@ -155,7 +155,7 @@ pub struct ClassDef {
 }
 
 /// Function parameter metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Parameter {
     pub name: String,
     pub type_annotation: Option<String>,

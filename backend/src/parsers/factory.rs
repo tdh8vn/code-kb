@@ -123,11 +123,11 @@ pub struct ProcessorFactory {
     module_qn_to_file_path: Arc<RwLock<HashMap<String, PathBuf>>>,
 
     // Lazily initialized processors
-    structure_processor: RwLock<Option<Box<dyn StructureProcessor>>>,
-    definition_processor: RwLock<Option<Box<dyn DefinitionProcessor>>>,
-    import_processor: RwLock<Option<Box<dyn ImportProcessor>>>,
-    call_processor: RwLock<Option<Box<dyn CallProcessor>>>,
-    type_inference: RwLock<Option<Box<dyn TypeInferenceEngine>>>,
+    structure_processor: RwLock<Option<Arc<dyn StructureProcessor + Send + Sync>>>,
+    definition_processor: RwLock<Option<Arc<dyn DefinitionProcessor + Send + Sync>>>,
+    import_processor: RwLock<Option<Arc<dyn ImportProcessor + Send + Sync>>>,
+    call_processor: RwLock<Option<Arc<dyn CallProcessor + Send + Sync>>>,
+    type_inference: RwLock<Option<Arc<dyn TypeInferenceEngine + Send + Sync>>>,
 }
 
 impl ProcessorFactory {
@@ -223,14 +223,21 @@ impl ProcessorFactory {
     ///
     /// Extracts functions, classes, methods, and other definitions.
     /// Implemented in task P2-009.
-    pub fn definition_processor(&self) -> &dyn DefinitionProcessor {
-        let guard = self.definition_processor.write().unwrap();
+    pub fn definition_processor(&self) -> Arc<dyn DefinitionProcessor + Send + Sync> {
+        let mut guard = self.definition_processor.write().unwrap();
         if guard.is_none() {
-            panic!("DefinitionProcessor not registered. Implement in P2-009.");
-            // When P2-009 is complete, replace with:
-            // *guard = Some(Box::new(DefinitionProcessorImpl::new(...)));
+            use crate::parsers::definition_processor::DefinitionProcessorImpl;
+
+            *guard = Some(Arc::new(DefinitionProcessorImpl::new(
+                Arc::clone(&self.ingestor),
+                self.repo_path.clone(),
+                self.project_name.clone(),
+                Arc::clone(&self.function_registry),
+                Arc::clone(&self.simple_name_lookup),
+                Arc::clone(&self.module_qn_to_file_path),
+            )));
         }
-        todo!("Return processor reference")
+        Arc::clone(guard.as_ref().unwrap())
     }
 
     /// Get or create the import processor.

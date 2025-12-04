@@ -52,6 +52,8 @@
 
 pub mod ast_cache;
 pub mod ast_utils;
+pub mod definition_extractors;
+pub mod definition_processor;
 pub mod error;
 pub mod factory;
 pub mod language_config;
@@ -65,6 +67,7 @@ pub use ast_utils::{
     find_all_descendants_of_type, find_child_of_type, find_descendant_of_type,
     find_parent_scope, node_text, NodePosition,
 };
+pub use definition_processor::DefinitionProcessorImpl;
 pub use error::{ParserError, ParserResult};
 pub use factory::{FunctionRegistry, GraphIngestor, ProcessorFactory, SharedFunctionRegistry, SharedIngestor};
 pub use language_config::{Language, LanguageConfig, LanguageFamily};
