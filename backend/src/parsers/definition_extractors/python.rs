@@ -63,22 +63,30 @@ fn traverse_functions(
     functions: &mut Vec<FunctionDef>,
 ) {
     if node.kind() == "function_definition" {
-        if let Some(func_def) = extract_function_def(node, source, file_path) {
-            functions.push(func_def);
+        // Skip if this is a method (parent is a class_definition)
+        let is_method = node.parent().map_or(false, |p| p.kind() == "class_definition");
+
+        if !is_method {
+            if let Some(func_def) = extract_function_def(node, source, file_path) {
+                functions.push(func_def);
+            }
         }
     }
 
-    // Recurse into children
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            traverse_functions(child, source, file_path, cursor, functions);
+    // Recurse into children, but skip class_definition bodies
+    // (to avoid extracting methods)
+    if node.kind() != "class_definition" {
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                traverse_functions(child, source, file_path, cursor, functions);
 
-            if !cursor.goto_next_sibling() {
-                break;
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
             }
+            cursor.goto_parent();
         }
-        cursor.goto_parent();
     }
 }
 

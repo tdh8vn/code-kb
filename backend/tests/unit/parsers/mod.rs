@@ -4,3 +4,6 @@
 // - ImportProcessor
 // - TypeInferenceEngine
 // - GenericTypeTracker
+
+#[cfg(test)]
+mod test_definition_processor;

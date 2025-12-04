@@ -79,7 +79,7 @@ pub type SharedFunctionRegistry = Arc<RwLock<FunctionRegistry>>;
 #[derive(Debug, Default)]
 pub struct FunctionRegistry {
     /// Map from qualified name to file path.
-    entries: HashMap<String, PathBuf>,
+    pub(crate) entries: HashMap<String, PathBuf>,
 }
 
 impl FunctionRegistry {
@@ -288,37 +288,93 @@ impl ProcessorFactory {
 
     /// Register a custom structure processor (for testing or DI).
     #[cfg(test)]
-    pub fn register_structure_processor(&self, processor: Box<dyn StructureProcessor>) {
+    pub fn register_structure_processor(&self, processor: Arc<dyn StructureProcessor + Send + Sync>) {
         let mut guard = self.structure_processor.write().unwrap();
         *guard = Some(processor);
     }
 
     /// Register a custom definition processor (for testing or DI).
     #[cfg(test)]
-    pub fn register_definition_processor(&self, processor: Box<dyn DefinitionProcessor>) {
+    pub fn register_definition_processor(&self, processor: Arc<dyn DefinitionProcessor + Send + Sync>) {
         let mut guard = self.definition_processor.write().unwrap();
         *guard = Some(processor);
     }
 
     /// Register a custom import processor (for testing or DI).
     #[cfg(test)]
-    pub fn register_import_processor(&self, processor: Box<dyn ImportProcessor>) {
+    pub fn register_import_processor(&self, processor: Arc<dyn ImportProcessor + Send + Sync>) {
         let mut guard = self.import_processor.write().unwrap();
         *guard = Some(processor);
     }
 
     /// Register a custom call processor (for testing or DI).
     #[cfg(test)]
-    pub fn register_call_processor(&self, processor: Box<dyn CallProcessor>) {
+    pub fn register_call_processor(&self, processor: Arc<dyn CallProcessor + Send + Sync>) {
         let mut guard = self.call_processor.write().unwrap();
         *guard = Some(processor);
     }
 
     /// Register a custom type inference engine (for testing or DI).
     #[cfg(test)]
-    pub fn register_type_inference_engine(&self, engine: Box<dyn TypeInferenceEngine>) {
+    pub fn register_type_inference_engine(&self, engine: Arc<dyn TypeInferenceEngine + Send + Sync>) {
         let mut guard = self.type_inference.write().unwrap();
         *guard = Some(engine);
+    }
+}
+
+/// Mock ingestor for testing.
+///
+/// Stores nodes and relationships in memory for verification in tests.
+#[cfg(test)]
+pub struct MockIngestor {
+    nodes: RwLock<Vec<(String, HashMap<String, String>)>>,
+    relationships: RwLock<Vec<(String, String, String)>>,
+}
+
+#[cfg(test)]
+impl MockIngestor {
+    pub fn new() -> Self {
+        Self {
+            nodes: RwLock::new(Vec::new()),
+            relationships: RwLock::new(Vec::new()),
+        }
+    }
+
+    /// Get all nodes added to the ingestor.
+    pub fn get_nodes(&self) -> Vec<(String, HashMap<String, String>)> {
+        self.nodes.read().unwrap().clone()
+    }
+
+    /// Get all relationships added to the ingestor.
+    pub fn get_relationships(&self) -> Vec<(String, String, String)> {
+        self.relationships.read().unwrap().clone()
+    }
+
+    /// Clear all nodes and relationships.
+    pub fn clear(&self) {
+        self.nodes.write().unwrap().clear();
+        self.relationships.write().unwrap().clear();
+    }
+}
+
+#[cfg(test)]
+impl GraphIngestor for MockIngestor {
+    fn add_node(&self, node_type: &str, properties: HashMap<String, String>) {
+        self.nodes
+            .write()
+            .unwrap()
+            .push((node_type.to_string(), properties));
+    }
+
+    fn add_relationship(&self, from: &str, rel_type: &str, to: &str) {
+        self.relationships
+            .write()
+            .unwrap()
+            .push((from.to_string(), rel_type.to_string(), to.to_string()));
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -326,35 +382,6 @@ impl ProcessorFactory {
 mod tests {
     use super::*;
     use crate::parsers::ast_cache::AstCache;
-
-    /// Mock ingestor for testing.
-    struct MockIngestor {
-        nodes: RwLock<Vec<String>>,
-        relationships: RwLock<Vec<String>>,
-    }
-
-    impl MockIngestor {
-        fn new() -> Self {
-            Self {
-                nodes: RwLock::new(Vec::new()),
-                relationships: RwLock::new(Vec::new()),
-            }
-        }
-    }
-
-    impl GraphIngestor for MockIngestor {
-        fn add_node(&self, node_type: &str, _properties: HashMap<String, String>) {
-            self.nodes.write().unwrap().push(node_type.to_string());
-        }
-
-        fn add_relationship(&self, _from: &str, rel_type: &str, _to: &str) {
-            self.relationships.write().unwrap().push(rel_type.to_string());
-        }
-
-        fn flush(&self) -> Result<(), String> {
-            Ok(())
-        }
-    }
 
     fn create_test_factory() -> ProcessorFactory {
         let ingestor: SharedIngestor = Arc::new(MockIngestor::new());

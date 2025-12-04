@@ -504,8 +504,15 @@ impl DefinitionProcessorImpl {
         module_qn: &str,
         result: &mut ProcessingResult,
     ) -> ParserResult<()> {
+        // Build qualified name if not already set
+        let qualified_name = if func.qualified_name.is_empty() {
+            format!("{}.{}", module_qn, func.simple_name)
+        } else {
+            func.qualified_name.clone()
+        };
+
         let mut props = HashMap::new();
-        props.insert("qualified_name".to_string(), func.qualified_name.clone());
+        props.insert("qualified_name".to_string(), qualified_name.clone());
         props.insert("name".to_string(), func.simple_name.clone());
         props.insert(
             "file_path".to_string(),
@@ -547,10 +554,10 @@ impl DefinitionProcessorImpl {
         self.ingestor.add_node("Function", props);
 
         // Register in shared registries
-        self.register_entity(&func.qualified_name, &func.simple_name, &func.file_path);
+        self.register_entity(&qualified_name, &func.simple_name, &func.file_path);
 
         // Create DEFINES relationship
-        self.create_defines_relationship(module_qn, "Function", &func.qualified_name)?;
+        self.create_defines_relationship(module_qn, "Function", &qualified_name)?;
 
         result.entities_count += 1;
         result.relationships_count += 1;
@@ -565,8 +572,15 @@ impl DefinitionProcessorImpl {
         module_qn: &str,
         result: &mut ProcessingResult,
     ) -> ParserResult<()> {
+        // Build qualified name if not already set
+        let qualified_name = if class.qualified_name.is_empty() {
+            format!("{}.{}", module_qn, class.simple_name)
+        } else {
+            class.qualified_name.clone()
+        };
+
         let mut props = HashMap::new();
-        props.insert("qualified_name".to_string(), class.qualified_name.clone());
+        props.insert("qualified_name".to_string(), qualified_name.clone());
         props.insert("name".to_string(), class.simple_name.clone());
         props.insert(
             "file_path".to_string(),
@@ -595,16 +609,16 @@ impl DefinitionProcessorImpl {
         self.ingestor.add_node("Class", props);
 
         // Register in shared registries
-        self.register_entity(&class.qualified_name, &class.simple_name, &class.file_path);
+        self.register_entity(&qualified_name, &class.simple_name, &class.file_path);
 
         // Track inheritance for later INHERITS relationship creation
         if !class.base_classes.is_empty() {
             let mut inheritance = self.class_inheritance.write().unwrap();
-            inheritance.insert(class.qualified_name.clone(), class.base_classes.clone());
+            inheritance.insert(qualified_name.clone(), class.base_classes.clone());
         }
 
         // Create DEFINES relationship
-        self.create_defines_relationship(module_qn, "Class", &class.qualified_name)?;
+        self.create_defines_relationship(module_qn, "Class", &qualified_name)?;
 
         result.entities_count += 1;
         result.relationships_count += 1;

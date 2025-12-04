@@ -69,23 +69,59 @@ fn traverse_functions(
 ) {
     // Check if this is a function node
     if is_function_node(&node) {
-        if let Some(func_def) = extract_function_def(node, source, file_path, language) {
-            functions.push(func_def);
-        }
-    }
+        // Determine if we should extract this function
+        let should_extract = should_extract_function(&node);
 
-    // Recurse into children
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            traverse_functions(child, source, file_path, language, cursor, functions);
-
-            if !cursor.goto_next_sibling() {
-                break;
+        if should_extract {
+            if let Some(func_def) = extract_function_def(node, source, file_path, language) {
+                functions.push(func_def);
             }
         }
-        cursor.goto_parent();
     }
+
+    // Recurse into children, but skip class bodies and function bodies
+    // (to avoid extracting nested inline callbacks)
+    if !matches!(node.kind(), "class_declaration" | "function_declaration" | "arrow_function") {
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                traverse_functions(child, source, file_path, language, cursor, functions);
+
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+            cursor.goto_parent();
+        }
+    }
+}
+
+/// Determine if a function node should be extracted.
+fn should_extract_function(node: &Node) -> bool {
+    // Skip methods inside classes
+    if let Some(parent) = node.parent() {
+        if matches!(parent.kind(), "class_body" | "class_declaration") {
+            return false;
+        }
+
+        // For arrow functions and function expressions, only extract if they're
+        // assigned to a variable at statement level
+        if matches!(node.kind(), "arrow_function" | "function_expression") {
+            // Check if parent is a variable_declarator (const foo = () => {})
+            // or if grandparent is lexical_declaration/variable_declaration
+            if parent.kind() == "variable_declarator" {
+                return true;
+            }
+            // Otherwise, this is an inline callback/nested function - don't extract
+            return false;
+        }
+    }
+
+    // Extract function_declarations and method_definitions
+    matches!(
+        node.kind(),
+        "function_declaration" | "generator_function_declaration"
+    )
 }
 
 /// Check if a node is a function node.
