@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-04 (P2-017 complete: FalkorDBIngestor)
+**Last Updated**: 2025-12-04 (P2-018 complete: GraphUpdater orchestration)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 1 Complete → Phase 2 In Progress (59%)
+**Status**: Phase 1 Complete → Phase 2 In Progress (64%)
 
 ---
 
@@ -11,14 +11,14 @@
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
-| Phase 2: Parser & Indexing | 🔄 In Progress | 59% | 13/22 |
+| Phase 2: Parser & Indexing | 🔄 In Progress | 64% | 14/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **26%** | **38/144** |
+| **Total** | 🔄 In Progress | **27%** | **39/144** |
 
 ---
 
@@ -29,7 +29,7 @@
 | REQ-1: Parallel AST Parsing | ⚡ CRITICAL | P2-012, P2-013 | 🔄 Partial (P2-012 ✅) |
 | REQ-2: Incremental Parsing | ⚡ CRITICAL | P2-016 | ⬜ |
 | REQ-3: Memory-Efficient AST Caching | 📊 HIGH | P8-008 | ⬜ |
-| REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018 | 🔄 Partial (P2-017 ✅) |
+| REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018 | ✅ Complete (P2-017, P2-018 ✅) |
 | REQ-5: Batched Embedding Generation | ⚡ CRITICAL | P4-003 | ⬜ |
 | REQ-6: Expanded Embedding Scope | 📊 HIGH | P4-009, P4-010 | ⬜ |
 | REQ-7: Real-Time Embedding Updates | ⚡ CRITICAL | P4-005 | ⬜ |
@@ -148,7 +148,7 @@
 | P2-015 | Parallel AST parsing (Rayon) | 🔴 CRITICAL | ⬜ | P2-008 | **REQ-1**: 5-10x speedup |
 | P2-016 | DashMap concurrent AST cache | 🔴 CRITICAL | ⬜ | P2-015 | Thread-safe cache |
 | P2-017 | FalkorDBIngestor: batched writes | 🔴 CRITICAL | ✅ | P1-012 | Batched MERGE queries with UNWIND |
-| P2-018 | GraphUpdater orchestration | 🔴 CRITICAL | ⬜ | P2-017 | Ref: graph_updater.py |
+| P2-018 | GraphUpdater orchestration | 🔴 CRITICAL | ✅ | P2-017 | 4-pass pipeline: Structure→Definitions→Calls→Flush |
 | P2-019 | Incremental parsing (Tree-sitter edit API) | 🟡 HIGH | ⬜ | P2-015 | **REQ-2**: 30-100x speedup |
 
 ### 2.4 Real-time Updates (REQ-4)

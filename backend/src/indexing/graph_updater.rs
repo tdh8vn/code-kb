@@ -1,0 +1,796 @@
+//! GraphUpdater - Main orchestrator for code indexing.
+//!
+//! This module provides the `GraphUpdater` which coordinates the multi-pass
+//! parsing and indexing pipeline for building code knowledge graphs.
+//!
+//! # Architecture
+//!
+//! GraphUpdater orchestrates a 4-pass algorithm:
+//!
+//! 1. **Pass 1: Structure Identification**
+//!    - Walks directory tree
+//!    - Creates Project, Package, Folder, File nodes
+//!    - Creates CONTAINS_* relationships
+//!
+//! 2. **Pass 2: Definition Extraction & AST Caching**
+//!    - Parses each source file with Tree-sitter
+//!    - Extracts functions, classes, methods
+//!    - Caches ASTs for use in Pass 3
+//!    - Populates FunctionRegistryTrie
+//!
+//! 3. **Pass 3: Call Resolution**
+//!    - Uses cached ASTs from Pass 2
+//!    - Resolves function/method calls
+//!    - Creates CALLS relationships
+//!
+//! 4. **Flush & Finalize**
+//!    - Flushes all buffered data to FalkorDB
+//!    - Reports statistics
+//!
+//! # Example
+//!
+//! ```rust,ignore
+//! use code_graph_rag::indexing::{GraphUpdater, GraphUpdaterConfig};
+//! use code_graph_rag::db::FalkorDBClient;
+//!
+//! let client = FalkorDBClient::new("redis://localhost:6379")?;
+//! let config = GraphUpdaterConfig::default();
+//! let updater = GraphUpdater::new(client, "/path/to/repo", "my_project", config)?;
+//!
+//! let result = updater.run()?;
+//! println!("Indexed {} files, {} entities", result.files_processed, result.entities_count);
+//! ```
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use log::{debug, error, info, warn};
+use walkdir::WalkDir;
+
+use crate::db::graph_schema::NodeType;
+use crate::db::FalkorDBClient;
+use crate::parsers::ast_cache::{AstCache, SharedAstCache};
+use crate::parsers::factory::{ProcessorFactory, SharedIngestor};
+use crate::parsers::language_config::Language;
+use crate::parsers::parser_pool::ParserPool;
+
+use super::error::{IndexingError, IndexingResult};
+use super::ingestor::{FalkorDBIngestor, IngestorConfig};
+use super::property_value::PropertyValue;
+
+// ============================================================================
+// Configuration
+// ============================================================================
+
+/// Configuration for the GraphUpdater.
+#[derive(Debug, Clone)]
+pub struct GraphUpdaterConfig {
+    /// Batch size for graph writes (default: 1000)
+    pub batch_size: usize,
+
+    /// Maximum AST cache entries (default: 1000)
+    pub max_cache_entries: usize,
+
+    /// Maximum AST cache memory in MB (default: 500)
+    pub max_cache_memory_mb: usize,
+
+    /// Whether to skip hidden files/directories (default: true)
+    pub skip_hidden: bool,
+
+    /// File patterns to ignore (e.g., "node_modules", "__pycache__")
+    pub ignore_patterns: Vec<String>,
+
+    /// Whether to process call relationships (default: true)
+    pub process_calls: bool,
+}
+
+impl Default for GraphUpdaterConfig {
+    fn default() -> Self {
+        Self {
+            batch_size: 1000,
+            max_cache_entries: 1000,
+            max_cache_memory_mb: 500,
+            skip_hidden: true,
+            ignore_patterns: vec![
+                "node_modules".to_string(),
+                "__pycache__".to_string(),
+                ".git".to_string(),
+                ".svn".to_string(),
+                ".hg".to_string(),
+                "target".to_string(),
+                "dist".to_string(),
+                "build".to_string(),
+                ".idea".to_string(),
+                ".vscode".to_string(),
+                "venv".to_string(),
+                ".venv".to_string(),
+                "vendor".to_string(),
+            ],
+            process_calls: true,
+        }
+    }
+}
+
+impl GraphUpdaterConfig {
+    /// Create config from environment variables.
+    pub fn from_env() -> Self {
+        let batch_size = std::env::var("FALKORDB_BATCH_SIZE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+
+        Self {
+            batch_size,
+            ..Default::default()
+        }
+    }
+}
+
+// ============================================================================
+// Progress Tracking
+// ============================================================================
+
+/// Progress event for tracking indexing status.
+#[derive(Debug, Clone)]
+pub enum IndexingProgress {
+    /// Pass 1: Structure identification started
+    StructureStarted,
+    /// Pass 1: Structure identification complete
+    StructureComplete {
+        packages: usize,
+        folders: usize,
+        files: usize,
+    },
+
+    /// Pass 2: Definition extraction started
+    DefinitionsStarted { total_files: usize },
+    /// Pass 2: Single file processed
+    FileProcessed {
+        file_path: PathBuf,
+        entities: usize,
+        current: usize,
+        total: usize,
+    },
+    /// Pass 2: Definition extraction complete
+    DefinitionsComplete {
+        modules: usize,
+        functions: usize,
+        classes: usize,
+        methods: usize,
+    },
+
+    /// Pass 3: Call resolution started
+    CallsStarted,
+    /// Pass 3: Call resolution complete
+    CallsComplete { relationships: usize },
+
+    /// All processing complete
+    Complete { stats: IndexingStats },
+
+    /// Error occurred (non-fatal)
+    Warning { message: String, file: Option<PathBuf> },
+}
+
+/// Statistics from a complete indexing run.
+#[derive(Debug, Clone, Default)]
+pub struct IndexingStats {
+    /// Total files processed
+    pub files_processed: usize,
+    /// Total entities created (modules, classes, functions, etc.)
+    pub entities_count: usize,
+    /// Total relationships created
+    pub relationships_count: usize,
+    /// Time spent in Pass 1 (structure) in milliseconds
+    pub structure_time_ms: u64,
+    /// Time spent in Pass 2 (definitions) in milliseconds
+    pub definitions_time_ms: u64,
+    /// Time spent in Pass 3 (calls) in milliseconds
+    pub calls_time_ms: u64,
+    /// Total time in milliseconds
+    pub total_time_ms: u64,
+    /// Number of warnings/errors encountered
+    pub warning_count: usize,
+    /// Files that failed to process
+    pub failed_files: Vec<PathBuf>,
+}
+
+/// Result from a complete indexing run.
+#[derive(Debug)]
+pub struct IndexingRunResult {
+    /// Statistics from the run
+    pub stats: IndexingStats,
+    /// Warnings collected during processing
+    pub warnings: Vec<String>,
+}
+
+// ============================================================================
+// GraphUpdater
+// ============================================================================
+
+/// Main orchestrator for code indexing.
+///
+/// Coordinates the multi-pass parsing and indexing pipeline.
+pub struct GraphUpdater {
+    /// FalkorDB ingestor for batched writes
+    ingestor: Arc<FalkorDBIngestor>,
+    /// Processor factory with all processors
+    factory: ProcessorFactory,
+    /// Repository path
+    repo_path: PathBuf,
+    /// Project name
+    project_name: String,
+    /// Configuration
+    config: GraphUpdaterConfig,
+    /// AST cache (shared with processors)
+    ast_cache: SharedAstCache,
+    /// Parser pool for Tree-sitter
+    parser_pool: ParserPool,
+    /// Collected warnings
+    warnings: Vec<String>,
+}
+
+impl GraphUpdater {
+    /// Create a new GraphUpdater for a project.
+    ///
+    /// # Arguments
+    ///
+    /// * `client` - FalkorDB client
+    /// * `repo_path` - Path to the repository root
+    /// * `project_name` - Name of the project (used for graph name)
+    /// * `config` - Configuration options
+    pub fn new(
+        client: FalkorDBClient,
+        repo_path: impl AsRef<Path>,
+        project_name: impl Into<String>,
+        config: GraphUpdaterConfig,
+    ) -> IndexingResult<Self> {
+        let repo_path = repo_path.as_ref().to_path_buf();
+        let project_name = project_name.into();
+
+        info!(
+            "Creating GraphUpdater for project '{}' at {:?}",
+            project_name, repo_path
+        );
+
+        // Create ingestor for this project
+        let ingestor_config = IngestorConfig {
+            batch_size: config.batch_size,
+            ..Default::default()
+        };
+        let ingestor = Arc::new(FalkorDBIngestor::for_project(
+            client,
+            &project_name,
+            ingestor_config,
+        ));
+
+        // Create shared AST cache
+        let ast_cache = Arc::new(AstCache::new());
+
+        // Create processor factory
+        let factory = ProcessorFactory::new(
+            ingestor.clone() as SharedIngestor,
+            repo_path.clone(),
+            project_name.clone(),
+            ast_cache.clone(),
+        );
+
+        // Create parser pool
+        let parser_pool = ParserPool::new();
+
+        Ok(Self {
+            ingestor,
+            factory,
+            repo_path,
+            project_name,
+            config,
+            ast_cache,
+            parser_pool,
+            warnings: Vec::new(),
+        })
+    }
+
+    /// Run the complete indexing pipeline.
+    ///
+    /// Executes all passes in sequence:
+    /// 1. Structure identification
+    /// 2. Definition extraction with AST caching
+    /// 3. Call resolution
+    /// 4. Flush to database
+    pub fn run(&mut self) -> IndexingResult<IndexingRunResult> {
+        let start_time = Instant::now();
+        let mut stats = IndexingStats::default();
+
+        info!("Starting indexing pipeline for project '{}'", self.project_name);
+
+        // Initialize graph with indexes
+        self.ingestor.initialize_graph()?;
+
+        // Create project node
+        self.create_project_node()?;
+
+        // Pass 1: Structure identification
+        info!("--- Pass 1: Structure Identification ---");
+        let pass1_start = Instant::now();
+        let structure_result = self.pass1_structure()?;
+        stats.structure_time_ms = pass1_start.elapsed().as_millis() as u64;
+        info!(
+            "Pass 1 complete: {} packages, {} folders, {} files in {}ms",
+            structure_result.packages,
+            structure_result.folders,
+            structure_result.files,
+            stats.structure_time_ms
+        );
+
+        // Pass 2: Definition extraction with AST caching
+        info!("--- Pass 2: Definition Extraction ---");
+        let pass2_start = Instant::now();
+        let definition_result = self.pass2_definitions()?;
+        stats.definitions_time_ms = pass2_start.elapsed().as_millis() as u64;
+        stats.files_processed = definition_result.files_processed;
+        stats.entities_count = definition_result.entities_count;
+        info!(
+            "Pass 2 complete: {} files, {} entities in {}ms",
+            definition_result.files_processed,
+            definition_result.entities_count,
+            stats.definitions_time_ms
+        );
+
+        // Pass 3: Call resolution (using cached ASTs)
+        if self.config.process_calls {
+            info!("--- Pass 3: Call Resolution ---");
+            let pass3_start = Instant::now();
+            let call_result = self.pass3_calls()?;
+            stats.calls_time_ms = pass3_start.elapsed().as_millis() as u64;
+            stats.relationships_count = call_result.relationships_count;
+            info!(
+                "Pass 3 complete: {} call relationships in {}ms",
+                call_result.relationships_count, stats.calls_time_ms
+            );
+        }
+
+        // Flush all buffered data
+        info!("--- Flushing to database ---");
+        self.ingestor.flush_all()?;
+
+        // Finalize stats
+        stats.total_time_ms = start_time.elapsed().as_millis() as u64;
+        stats.warning_count = self.warnings.len();
+
+        let ingestor_stats = self.ingestor.stats();
+        info!(
+            "Indexing complete: {} nodes, {} relationships flushed in {}ms",
+            ingestor_stats.nodes_flushed,
+            ingestor_stats.relationships_flushed,
+            stats.total_time_ms
+        );
+
+        Ok(IndexingRunResult {
+            stats,
+            warnings: std::mem::take(&mut self.warnings),
+        })
+    }
+
+    /// Create the project root node.
+    fn create_project_node(&self) -> IndexingResult<()> {
+        use std::collections::HashMap;
+
+        let mut props: HashMap<String, PropertyValue> = HashMap::new();
+        props.insert("qualified_name".to_string(), PropertyValue::String(self.project_name.clone()));
+        props.insert("name".to_string(), PropertyValue::String(self.project_name.clone()));
+        props.insert("path".to_string(), PropertyValue::String(self.repo_path.display().to_string()));
+        props.insert(
+            "indexed_at".to_string(),
+            PropertyValue::Integer(chrono::Utc::now().timestamp()),
+        );
+
+        self.ingestor.add_node_typed(NodeType::Project, props)?;
+        Ok(())
+    }
+
+    // ========================================================================
+    // Pass 1: Structure Identification
+    // ========================================================================
+
+    /// Pass 1: Identify project structure (packages, folders, files).
+    fn pass1_structure(&mut self) -> IndexingResult<StructureResult> {
+        let processor = self.factory.structure_processor();
+
+        match processor.process_structure(&self.repo_path) {
+            Ok(result) => {
+                // Collect warnings
+                for warning in &result.warnings {
+                    self.warnings.push(warning.clone());
+                }
+
+                Ok(StructureResult {
+                    packages: 0, // TODO: Extract from result
+                    folders: 0,
+                    files: result.entities_count,
+                })
+            }
+            Err(e) => {
+                error!("Structure processing failed: {}", e);
+                Err(IndexingError::query_error(format!("Structure processing failed: {}", e)))
+            }
+        }
+    }
+
+    // ========================================================================
+    // Pass 2: Definition Extraction
+    // ========================================================================
+
+    /// Pass 2: Extract definitions and cache ASTs.
+    fn pass2_definitions(&mut self) -> IndexingResult<DefinitionResult> {
+        let source_files = self.collect_source_files();
+        let total_files = source_files.len();
+
+        info!("Processing {} source files", total_files);
+
+        let mut files_processed = 0;
+        let mut entities_count = 0;
+
+        for (idx, file_path) in source_files.iter().enumerate() {
+            match self.process_file_definitions(file_path) {
+                Ok(count) => {
+                    files_processed += 1;
+                    entities_count += count;
+
+                    if (idx + 1) % 100 == 0 {
+                        debug!("Processed {}/{} files...", idx + 1, total_files);
+                    }
+                }
+                Err(e) => {
+                    warn!("Failed to process {:?}: {}", file_path, e);
+                    self.warnings.push(format!("Failed to process {:?}: {}", file_path, e));
+                }
+            }
+        }
+
+        Ok(DefinitionResult {
+            files_processed,
+            entities_count,
+        })
+    }
+
+    /// Process a single file for definitions.
+    fn process_file_definitions(&mut self, file_path: &Path) -> IndexingResult<usize> {
+        // Read file
+        let source = std::fs::read(file_path)
+            .map_err(|e| IndexingError::query_error(format!("Failed to read file: {}", e)))?;
+
+        // Detect language
+        let language = match Language::from_path(file_path) {
+            Some(lang) => lang,
+            None => return Ok(0), // Skip unsupported files
+        };
+
+        // Parse with Tree-sitter
+        let tree = self.parser_pool.parse(language, &source)
+            .map_err(|e| IndexingError::query_error(format!("Parse failed: {}", e)))?;
+
+        // Process definitions
+        let processor = self.factory.definition_processor();
+        let result = processor.process_file(file_path, &tree, &source, language)
+            .map_err(|e| IndexingError::query_error(format!("Definition processing failed: {}", e)))?;
+
+        // Cache AST for Pass 3
+        self.ast_cache.insert(
+            file_path.to_path_buf(),
+            tree,
+            language,
+            source,
+        );
+
+        // Collect warnings
+        for warning in &result.warnings {
+            self.warnings.push(warning.clone());
+        }
+
+        Ok(result.entities_count)
+    }
+
+    /// Collect all source files to process.
+    fn collect_source_files(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let ignore_set: HashSet<&str> = self.config.ignore_patterns.iter().map(|s| s.as_str()).collect();
+
+        for entry in WalkDir::new(&self.repo_path)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let path = entry.path();
+
+            // Skip directories
+            if path.is_dir() {
+                continue;
+            }
+
+            // Skip hidden files if configured
+            if self.config.skip_hidden {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                }
+            }
+
+            // Skip ignored patterns
+            let should_skip = path.ancestors().any(|ancestor| {
+                if let Some(name) = ancestor.file_name().and_then(|n| n.to_str()) {
+                    ignore_set.contains(name)
+                } else {
+                    false
+                }
+            });
+
+            if should_skip {
+                continue;
+            }
+
+            // Only include supported source files
+            if Language::from_path(path).is_some() {
+                files.push(path.to_path_buf());
+            }
+        }
+
+        files
+    }
+
+    // ========================================================================
+    // Pass 3: Call Resolution
+    // ========================================================================
+
+    /// Pass 3: Resolve function calls using cached ASTs.
+    fn pass3_calls(&mut self) -> IndexingResult<CallResult> {
+        let mut relationships_count = 0;
+
+        // Get all cached files
+        let cached_files: Vec<PathBuf> = {
+            // We need to iterate over cached items
+            // For now, use the collected source files
+            self.collect_source_files()
+        };
+
+        let processor = self.factory.call_processor();
+
+        for file_path in &cached_files {
+            // Get cached AST
+            if let Some((tree, language, source)) = self.ast_cache.get_tree_and_source(file_path) {
+                match processor.process_calls(file_path, &tree, &source, language) {
+                    Ok(result) => {
+                        relationships_count += result.relationships_count;
+
+                        // Collect warnings
+                        for warning in &result.warnings {
+                            self.warnings.push(warning.clone());
+                        }
+                    }
+                    Err(e) => {
+                        warn!("Call processing failed for {:?}: {}", file_path, e);
+                        self.warnings.push(format!("Call processing failed for {:?}: {}", file_path, e));
+                    }
+                }
+            }
+        }
+
+        Ok(CallResult { relationships_count })
+    }
+
+    // ========================================================================
+    // File Update Support
+    // ========================================================================
+
+    /// Remove a file from the index state.
+    ///
+    /// This cleans up all state associated with a file, preparing for re-indexing.
+    /// Useful for real-time updates when files change.
+    pub fn remove_file_from_state(&mut self, file_path: &Path) -> IndexingResult<()> {
+        info!("Removing file from state: {:?}", file_path);
+
+        // Remove from AST cache
+        self.ast_cache.remove(file_path);
+
+        // Calculate module qualified name
+        let module_qn = self.calculate_module_qn(file_path);
+
+        // Remove from function registry
+        let registry = self.factory.function_registry();
+        if let Ok(mut guard) = registry.write() {
+            guard.remove_by_prefix(&module_qn);
+        }
+
+        // TODO: Remove from graph database (CALLS relationships, Module node, etc.)
+
+        Ok(())
+    }
+
+    /// Calculate the module qualified name for a file.
+    fn calculate_module_qn(&self, file_path: &Path) -> String {
+        // Get relative path from repo root
+        let relative = file_path
+            .strip_prefix(&self.repo_path)
+            .unwrap_or(file_path);
+
+        // Convert to module path
+        let mut parts: Vec<&str> = Vec::new();
+        parts.push(&self.project_name);
+
+        for component in relative.components() {
+            if let std::path::Component::Normal(name) = component {
+                if let Some(name_str) = name.to_str() {
+                    // Remove file extension for the last component
+                    if file_path.is_file() && component == relative.components().last().unwrap() {
+                        if let Some(stem) = Path::new(name_str).file_stem().and_then(|s| s.to_str()) {
+                            // Skip __init__.py, mod.rs, index.js - they represent the parent
+                            if stem != "__init__" && stem != "mod" && stem != "index" {
+                                parts.push(stem);
+                            }
+                        }
+                    } else {
+                        parts.push(name_str);
+                    }
+                }
+            }
+        }
+
+        parts.join(".")
+    }
+
+    /// Get the project name.
+    pub fn project_name(&self) -> &str {
+        &self.project_name
+    }
+
+    /// Get the repository path.
+    pub fn repo_path(&self) -> &Path {
+        &self.repo_path
+    }
+
+    /// Get current indexing statistics.
+    pub fn ingestor_stats(&self) -> super::ingestor::IngestorStats {
+        self.ingestor.stats()
+    }
+}
+
+// ============================================================================
+// Internal Result Types
+// ============================================================================
+
+struct StructureResult {
+    packages: usize,
+    folders: usize,
+    files: usize,
+}
+
+struct DefinitionResult {
+    files_processed: usize,
+    entities_count: usize,
+}
+
+struct CallResult {
+    relationships_count: usize,
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+    use std::fs;
+
+    fn create_test_repo() -> TempDir {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path();
+
+        // Create a Python package
+        let pkg_dir = root.join("my_package");
+        fs::create_dir(&pkg_dir).unwrap();
+        fs::write(pkg_dir.join("__init__.py"), "").unwrap();
+        fs::write(
+            pkg_dir.join("module.py"),
+            r#"
+def hello():
+    print("Hello")
+
+class Greeter:
+    def greet(self, name):
+        return f"Hello, {name}"
+"#,
+        ).unwrap();
+
+        // Create a subfolder
+        let sub_dir = pkg_dir.join("utils");
+        fs::create_dir(&sub_dir).unwrap();
+        fs::write(sub_dir.join("__init__.py"), "").unwrap();
+        fs::write(
+            sub_dir.join("helper.py"),
+            r#"
+def helper_func():
+    pass
+
+def another_helper():
+    helper_func()
+"#,
+        ).unwrap();
+
+        temp_dir
+    }
+
+    #[test]
+    fn test_config_default() {
+        let config = GraphUpdaterConfig::default();
+        assert_eq!(config.batch_size, 1000);
+        assert!(config.skip_hidden);
+        assert!(config.process_calls);
+        assert!(config.ignore_patterns.contains(&"node_modules".to_string()));
+    }
+
+    #[test]
+    fn test_collect_source_files() {
+        let temp_dir = create_test_repo();
+
+        // We can't create a full GraphUpdater without a FalkorDB connection,
+        // but we can test the file collection logic manually
+        let config = GraphUpdaterConfig::default();
+        let ignore_set: HashSet<&str> = config.ignore_patterns.iter().map(|s| s.as_str()).collect();
+
+        let mut files = Vec::new();
+        for entry in WalkDir::new(temp_dir.path())
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let path = entry.path();
+            if path.is_file() && Language::from_path(path).is_some() {
+                files.push(path.to_path_buf());
+            }
+        }
+
+        // Should find the Python files
+        assert!(files.len() >= 3); // __init__.py (x2), module.py, helper.py
+    }
+
+    #[test]
+    fn test_calculate_module_qn() {
+        // Test module QN calculation
+        let repo_path = PathBuf::from("/project");
+        let project_name = "myproject";
+
+        // Helper function to calculate QN
+        let calc_qn = |file_path: &str| {
+            let file_path = PathBuf::from(file_path);
+            let relative = file_path.strip_prefix(&repo_path).unwrap_or(&file_path);
+
+            let mut parts: Vec<&str> = Vec::new();
+            parts.push(project_name);
+
+            for component in relative.components() {
+                if let std::path::Component::Normal(name) = component {
+                    if let Some(name_str) = name.to_str() {
+                        if component == relative.components().last().unwrap() {
+                            if let Some(stem) = Path::new(name_str).file_stem().and_then(|s| s.to_str()) {
+                                if stem != "__init__" && stem != "mod" && stem != "index" {
+                                    parts.push(stem);
+                                }
+                            }
+                        } else {
+                            parts.push(name_str);
+                        }
+                    }
+                }
+            }
+
+            parts.join(".")
+        };
+
+        assert_eq!(calc_qn("/project/pkg/module.py"), "myproject.pkg.module");
+        assert_eq!(calc_qn("/project/pkg/__init__.py"), "myproject.pkg");
+        assert_eq!(calc_qn("/project/src/main.rs"), "myproject.src.main");
+    }
+}

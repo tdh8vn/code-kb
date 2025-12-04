@@ -1,42 +1,48 @@
 //! Graph indexing module for FalkorDB.
 //!
-//! This module provides the batching layer for efficient graph writes to FalkorDB.
-//! It buffers nodes and relationships in memory and flushes them in configurable
-//! batches using Cypher MERGE queries with UNWIND for optimal performance.
+//! This module provides the batching layer for efficient graph writes to FalkorDB
+//! and the GraphUpdater orchestrator for the multi-pass indexing pipeline.
 //!
 //! # Architecture
 //!
-//! The main component is `FalkorDBIngestor` which:
-//! - Buffers nodes and relationships separately
-//! - Auto-flushes when batch size is reached
-//! - Groups writes by node/relationship type for efficient MERGE operations
-//! - Provides retry logic for transient failures
+//! ## FalkorDBIngestor
+//!
+//! Buffers nodes and relationships in memory and flushes them in configurable
+//! batches using Cypher MERGE queries with UNWIND for optimal performance.
+//!
+//! ## GraphUpdater
+//!
+//! Orchestrates the multi-pass parsing and indexing pipeline:
+//! 1. **Pass 1**: Structure identification (packages, folders, files)
+//! 2. **Pass 2**: Definition extraction with AST caching
+//! 3. **Pass 3**: Call resolution using cached ASTs
+//! 4. **Flush**: Batched write to FalkorDB
 //!
 //! # Example
 //!
 //! ```rust,ignore
-//! use code_graph_rag::indexing::{FalkorDBIngestor, IngestorConfig, PropertyValue};
+//! use code_graph_rag::indexing::{GraphUpdater, GraphUpdaterConfig};
 //! use code_graph_rag::db::FalkorDBClient;
 //!
-//! // Create client and ingestor
+//! // Create client and updater
 //! let client = FalkorDBClient::new("redis://localhost:6379")?;
-//! let config = IngestorConfig::default();
-//! let ingestor = FalkorDBIngestor::for_project(client, "project_123", config);
+//! let config = GraphUpdaterConfig::default();
+//! let mut updater = GraphUpdater::new(client, "/path/to/repo", "my_project", config)?;
 //!
-//! // Add nodes and relationships
-//! let mut props = HashMap::new();
-//! props.insert("name".to_string(), PropertyValue::String("my_func".to_string()));
-//! ingestor.add_node(NodeType::Function, props);
-//!
-//! // Flush to database
-//! ingestor.flush_all()?;
+//! // Run the full indexing pipeline
+//! let result = updater.run()?;
+//! println!("Indexed {} files, {} entities", result.stats.files_processed, result.stats.entities_count);
 //! ```
 
 pub mod error;
+pub mod graph_updater;
 pub mod ingestor;
 pub mod property_value;
 
-pub use error::IndexingError;
+pub use error::{IndexingError, IndexingResult};
+pub use graph_updater::{
+    GraphUpdater, GraphUpdaterConfig, IndexingProgress, IndexingRunResult, IndexingStats,
+};
 pub use ingestor::{
     BufferedNode, BufferedRelationship, FalkorDBIngestor, IngestorConfig, IngestorStats,
 };
