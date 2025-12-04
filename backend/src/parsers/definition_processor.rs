@@ -250,8 +250,8 @@ impl DefinitionProcessorImpl {
         class_type: &str,
         class_qn: &str,
         method_qn: &str,
-        access: Option<&str>,
-        definition_order: usize,
+        _access: Option<&str>,        // Will be used when GraphIngestor supports properties (P2-017)
+        _definition_order: usize,     // Will be used when GraphIngestor supports properties (P2-017)
     ) -> ParserResult<()> {
         // Note: The current GraphIngestor trait doesn't support relationship properties
         // This will be enhanced when FalkorDBIngestor is implemented in P2-017
@@ -375,7 +375,7 @@ impl DefinitionProcessorImpl {
     /// Extract scope name from a node.
     fn extract_scope_name(&self, node: &Node, _language: Language) -> Option<String> {
         // Try standard "name" field first
-        if let Some(name_node) = node.child_by_field_name("name") {
+        if let Some(_name_node) = node.child_by_field_name("name") {
             // Note: source is not available here, so we'll need to handle this differently
             // For now, return None and we'll improve this in Phase 3
             return None;

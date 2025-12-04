@@ -15,7 +15,8 @@ use std::sync::{Arc, RwLock};
 
 use code_graph_rag::parsers::{
     definition_processor::DefinitionProcessorImpl,
-    factory::{FunctionRegistry, GraphIngestor, SharedFunctionRegistry},
+    factory::{GraphIngestor, SharedFunctionRegistry},
+    function_registry::FunctionRegistryTrie,
     language_config::Language,
     parser_pool::ParserPool,
     processor_traits::DefinitionProcessor,
@@ -78,7 +79,7 @@ fn create_test_processor(
     Arc<RwLock<HashMap<String, PathBuf>>>,
 ) {
     let ingestor = Arc::new(MockIngestor::new());
-    let function_registry = Arc::new(RwLock::new(FunctionRegistry::new()));
+    let function_registry = Arc::new(RwLock::new(FunctionRegistryTrie::new()));
     let simple_name_lookup = Arc::new(RwLock::new(HashMap::new()));
     let module_qn_to_file_path = Arc::new(RwLock::new(HashMap::new()));
 
@@ -376,9 +377,10 @@ class Outer:
     assert!(class_names
         .iter()
         .any(|n| n.ends_with("nested.Outer")));
+    // Inner is a nested class inside Outer, so its qualified name is Outer.Inner
     assert!(class_names
         .iter()
-        .any(|n| n.ends_with("nested.Inner")));
+        .any(|n| n.ends_with("Outer.Inner")));
 }
 
 // ============================================================================

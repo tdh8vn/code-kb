@@ -356,8 +356,8 @@ impl StructureProcessorTrait for StructureProcessor {
 
     /// Process a single folder.
     fn process_folder(&self, folder_path: &Path) -> ParserResult<ProcessingResult> {
-        // For a single folder, check if it's a package or regular folder
-        let is_pkg = self.is_package(folder_path);
+        // Check if it's a package or regular folder (will be used for node creation in P2-017)
+        let _is_pkg = self.is_package(folder_path);
 
         Ok(ProcessingResult {
             entities_count: 1,

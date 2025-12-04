@@ -70,41 +70,8 @@ pub trait GraphIngestor: Send + Sync {
 /// Shared reference to function registry.
 ///
 /// The function registry is a trie-based data structure for O(k) lookup
-/// of functions by qualified name. This will be implemented in P2-014.
-pub type SharedFunctionRegistry = Arc<RwLock<FunctionRegistry>>;
-
-/// Function registry trie for efficient qualified name lookups.
-///
-/// This is a placeholder until the actual FunctionRegistryTrie is implemented.
-#[derive(Debug, Default)]
-pub struct FunctionRegistry {
-    /// Map from qualified name to file path.
-    pub(crate) entries: HashMap<String, PathBuf>,
-}
-
-impl FunctionRegistry {
-    /// Create a new empty registry.
-    pub fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
-    }
-
-    /// Register a function with its qualified name and file path.
-    pub fn register(&mut self, qualified_name: String, file_path: PathBuf) {
-        self.entries.insert(qualified_name, file_path);
-    }
-
-    /// Lookup a function by qualified name.
-    pub fn lookup(&self, qualified_name: &str) -> Option<&PathBuf> {
-        self.entries.get(qualified_name)
-    }
-
-    /// Get all registered qualified names.
-    pub fn all_names(&self) -> Vec<String> {
-        self.entries.keys().cloned().collect()
-    }
-}
+/// of functions by qualified name, implemented in P2-014.
+pub type SharedFunctionRegistry = Arc<RwLock<super::function_registry::FunctionRegistryTrie>>;
 
 /// Processor factory with dependency injection.
 ///
@@ -150,7 +117,7 @@ impl ProcessorFactory {
             repo_path,
             project_name,
             ast_cache,
-            function_registry: Arc::new(RwLock::new(FunctionRegistry::new())),
+            function_registry: Arc::new(RwLock::new(super::function_registry::FunctionRegistryTrie::new())),
             simple_name_lookup: Arc::new(RwLock::new(HashMap::new())),
             module_qn_to_file_path: Arc::new(RwLock::new(HashMap::new())),
             structure_processor: RwLock::new(None),
@@ -246,28 +213,36 @@ impl ProcessorFactory {
     ///
     /// Resolves import statements and module dependencies.
     /// Implemented in task P2-010.
-    pub fn import_processor(&self) -> &dyn ImportProcessor {
-        let guard = self.import_processor.write().unwrap();
+    pub fn import_processor(&self) -> Arc<dyn ImportProcessor + Send + Sync> {
+        let mut guard = self.import_processor.write().unwrap();
         if guard.is_none() {
-            panic!("ImportProcessor not registered. Implement in P2-010.");
-            // When P2-010 is complete, replace with:
-            // *guard = Some(Box::new(ImportProcessorImpl::new(...)));
+            use crate::parsers::import_processor::ImportProcessorImpl;
+
+            *guard = Some(Arc::new(ImportProcessorImpl::new(
+                Arc::clone(&self.ingestor),
+                self.repo_path.clone(),
+                self.project_name.clone(),
+            )));
         }
-        todo!("Return processor reference")
+        Arc::clone(guard.as_ref().unwrap())
     }
 
     /// Get or create the call processor.
     ///
     /// Resolves function calls and creates CALLS relationships.
-    /// Implemented in task P2-012.
-    pub fn call_processor(&self) -> &dyn CallProcessor {
-        let guard = self.call_processor.write().unwrap();
+    pub fn call_processor(&self) -> Arc<dyn CallProcessor + Send + Sync> {
+        let mut guard = self.call_processor.write().unwrap();
         if guard.is_none() {
-            panic!("CallProcessor not registered. Implement in P2-012.");
-            // When P2-012 is complete, replace with:
-            // *guard = Some(Box::new(CallProcessorImpl::new(...)));
+            use crate::parsers::call_processor::CallProcessorImpl;
+
+            *guard = Some(Arc::new(CallProcessorImpl::with_defaults(
+                Arc::clone(&self.ingestor),
+                Arc::clone(&self.function_registry),
+                self.repo_path.clone(),
+                self.project_name.clone(),
+            )));
         }
-        todo!("Return processor reference")
+        Arc::clone(guard.as_ref().unwrap())
     }
 
     /// Get or create the type inference engine.
@@ -422,7 +397,9 @@ mod tests {
 
     #[test]
     fn test_function_registry() {
-        let mut registry = FunctionRegistry::new();
+        use crate::parsers::function_registry::FunctionRegistryTrie;
+
+        let mut registry = FunctionRegistryTrie::new();
 
         registry.register("pkg.module.func".to_string(), PathBuf::from("/pkg/module.py"));
         registry.register("other.func2".to_string(), PathBuf::from("/other.py"));

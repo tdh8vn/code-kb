@@ -52,10 +52,13 @@
 
 pub mod ast_cache;
 pub mod ast_utils;
+pub mod call_extractors;
+pub mod call_processor;
 pub mod definition_extractors;
 pub mod definition_processor;
 pub mod error;
 pub mod factory;
+pub mod function_registry;
 pub mod import_processor;
 pub mod language_config;
 pub mod parser_pool;
@@ -72,10 +75,13 @@ pub use ast_utils::{
 };
 pub use definition_processor::DefinitionProcessorImpl;
 pub use error::{ParserError, ParserResult};
-pub use factory::{FunctionRegistry, GraphIngestor, ProcessorFactory, SharedFunctionRegistry, SharedIngestor};
+pub use factory::{GraphIngestor, ProcessorFactory, SharedFunctionRegistry, SharedIngestor};
+pub use function_registry::{
+    EntityType, FunctionRegistryTrie, RegistryEntry, RegistryMetadata,
+};
 pub use import_processor::{
-    Import, ImportExtractor, ImportMapping, ImportRegistry, ImportType, ModuleResolution,
-    ModuleResolver,
+    Import, ImportExtractor, ImportMapping, ImportProcessorImpl, ImportRegistry, ImportType,
+    ModuleResolution, ModuleResolver, SharedImportRegistry,
 };
 pub use language_config::{Language, LanguageConfig, LanguageFamily};
 pub use structure_processor::{

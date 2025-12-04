@@ -293,7 +293,7 @@ pub fn extract_impl_target(node: Node, source: &[u8]) -> Option<String> {
     }
 
     // Check for trait implementation: impl Trait for Type
-    if let Some(trait_node) = node.child_by_field_name("trait") {
+    if let Some(_trait_node) = node.child_by_field_name("trait") {
         // This is a trait implementation, get the type
         if let Some(type_node) = node.child_by_field_name("type") {
             return ast_utils::node_text(type_node, source).map(|s| s.to_string());

@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-04 (P2-011 complete: StructureProcessor integrated)
+**Last Updated**: 2025-12-04 (P2-012 + P2-014 complete: CallProcessor + FunctionRegistryTrie)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 1 Complete → Phase 2 Ready
+**Status**: Phase 1 Complete → Phase 2 In Progress (55%)
 
 ---
 
@@ -11,14 +11,14 @@
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
-| Phase 2: Parser & Indexing | 🔄 In Progress | 45% | 10/22 |
+| Phase 2: Parser & Indexing | 🔄 In Progress | 55% | 12/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **25%** | **35/144** |
+| **Total** | 🔄 In Progress | **26%** | **37/144** |
 
 ---
 
@@ -26,7 +26,7 @@
 
 | Requirement | Priority | Related Tasks | Status |
 |-------------|----------|---------------|--------|
-| REQ-1: Parallel AST Parsing | ⚡ CRITICAL | P2-012, P2-013 | ⬜ |
+| REQ-1: Parallel AST Parsing | ⚡ CRITICAL | P2-012, P2-013 | 🔄 Partial (P2-012 ✅) |
 | REQ-2: Incremental Parsing | ⚡ CRITICAL | P2-016 | ⬜ |
 | REQ-3: Memory-Efficient AST Caching | 📊 HIGH | P8-008 | ⬜ |
 | REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018 | ⬜ |
@@ -134,7 +134,7 @@
 | P2-009 | DefinitionProcessor | 🔴 CRITICAL | ✅ | P2-008 | Functions, classes, methods - 35 tests passing |
 | P2-010 | ImportProcessor | 🔴 CRITICAL | ✅ | P2-008 | Module resolution - 24 import tests passing |
 | P2-011 | StructureProcessor | 🔴 CRITICAL | ✅ | P2-008 | Packages, folders, files - 5 tests passing + factory integration |
-| P2-012 | CallProcessor | 🔴 CRITICAL | ⬜ | P2-009, P2-010 | CALLS relationships |
+| P2-012 | CallProcessor | 🔴 CRITICAL | ✅ | P2-009, P2-010 | CALLS relationships - 4 language extractors + 5-phase resolution |
 | P2-013 | TypeInferenceEngine | 🟡 HIGH | ⬜ | P2-012 | Cross-language |
 | P2-013-A | Generic Type Tracker (REQ-14) | 🔴 CRITICAL | ⬜ | P2-013 | Track List<User>, Map<K,V> type parameters |
 | P2-013-B | Method Reference Support (REQ-15) | 🟡 HIGH | ⬜ | P2-012, P2-013 | Java 8+ Class::method resolution |
@@ -144,7 +144,7 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P2-014 | FunctionRegistryTrie | 🔴 CRITICAL | ⬜ | P2-009 | O(k) qualified name lookup |
+| P2-014 | FunctionRegistryTrie | 🔴 CRITICAL | ✅ | P2-009 | O(k) qualified name lookup - 11 tests passing |
 | P2-015 | Parallel AST parsing (Rayon) | 🔴 CRITICAL | ⬜ | P2-008 | **REQ-1**: 5-10x speedup |
 | P2-016 | DashMap concurrent AST cache | 🔴 CRITICAL | ⬜ | P2-015 | Thread-safe cache |
 | P2-017 | FalkorDBIngestor: batched writes | 🔴 CRITICAL | ⬜ | P1-012 | Configurable batch size |

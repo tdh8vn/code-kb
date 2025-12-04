@@ -143,8 +143,8 @@ fn extract_function_def(node: Node, source: &[u8], file_path: &PathBuf) -> Optio
         .and_then(|t| ast_utils::node_text(t, source))
         .map(|s| s.to_string());
 
-    // Extract decorators
-    let decorators = extract_decorators(node, source);
+    // Extract decorators (will be used for method detection in future)
+    let _decorators = extract_decorators(node, source);
 
     // Check for async function
     let is_async = node

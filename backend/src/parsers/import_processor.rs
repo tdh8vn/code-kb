@@ -7,7 +7,7 @@
 //! - Create IMPORTS relationships in the graph
 //!
 //! Architecture:
-//! ```
+//! ```text
 //! ImportProcessor (Orchestrator)
 //! ├── ImportExtractor (trait, per-language)
 //! │   ├── JavaImportExtractor
@@ -574,6 +574,31 @@ impl ImportRegistry {
             .unwrap_or(false)
     }
 
+    /// Resolve a local symbol name to its fully qualified name in a module.
+    ///
+    /// Example: In a module that has `from os.path import join`,
+    /// `resolve_symbol("module.main", "join")` returns `Some("os.path.join")`
+    pub fn resolve_symbol(&self, module_qn: &str, symbol_name: &str) -> Option<String> {
+        let mapping = self.mappings.get(module_qn)?;
+        for import in &mapping.imports {
+            if import.local_name == symbol_name {
+                return Some(import.full_qualified_name.clone());
+            }
+            // Check if alias matches
+            if let Some(alias) = &import.alias {
+                if alias == symbol_name {
+                    return Some(import.full_qualified_name.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// Get import mapping by file path.
+    pub fn get_by_file(&self, file_path: &std::path::Path) -> Option<&ImportMapping> {
+        self.mappings.values().find(|m| m.file_path == file_path)
+    }
+
     /// Clear all import mappings.
     pub fn clear(&mut self) {
         self.mappings.clear();
@@ -593,6 +618,271 @@ impl ImportRegistry {
 impl Default for ImportRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ============================================================================
+// ImportProcessorImpl
+// ============================================================================
+
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+
+use crate::parsers::error::ParserResult;
+use crate::parsers::factory::SharedIngestor;
+use crate::parsers::processor_traits::{ImportProcessor, ProcessingResult};
+
+/// Shared import registry for cross-file import resolution.
+pub type SharedImportRegistry = Arc<RwLock<ImportRegistry>>;
+
+/// Implementation of ImportProcessor.
+///
+/// Processes import statements and creates IMPORTS relationships in the graph.
+pub struct ImportProcessorImpl {
+    /// Graph ingestor for creating relationships.
+    ingestor: SharedIngestor,
+
+    /// Repository root path.
+    repo_path: PathBuf,
+
+    /// Project name for qualified name prefix.
+    project_name: String,
+
+    /// Module resolver for determining import types.
+    module_resolver: RwLock<ModuleResolver>,
+
+    /// Import registry for storing parsed imports.
+    import_registry: SharedImportRegistry,
+
+    /// Language-specific extractors.
+    python_extractor: PythonImportExtractor,
+    java_extractor: JavaImportExtractor,
+}
+
+impl ImportProcessorImpl {
+    /// Create a new ImportProcessorImpl.
+    pub fn new(
+        ingestor: SharedIngestor,
+        repo_path: PathBuf,
+        project_name: String,
+    ) -> Self {
+        let module_resolver = ModuleResolver::new(repo_path.clone(), project_name.clone());
+
+        Self {
+            ingestor,
+            repo_path,
+            project_name,
+            module_resolver: RwLock::new(module_resolver),
+            import_registry: Arc::new(RwLock::new(ImportRegistry::new())),
+            python_extractor: PythonImportExtractor::new(),
+            java_extractor: JavaImportExtractor::new(),
+        }
+    }
+
+    /// Create with a shared import registry.
+    pub fn with_registry(
+        ingestor: SharedIngestor,
+        repo_path: PathBuf,
+        project_name: String,
+        import_registry: SharedImportRegistry,
+    ) -> Self {
+        let module_resolver = ModuleResolver::new(repo_path.clone(), project_name.clone());
+
+        Self {
+            ingestor,
+            repo_path,
+            project_name,
+            module_resolver: RwLock::new(module_resolver),
+            import_registry,
+            python_extractor: PythonImportExtractor::new(),
+            java_extractor: JavaImportExtractor::new(),
+        }
+    }
+
+    /// Get the import registry.
+    pub fn import_registry(&self) -> SharedImportRegistry {
+        Arc::clone(&self.import_registry)
+    }
+
+    /// Calculate the module qualified name from file path.
+    fn calculate_module_qn(&self, file_path: &Path) -> Option<String> {
+        let relative = file_path.strip_prefix(&self.repo_path).ok()?;
+
+        let mut parts: Vec<String> = Vec::new();
+        parts.push(self.project_name.clone());
+
+        for component in relative.components() {
+            if let std::path::Component::Normal(os_str) = component {
+                if let Some(s) = os_str.to_str() {
+                    // Handle special file names
+                    let name = s
+                        .trim_end_matches(".py")
+                        .trim_end_matches(".java")
+                        .trim_end_matches(".js")
+                        .trim_end_matches(".ts")
+                        .trim_end_matches(".jsx")
+                        .trim_end_matches(".tsx")
+                        .trim_end_matches(".rs");
+
+                    // Skip __init__.py, mod.rs, index.js - use parent as module
+                    if name == "__init__" || name == "mod" || name == "index" {
+                        continue;
+                    }
+
+                    parts.push(name.to_string());
+                }
+            }
+        }
+
+        Some(parts.join("."))
+    }
+
+    /// Extract imports using the appropriate language extractor.
+    fn extract_imports(
+        &self,
+        root: tree_sitter::Node,
+        source: &[u8],
+        file_path: &Path,
+        module_qn: &str,
+        language: Language,
+    ) -> Vec<Import> {
+        let path_buf = file_path.to_path_buf();
+
+        match language {
+            Language::Python => {
+                self.python_extractor.extract_imports(root, source, &path_buf, module_qn)
+            }
+            Language::Java => {
+                self.java_extractor.extract_imports(root, source, &path_buf, module_qn)
+            }
+            Language::JavaScript | Language::TypeScript => {
+                // TODO: Implement JavaScript/TypeScript extractor
+                // For now, return empty - will be added in P2-012
+                Vec::new()
+            }
+            Language::Rust => {
+                // TODO: Implement Rust extractor
+                // For now, return empty - will be added in P2-012
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Resolve imports and create IMPORTS relationships.
+    fn process_imports_internal(
+        &self,
+        imports: &[Import],
+        module_qn: &str,
+        language: Language,
+    ) -> ProcessingResult {
+        let mut result = ProcessingResult::new();
+        let mut resolver = self.module_resolver.write().unwrap();
+
+        for import in imports {
+            // Resolve the import to determine if it's local, stdlib, or external
+            let resolution = resolver.resolve_module(
+                &import.source_module,
+                language,
+                module_qn,
+            );
+
+            // Create IMPORTS relationship for local modules only
+            if let ModuleResolution::Local(ref target_qn) = resolution {
+                // Create IMPORTS relationship: this_module -> imported_module
+                // Note: properties are not used in current GraphIngestor interface
+                // but kept for future use when relationship properties are supported
+
+                self.ingestor.add_relationship(
+                    module_qn,
+                    "IMPORTS",
+                    target_qn,
+                );
+
+                result.relationships_count += 1;
+            }
+
+            // For external packages, create DEPENDS_ON_EXTERNAL relationship
+            if matches!(&resolution, ModuleResolution::External) {
+                // Extract package name (first part of import path)
+                let package_name = import.source_module.split('.').next()
+                    .unwrap_or(&import.source_module);
+
+                self.ingestor.add_relationship(
+                    module_qn,
+                    "DEPENDS_ON_EXTERNAL",
+                    package_name,
+                );
+
+                result.relationships_count += 1;
+            }
+        }
+
+        result
+    }
+}
+
+impl ImportProcessor for ImportProcessorImpl {
+    fn process_imports(
+        &self,
+        file_path: &Path,
+        tree: &tree_sitter::Tree,
+        source: &[u8],
+        language: Language,
+    ) -> ParserResult<ProcessingResult> {
+        // Calculate module QN
+        let module_qn = self.calculate_module_qn(file_path)
+            .ok_or_else(|| crate::parsers::error::ParserError::AstExtractionError(
+                format!("Cannot calculate module QN for: {:?}", file_path)
+            ))?;
+
+        // Extract imports using language-specific extractor
+        let imports = self.extract_imports(
+            tree.root_node(),
+            source,
+            file_path,
+            &module_qn,
+            language,
+        );
+
+        // Create import mapping and register
+        let mut mapping = ImportMapping::new(
+            module_qn.clone(),
+            file_path.to_path_buf(),
+            language,
+        );
+        for import in &imports {
+            mapping.add_import(import.clone());
+        }
+
+        // Register in import registry
+        {
+            let mut registry = self.import_registry.write().unwrap();
+            registry.register(mapping);
+        }
+
+        // Process imports and create relationships
+        let result = self.process_imports_internal(&imports, &module_qn, language);
+
+        Ok(result)
+    }
+
+    fn resolve_import(&self, import_path: &str, file_path: &Path) -> Option<String> {
+        // Get the module QN for the file
+        let module_qn = self.calculate_module_qn(file_path)?;
+
+        // Check import registry for the mapping
+        let registry = self.import_registry.read().unwrap();
+        if let Some(mapping) = registry.get(&module_qn) {
+            // Find the import that matches
+            for import in &mapping.imports {
+                if import.local_name == import_path {
+                    return Some(import.full_qualified_name.clone());
+                }
+            }
+        }
+
+        None
     }
 }
 
