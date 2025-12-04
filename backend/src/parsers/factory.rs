@@ -209,7 +209,7 @@ impl ProcessorFactory {
     /// Creates project hierarchy (folders, packages, modules).
     /// Implemented in task P2-011.
     pub fn structure_processor(&self) -> &dyn StructureProcessor {
-        let mut guard = self.structure_processor.write().unwrap();
+        let guard = self.structure_processor.write().unwrap();
         if guard.is_none() {
             panic!("StructureProcessor not registered. Implement in P2-011.");
             // When P2-011 is complete, replace with:
@@ -224,7 +224,7 @@ impl ProcessorFactory {
     /// Extracts functions, classes, methods, and other definitions.
     /// Implemented in task P2-009.
     pub fn definition_processor(&self) -> &dyn DefinitionProcessor {
-        let mut guard = self.definition_processor.write().unwrap();
+        let guard = self.definition_processor.write().unwrap();
         if guard.is_none() {
             panic!("DefinitionProcessor not registered. Implement in P2-009.");
             // When P2-009 is complete, replace with:
@@ -238,7 +238,7 @@ impl ProcessorFactory {
     /// Resolves import statements and module dependencies.
     /// Implemented in task P2-010.
     pub fn import_processor(&self) -> &dyn ImportProcessor {
-        let mut guard = self.import_processor.write().unwrap();
+        let guard = self.import_processor.write().unwrap();
         if guard.is_none() {
             panic!("ImportProcessor not registered. Implement in P2-010.");
             // When P2-010 is complete, replace with:
@@ -252,7 +252,7 @@ impl ProcessorFactory {
     /// Resolves function calls and creates CALLS relationships.
     /// Implemented in task P2-012.
     pub fn call_processor(&self) -> &dyn CallProcessor {
-        let mut guard = self.call_processor.write().unwrap();
+        let guard = self.call_processor.write().unwrap();
         if guard.is_none() {
             panic!("CallProcessor not registered. Implement in P2-012.");
             // When P2-012 is complete, replace with:
@@ -266,7 +266,7 @@ impl ProcessorFactory {
     /// Infers types for better call resolution.
     /// Implemented in task P2-013.
     pub fn type_inference_engine(&self) -> &dyn TypeInferenceEngine {
-        let mut guard = self.type_inference.write().unwrap();
+        let guard = self.type_inference.write().unwrap();
         if guard.is_none() {
             panic!("TypeInferenceEngine not registered. Implement in P2-013.");
             // When P2-013 is complete, replace with:
@@ -371,14 +371,16 @@ mod tests {
 
         // Function registry should be accessible
         {
-            let mut registry = factory.function_registry().write().unwrap();
-            registry.register("test.func".to_string(), PathBuf::from("/test.py"));
+            let registry = factory.function_registry();
+            let mut guard = registry.write().unwrap();
+            guard.register("test.func".to_string(), PathBuf::from("/test.py"));
         }
 
         // Should be visible from the same factory
         {
-            let registry = factory.function_registry().read().unwrap();
-            assert!(registry.lookup("test.func").is_some());
+            let registry = factory.function_registry();
+            let guard = registry.read().unwrap();
+            assert!(guard.lookup("test.func").is_some());
         }
     }
 
