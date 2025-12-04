@@ -22,7 +22,9 @@
       "Bash(timeout /t 15 /nobreak)",
       "Bash(where link.exe:*)",
       "Bash(pkill:*)",
-      "Bash(taskkill:*)"
+      "Bash(taskkill:*)",
+      "Bash(git push:*)",
+      "Bash(cargo test:*)"
     ],
     "deny": [],
     "ask": []

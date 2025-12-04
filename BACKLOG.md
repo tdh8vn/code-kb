@@ -11,14 +11,14 @@
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
-| Phase 2: Parser & Indexing | 🔄 In Progress | 36% | 8/22 |
+| Phase 2: Parser & Indexing | 🔄 In Progress | 41% | 9/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **23%** | **33/144** |
+| **Total** | 🔄 In Progress | **24%** | **34/144** |
 
 ---
 
@@ -132,8 +132,8 @@
 |----|------|----------|--------|--------------|-------|
 | P2-008 | ProcessorFactory with DI | 🔴 CRITICAL | ✅ | P2-007 | Ref: parsers/factory.py |
 | P2-009 | DefinitionProcessor | 🔴 CRITICAL | ✅ | P2-008 | Functions, classes, methods - 35 tests passing |
-| P2-010 | ImportProcessor | 🔴 CRITICAL | ⬜ | P2-008 | Module resolution |
-| P2-011 | StructureProcessor | 🔴 CRITICAL | ⬜ | P2-008 | Packages, folders |
+| P2-010 | ImportProcessor | 🔴 CRITICAL | ✅ | P2-008 | Module resolution - 24 import tests passing |
+| P2-011 | StructureProcessor | 🔴 CRITICAL | 🔄 | P2-008 | Packages, folders |
 | P2-012 | CallProcessor | 🔴 CRITICAL | ⬜ | P2-009, P2-010 | CALLS relationships |
 | P2-013 | TypeInferenceEngine | 🟡 HIGH | ⬜ | P2-012 | Cross-language |
 | P2-013-A | Generic Type Tracker (REQ-14) | 🔴 CRITICAL | ⬜ | P2-013 | Track List<User>, Map<K,V> type parameters |

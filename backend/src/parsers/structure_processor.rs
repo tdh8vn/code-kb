@@ -10,7 +10,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::parsers::error::ParserResult;
 use crate::parsers::language_config::{LanguageConfig, Language};
+use crate::parsers::processor_traits::{ProcessingResult, StructureProcessor as StructureProcessorTrait};
 
 /// Default ignore patterns for directories
 const DEFAULT_IGNORE_PATTERNS: &[&str] = &[
@@ -327,6 +329,42 @@ impl StructureProcessor {
         indicators.insert("Makefile");
 
         indicators
+    }
+}
+
+// Implement the StructureProcessor trait
+impl StructureProcessorTrait for StructureProcessor {
+    /// Process project structure and create hierarchy nodes.
+    fn process_structure(&self, repo_path: &Path) -> ParserResult<ProcessingResult> {
+        // Create a mutable clone to call identify_structure
+        let mut processor = StructureProcessor::new(
+            repo_path.to_path_buf(),
+            self.project_name.clone(),
+        );
+
+        let result = processor.identify_structure();
+
+        // Convert StructureResult to ProcessingResult
+        let entities_count = result.packages.len() + result.folders.len();
+        let relationships_count = result.package_relationships.len() + result.folder_relationships.len();
+
+        Ok(ProcessingResult {
+            entities_count,
+            relationships_count,
+            warnings: Vec::new(),
+        })
+    }
+
+    /// Process a single folder.
+    fn process_folder(&self, folder_path: &Path) -> ParserResult<ProcessingResult> {
+        // For a single folder, check if it's a package or regular folder
+        let is_pkg = self.is_package(folder_path);
+
+        Ok(ProcessingResult {
+            entities_count: 1,
+            relationships_count: 0, // Would need parent info to create relationship
+            warnings: Vec::new(),
+        })
     }
 }
 

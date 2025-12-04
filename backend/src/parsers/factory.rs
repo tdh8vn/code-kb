@@ -208,15 +208,17 @@ impl ProcessorFactory {
     ///
     /// Creates project hierarchy (folders, packages, modules).
     /// Implemented in task P2-011.
-    pub fn structure_processor(&self) -> &dyn StructureProcessor {
-        let guard = self.structure_processor.write().unwrap();
+    pub fn structure_processor(&self) -> Arc<dyn StructureProcessor + Send + Sync> {
+        let mut guard = self.structure_processor.write().unwrap();
         if guard.is_none() {
-            panic!("StructureProcessor not registered. Implement in P2-011.");
-            // When P2-011 is complete, replace with:
-            // *guard = Some(Box::new(StructureProcessorImpl::new(...)));
+            use crate::parsers::structure_processor::StructureProcessor as StructureProcessorImpl;
+
+            *guard = Some(Arc::new(StructureProcessorImpl::new(
+                self.repo_path.clone(),
+                self.project_name.clone(),
+            )));
         }
-        // This is a simplified version - in production, you'd return a proper reference
-        todo!("Return processor reference")
+        Arc::clone(guard.as_ref().unwrap())
     }
 
     /// Get or create the definition processor.
@@ -442,5 +444,39 @@ mod tests {
         ingestor.add_node("Function", props);
         ingestor.add_relationship("from", "CALLS", "to");
         assert!(ingestor.flush().is_ok());
+    }
+
+    #[test]
+    fn test_structure_processor_integration() {
+        use tempfile::TempDir;
+        use std::fs;
+
+        // Create a temporary directory with a package structure
+        let temp_dir = TempDir::new().unwrap();
+        let repo_path = temp_dir.path();
+
+        // Create a Python package
+        let pkg_path = repo_path.join("my_package");
+        fs::create_dir(&pkg_path).unwrap();
+        fs::write(pkg_path.join("__init__.py"), "").unwrap();
+
+        // Create factory
+        let ingestor: SharedIngestor = Arc::new(MockIngestor::new());
+        let ast_cache = Arc::new(AstCache::new());
+        let factory = ProcessorFactory::new(
+            ingestor,
+            repo_path.to_path_buf(),
+            "test_project".to_string(),
+            ast_cache,
+        );
+
+        // Get structure processor (should be lazily created)
+        let processor = factory.structure_processor();
+
+        // Process the structure
+        let result = processor.process_structure(repo_path).unwrap();
+
+        // Should have found at least the package
+        assert!(result.entities_count > 0);
     }
 }
