@@ -402,6 +402,7 @@
 | E-008 | API documentation (OpenAPI) | 🟡 HIGH | ⬜ | Swagger UI |
 | E-009 | Metrics dashboard | 🟢 MEDIUM | ⬜ | Prometheus/Grafana |
 | E-010 | Multi-language UI | 🟢 LOW | ⬜ | i18n support |
+| E-011 | User-configurable stdlib lists | 🟢 MEDIUM | ⬜ | P2-010 | Allow users to define custom stdlib modules per project |
 
 ---
 

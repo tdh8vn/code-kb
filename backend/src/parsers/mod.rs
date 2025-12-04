@@ -59,6 +59,7 @@ pub mod factory;
 pub mod language_config;
 pub mod parser_pool;
 pub mod processor_traits;
+pub mod stdlib_lists;
 
 // Re-export commonly used types
 pub use ast_cache::{AstCache, AstCacheConfig, CacheStats, SharedAstCache, new_shared_cache};
