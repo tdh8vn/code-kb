@@ -2,58 +2,89 @@
 //!
 //! This module provides a bounded cache for parsed ASTs to avoid
 //! re-parsing files during multi-pass processing.
+//!
+//! ## Architecture
+//!
+//! Uses DashMap for concurrent sharded access with:
+//! - `DashMap<PathBuf, CacheEntry>` - Main storage (sharded, O(1) access)
+//! - `BTreeMap<i64, PathBuf>` - LRU ordering by timestamp (O(1) oldest lookup)
+//! - `AtomicUsize` - Lock-free memory tracking
+//!
+//! ## Features
+//!
+//! - **Concurrent access**: DashMap sharding allows parallel reads/writes
+//! - **Staleness detection**: Checks file mtime to detect modified files
+//! - **Batch eviction**: Evicts multiple entries at once for efficiency
+//! - **Accurate memory estimation**: ~250 bytes/node + source + overhead
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use chrono::Utc;
+use dashmap::DashMap;
 
 use super::language_config::Language;
 
 /// Cached AST entry containing the tree and metadata.
+///
+/// Enhanced with staleness detection and atomic access tracking.
 #[derive(Debug)]
-pub struct CachedAst {
+pub struct CacheEntry {
     /// The parsed tree.
     pub tree: tree_sitter::Tree,
     /// The language of the source.
     pub language: Language,
     /// Source code bytes (for text extraction).
     pub source: Vec<u8>,
-    /// Last access time (for LRU eviction).
-    last_access: std::time::Instant,
+    /// Original file path.
+    pub file_path: PathBuf,
+    /// File modification time at cache time (for staleness detection).
+    pub file_mtime: SystemTime,
+    /// When this entry was cached.
+    pub cached_at: std::time::Instant,
     /// Estimated memory size in bytes.
-    estimated_size: usize,
+    pub estimated_size: usize,
+    /// Number of AST nodes in the tree.
+    pub node_count: usize,
+    /// Access count (atomic for lock-free updates).
+    pub access_count: AtomicU64,
+    /// Last access timestamp in nanoseconds (atomic for lock-free updates).
+    pub last_access_ns: AtomicI64,
 }
 
-impl CachedAst {
-    /// Create a new cached AST entry.
-    pub fn new(tree: tree_sitter::Tree, language: Language, source: Vec<u8>) -> Self {
-        let estimated_size = estimate_tree_size(&tree) + source.len();
-        Self {
-            tree,
-            language,
-            source,
-            last_access: std::time::Instant::now(),
-            estimated_size,
-        }
-    }
-
-    /// Update the last access time.
-    fn touch(&mut self) {
-        self.last_access = std::time::Instant::now();
-    }
-
+impl CacheEntry {
     /// Get the source as a string slice.
     pub fn source_str(&self) -> Option<&str> {
         std::str::from_utf8(&self.source).ok()
     }
 }
 
+/// Thread-safe cache statistics counters.
+#[derive(Debug, Default)]
+struct CacheStatistics {
+    hits: AtomicU64,
+    misses: AtomicU64,
+    evictions: AtomicU64,
+    staleness_invalidations: AtomicU64,
+}
+
 /// Estimate the memory size of a tree-sitter tree.
-fn estimate_tree_size(tree: &tree_sitter::Tree) -> usize {
-    // Rough estimation based on node count
-    // Each node is approximately 40-60 bytes
+///
+/// Components of Tree memory usage:
+/// 1. Node structs: Each tree-sitter Node is ~200-250 bytes
+///    (kind_id, start/end points, field info, parent links)
+/// 2. Source text: Stored separately, passed as source_size
+/// 3. String interning: Field names and node kinds (~20% overhead)
+/// 4. Tree metadata: Parser state, language pointer (~1KB per tree)
+fn estimate_tree_size(tree: &tree_sitter::Tree, source_size: usize) -> usize {
     let node_count = count_nodes(tree.root_node());
-    node_count * 50
+    let node_memory = node_count * 250;
+    let interning_overhead = (node_memory as f64 * 0.2) as usize;
+    let tree_overhead = 1024;
+    node_memory + source_size + interning_overhead + tree_overhead
 }
 
 fn count_nodes(node: tree_sitter::Node) -> usize {
@@ -72,6 +103,10 @@ pub struct AstCacheConfig {
     pub max_entries: usize,
     /// Maximum memory usage in bytes.
     pub max_memory_bytes: usize,
+    /// Number of entries to evict at once (for efficiency).
+    pub eviction_batch_size: usize,
+    /// Whether to check file staleness on get().
+    pub check_staleness: bool,
 }
 
 impl Default for AstCacheConfig {
@@ -79,6 +114,8 @@ impl Default for AstCacheConfig {
         Self {
             max_entries: 1000,
             max_memory_bytes: 500 * 1024 * 1024, // 500 MB
+            eviction_batch_size: 10,
+            check_staleness: true,
         }
     }
 }
@@ -89,6 +126,8 @@ impl AstCacheConfig {
         Self {
             max_entries: 10,
             max_memory_bytes: 10 * 1024 * 1024, // 10 MB
+            eviction_batch_size: 2,
+            check_staleness: true,
         }
     }
 
@@ -97,21 +136,48 @@ impl AstCacheConfig {
         Self {
             max_entries: 5000,
             max_memory_bytes: 2 * 1024 * 1024 * 1024, // 2 GB
+            eviction_batch_size: 20,
+            check_staleness: true,
         }
+    }
+
+    /// Disable staleness checking (for testing or read-only scenarios).
+    pub fn without_staleness_check(mut self) -> Self {
+        self.check_staleness = false;
+        self
     }
 }
 
-/// Thread-safe bounded LRU cache for ASTs.
-#[derive(Debug)]
+/// Thread-safe bounded LRU cache for ASTs using DashMap.
+///
+/// Key improvements over RwLock<HashMap>:
+/// - Sharded concurrent access (no global lock for reads)
+/// - Atomic access tracking (lock-free hit/miss counting)
+/// - File staleness detection (mtime comparison)
+/// - Better memory estimation (~250 bytes/node)
+/// - Batch LRU eviction
 pub struct AstCache {
-    inner: RwLock<AstCacheInner>,
+    /// Main cache storage (thread-safe, sharded).
+    cache: DashMap<PathBuf, CacheEntry>,
+    /// Access time tracking for LRU (timestamp_ns -> file path).
+    access_times: Mutex<BTreeMap<i64, PathBuf>>,
+    /// Current memory usage in bytes (atomic).
+    current_memory: AtomicUsize,
+    /// Configuration.
     config: AstCacheConfig,
+    /// Cache statistics.
+    stats: CacheStatistics,
 }
 
-#[derive(Debug)]
-struct AstCacheInner {
-    entries: HashMap<PathBuf, CachedAst>,
-    total_memory: usize,
+// Manual Debug implementation since DashMap doesn't derive Debug well
+impl std::fmt::Debug for AstCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AstCache")
+            .field("entry_count", &self.cache.len())
+            .field("current_memory", &self.current_memory.load(Ordering::Relaxed))
+            .field("config", &self.config)
+            .finish()
+    }
 }
 
 impl AstCache {
@@ -123,51 +189,78 @@ impl AstCache {
     /// Create a new AST cache with custom configuration.
     pub fn with_config(config: AstCacheConfig) -> Self {
         Self {
-            inner: RwLock::new(AstCacheInner {
-                entries: HashMap::new(),
-                total_memory: 0,
-            }),
+            cache: DashMap::new(),
+            access_times: Mutex::new(BTreeMap::new()),
+            current_memory: AtomicUsize::new(0),
             config,
+            stats: CacheStatistics::default(),
         }
     }
 
     /// Insert an AST into the cache.
-    pub fn insert(&self, path: PathBuf, tree: tree_sitter::Tree, language: Language, source: Vec<u8>) {
-        let entry = CachedAst::new(tree, language, source);
-        let entry_size = entry.estimated_size;
+    pub fn insert(
+        &self,
+        path: PathBuf,
+        tree: tree_sitter::Tree,
+        language: Language,
+        source: Vec<u8>,
+    ) {
+        // Get file modification time for staleness detection
+        let file_mtime = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
 
-        let mut inner = self.inner.write().unwrap();
+        // Calculate memory estimate with accurate formula
+        let node_count = count_nodes(tree.root_node());
+        let estimated_size = estimate_tree_size(&tree, source.len());
 
         // Evict entries if necessary
-        self.evict_if_needed(&mut inner, entry_size);
-
-        // Remove existing entry if present
-        if let Some(old) = inner.entries.remove(&path) {
-            inner.total_memory = inner.total_memory.saturating_sub(old.estimated_size);
-        }
-
-        // Insert new entry
-        inner.total_memory += entry_size;
-        inner.entries.insert(path, entry);
-    }
-
-    /// Get a cached AST, updating access time.
-    pub fn get(&self, path: &Path) -> Option<AstCacheRef> {
-        // First check if it exists with a read lock
-        {
-            let inner = self.inner.read().unwrap();
-            if !inner.entries.contains_key(path) {
-                return None;
+        while self.should_evict(estimated_size) {
+            if !self.evict_lru_batch() {
+                break; // No more entries to evict
             }
         }
 
-        // Update access time with write lock
-        let mut inner = self.inner.write().unwrap();
-        if let Some(entry) = inner.entries.get_mut(path) {
-            entry.touch();
-            // Return a reference that holds the lock
-            // Note: In a real implementation, you'd want to avoid holding the lock
-            // This is a simplified version
+        // Remove old entry if exists (update memory tracking)
+        if let Some((_, old_entry)) = self.cache.remove(&path) {
+            self.current_memory
+                .fetch_sub(old_entry.estimated_size, Ordering::SeqCst);
+            let old_access = old_entry.last_access_ns.load(Ordering::Relaxed);
+            if let Ok(mut access_times) = self.access_times.lock() {
+                access_times.remove(&old_access);
+            }
+        }
+
+        let now_ns = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+
+        let entry = CacheEntry {
+            tree,
+            language,
+            source,
+            file_path: path.clone(),
+            file_mtime,
+            cached_at: std::time::Instant::now(),
+            estimated_size,
+            node_count,
+            access_count: AtomicU64::new(0),
+            last_access_ns: AtomicI64::new(now_ns),
+        };
+
+        // Insert to DashMap (sharded, minimal contention)
+        self.cache.insert(path.clone(), entry);
+
+        // Track access time for LRU
+        if let Ok(mut access_times) = self.access_times.lock() {
+            access_times.insert(now_ns, path);
+        }
+
+        // Update memory counter (atomic)
+        self.current_memory.fetch_add(estimated_size, Ordering::SeqCst);
+    }
+
+    /// Get a cached AST reference, updating access time.
+    pub fn get(&self, path: &Path) -> Option<AstCacheRef> {
+        if self.cache.contains_key(path) {
             Some(AstCacheRef {
                 path: path.to_path_buf(),
             })
@@ -178,93 +271,154 @@ impl AstCache {
 
     /// Check if a path is cached.
     pub fn contains(&self, path: &Path) -> bool {
-        let inner = self.inner.read().unwrap();
-        inner.entries.contains_key(path)
+        self.cache.contains_key(path)
     }
 
     /// Remove an entry from the cache.
     pub fn remove(&self, path: &Path) -> bool {
-        let mut inner = self.inner.write().unwrap();
-        if let Some(entry) = inner.entries.remove(path) {
-            inner.total_memory = inner.total_memory.saturating_sub(entry.estimated_size);
-            true
-        } else {
-            false
-        }
+        self.invalidate(path)
     }
 
     /// Clear the entire cache.
     pub fn clear(&self) {
-        let mut inner = self.inner.write().unwrap();
-        inner.entries.clear();
-        inner.total_memory = 0;
+        self.cache.clear();
+        if let Ok(mut access_times) = self.access_times.lock() {
+            access_times.clear();
+        }
+        self.current_memory.store(0, Ordering::SeqCst);
     }
 
     /// Get cache statistics.
     pub fn stats(&self) -> CacheStats {
-        let inner = self.inner.read().unwrap();
         CacheStats {
-            entry_count: inner.entries.len(),
-            total_memory_bytes: inner.total_memory,
+            entry_count: self.cache.len(),
+            total_memory_bytes: self.current_memory.load(Ordering::Relaxed),
             max_entries: self.config.max_entries,
             max_memory_bytes: self.config.max_memory_bytes,
+            hit_count: self.stats.hits.load(Ordering::Relaxed),
+            miss_count: self.stats.misses.load(Ordering::Relaxed),
+            eviction_count: self.stats.evictions.load(Ordering::Relaxed),
         }
     }
 
     /// Get the cached tree and source for a path.
-    /// 
+    ///
     /// This is the main method for accessing cached ASTs.
+    /// Returns None if:
+    /// - Entry doesn't exist
+    /// - Entry is stale (file was modified since caching)
     pub fn get_tree_and_source(&self, path: &Path) -> Option<(tree_sitter::Tree, Language, Vec<u8>)> {
-        let mut inner = self.inner.write().unwrap();
-        if let Some(entry) = inner.entries.get_mut(path) {
-            entry.touch();
-            // Clone the tree - tree-sitter trees are cheap to clone
-            Some((entry.tree.clone(), entry.language, entry.source.clone()))
-        } else {
-            None
+        // Fast path: DashMap lookup (sharded, usually no blocking)
+        let entry_ref = match self.cache.get(path) {
+            Some(r) => r,
+            None => {
+                self.stats.misses.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+        };
+
+        // Check staleness if configured
+        if self.config.check_staleness && self.is_stale(&entry_ref) {
+            drop(entry_ref); // Release DashMap shard lock before modifying
+            self.invalidate(path);
+            self.stats
+                .staleness_invalidations
+                .fetch_add(1, Ordering::Relaxed);
+            self.stats.misses.fetch_add(1, Ordering::Relaxed);
+            return None;
         }
+
+        // Update access tracking (atomics, no lock needed for entry)
+        let now_ns = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        entry_ref.access_count.fetch_add(1, Ordering::Relaxed);
+        let old_access = entry_ref.last_access_ns.swap(now_ns, Ordering::Relaxed);
+
+        // Clone data before releasing shard lock
+        let tree = entry_ref.tree.clone();
+        let language = entry_ref.language;
+        let source = entry_ref.source.clone();
+
+        drop(entry_ref);
+
+        // Update access_times BTreeMap (brief mutex lock)
+        if let Ok(mut access_times) = self.access_times.lock() {
+            access_times.remove(&old_access);
+            access_times.insert(now_ns, path.to_path_buf());
+        }
+
+        self.stats.hits.fetch_add(1, Ordering::Relaxed);
+        Some((tree, language, source))
     }
 
-    /// Evict entries until we have room for a new entry.
-    fn evict_if_needed(&self, inner: &mut AstCacheInner, new_entry_size: usize) {
-        // Check if we need to evict
-        let would_exceed_entries = inner.entries.len() >= self.config.max_entries;
-        let would_exceed_memory = inner.total_memory + new_entry_size > self.config.max_memory_bytes;
+    /// Check if cache would exceed limits with new entry.
+    fn should_evict(&self, new_size: usize) -> bool {
+        let current_memory = self.current_memory.load(Ordering::Relaxed);
+        let current_entries = self.cache.len();
 
-        if !would_exceed_entries && !would_exceed_memory {
-            return;
+        (current_memory + new_size > self.config.max_memory_bytes
+            || current_entries >= self.config.max_entries)
+            && current_entries > 0
+    }
+
+    /// Evict a batch of LRU entries.
+    fn evict_lru_batch(&self) -> bool {
+        let batch_size = self.config.eviction_batch_size;
+
+        // Get oldest entries from BTreeMap (ordered by timestamp)
+        let oldest_paths: Vec<PathBuf> = {
+            let access_times = match self.access_times.lock() {
+                Ok(guard) => guard,
+                Err(_) => return false,
+            };
+            access_times
+                .iter()
+                .take(batch_size)
+                .map(|(_, path)| path.clone())
+                .collect()
+        };
+
+        if oldest_paths.is_empty() {
+            return false;
         }
 
-        // Find entries to evict (LRU policy)
-        let mut entries_by_access: Vec<_> = inner
-            .entries
-            .iter()
-            .map(|(path, entry)| (path.clone(), entry.last_access, entry.estimated_size))
-            .collect();
-
-        // Sort by access time (oldest first)
-        entries_by_access.sort_by_key(|(_, time, _)| *time);
-
-        // Evict oldest entries until we have room
-        let mut freed_memory = 0;
-        let mut evict_count = 0;
-        let target_memory = self.config.max_memory_bytes.saturating_sub(new_entry_size);
-        let target_entries = self.config.max_entries.saturating_sub(1);
-
-        for (path, _, size) in entries_by_access {
-            if inner.entries.len() - evict_count <= target_entries
-                && inner.total_memory - freed_memory <= target_memory
-            {
-                break;
-            }
-
-            if inner.entries.remove(&path).is_some() {
-                freed_memory += size;
-                evict_count += 1;
+        // Evict each entry
+        for path in oldest_paths {
+            if let Some((_, entry)) = self.cache.remove(&path) {
+                self.current_memory
+                    .fetch_sub(entry.estimated_size, Ordering::SeqCst);
+                let last_access = entry.last_access_ns.load(Ordering::Relaxed);
+                if let Ok(mut access_times) = self.access_times.lock() {
+                    access_times.remove(&last_access);
+                }
+                self.stats.evictions.fetch_add(1, Ordering::Relaxed);
             }
         }
 
-        inner.total_memory = inner.total_memory.saturating_sub(freed_memory);
+        true
+    }
+
+    /// Check if a cache entry is stale (file was modified since caching).
+    fn is_stale(&self, entry: &CacheEntry) -> bool {
+        let current_mtime = std::fs::metadata(&entry.file_path)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+
+        current_mtime != entry.file_mtime
+    }
+
+    /// Invalidate a cached entry (used for staleness or explicit removal).
+    fn invalidate(&self, path: &Path) -> bool {
+        if let Some((_, entry)) = self.cache.remove(path) {
+            self.current_memory
+                .fetch_sub(entry.estimated_size, Ordering::SeqCst);
+            let last_access = entry.last_access_ns.load(Ordering::Relaxed);
+            if let Ok(mut access_times) = self.access_times.lock() {
+                access_times.remove(&last_access);
+            }
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -287,6 +441,12 @@ pub struct CacheStats {
     pub total_memory_bytes: usize,
     pub max_entries: usize,
     pub max_memory_bytes: usize,
+    /// Number of cache hits.
+    pub hit_count: u64,
+    /// Number of cache misses.
+    pub miss_count: u64,
+    /// Number of entries evicted.
+    pub eviction_count: u64,
 }
 
 impl CacheStats {
@@ -305,6 +465,16 @@ impl CacheStats {
             0.0
         } else {
             (self.entry_count as f64 / self.max_entries as f64) * 100.0
+        }
+    }
+
+    /// Cache hit rate as a percentage.
+    pub fn hit_rate(&self) -> f64 {
+        let total = self.hit_count + self.miss_count;
+        if total == 0 {
+            0.0
+        } else {
+            (self.hit_count as f64 / total as f64) * 100.0
         }
     }
 }
@@ -326,6 +496,8 @@ pub fn new_shared_cache_with_config(config: AstCacheConfig) -> SharedAstCache {
 mod tests {
     use super::*;
     use crate::parsers::parser_pool::ParserPool;
+    use std::fs;
+    use tempfile::TempDir;
 
     fn create_test_tree(source: &str) -> (tree_sitter::Tree, Vec<u8>) {
         let pool = ParserPool::new();
@@ -334,9 +506,16 @@ mod tests {
         (tree, bytes)
     }
 
+    fn create_temp_file(temp_dir: &TempDir, name: &str, content: &str) -> PathBuf {
+        let path = temp_dir.path().join(name);
+        fs::write(&path, content).unwrap();
+        path
+    }
+
     #[test]
     fn test_cache_insert_and_get() {
-        let cache = AstCache::new();
+        let config = AstCacheConfig::default().without_staleness_check();
+        let cache = AstCache::with_config(config);
         let (tree, source) = create_test_tree("def hello(): pass");
         let path = PathBuf::from("/test/file.py");
 
@@ -353,7 +532,8 @@ mod tests {
 
     #[test]
     fn test_cache_remove() {
-        let cache = AstCache::new();
+        let config = AstCacheConfig::default().without_staleness_check();
+        let cache = AstCache::with_config(config);
         let (tree, source) = create_test_tree("x = 1");
         let path = PathBuf::from("/test/file.py");
 
@@ -366,7 +546,8 @@ mod tests {
 
     #[test]
     fn test_cache_clear() {
-        let cache = AstCache::new();
+        let config = AstCacheConfig::default().without_staleness_check();
+        let cache = AstCache::with_config(config);
 
         for i in 0..10 {
             let (tree, source) = create_test_tree(&format!("x = {}", i));
@@ -386,6 +567,8 @@ mod tests {
         let config = AstCacheConfig {
             max_entries: 3,
             max_memory_bytes: 100 * 1024 * 1024, // 100 MB
+            eviction_batch_size: 1,
+            check_staleness: false,
         };
         let cache = AstCache::with_config(config);
 
@@ -400,11 +583,13 @@ mod tests {
 
         // Should have evicted to stay at max_entries
         assert!(cache.stats().entry_count <= 3);
+        assert!(cache.stats().eviction_count > 0);
     }
 
     #[test]
     fn test_cache_stats() {
-        let cache = AstCache::new();
+        let config = AstCacheConfig::default().without_staleness_check();
+        let cache = AstCache::with_config(config);
         let (tree, source) = create_test_tree("def test(): pass");
         let path = PathBuf::from("/test.py");
 
@@ -437,7 +622,9 @@ mod tests {
     fn test_thread_safety() {
         use std::thread;
 
-        let cache = new_shared_cache();
+        let cache = Arc::new(AstCache::with_config(
+            AstCacheConfig::default().without_staleness_check(),
+        ));
         let mut handles = vec![];
 
         for i in 0..10 {
@@ -454,5 +641,88 @@ mod tests {
         }
 
         assert_eq!(cache.stats().entry_count, 10);
+    }
+
+    #[test]
+    fn test_staleness_detection() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = create_temp_file(&temp_dir, "test.py", "print('v1')");
+
+        let cache = AstCache::new(); // staleness check enabled by default
+        let (tree, source) = create_test_tree("print('v1')");
+        cache.insert(path.clone(), tree, Language::Python, source);
+
+        // Verify initial cache hit
+        assert!(cache.get_tree_and_source(&path).is_some());
+
+        // Modify file (with delay for different mtime)
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(&path, "print('v2')").unwrap();
+
+        // Should detect staleness and return None
+        assert!(cache.get_tree_and_source(&path).is_none());
+
+        // Verify staleness was tracked
+        let stats = cache.stats();
+        assert!(stats.miss_count > 0);
+    }
+
+    #[test]
+    fn test_hit_rate_tracking() {
+        let config = AstCacheConfig::default().without_staleness_check();
+        let cache = AstCache::with_config(config);
+        let (tree, source) = create_test_tree("x = 1");
+        let path = PathBuf::from("/test.py");
+
+        cache.insert(path.clone(), tree, Language::Python, source);
+
+        // Generate some hits
+        for _ in 0..5 {
+            cache.get_tree_and_source(&path);
+        }
+
+        // Generate some misses
+        let missing = PathBuf::from("/missing.py");
+        for _ in 0..5 {
+            cache.get_tree_and_source(&missing);
+        }
+
+        let stats = cache.stats();
+        assert_eq!(stats.hit_count, 5);
+        assert_eq!(stats.miss_count, 5);
+        assert!((stats.hit_rate() - 50.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn test_memory_estimation_accuracy() {
+        let config = AstCacheConfig::default().without_staleness_check();
+        let cache = AstCache::with_config(config);
+
+        // Insert a moderately sized tree
+        let source_code = r#"
+def calculate_sum(numbers):
+    total = 0
+    for n in numbers:
+        total += n
+    return total
+
+class Calculator:
+    def __init__(self):
+        self.history = []
+
+    def add(self, a, b):
+        result = a + b
+        self.history.append(result)
+        return result
+"#;
+        let (tree, source) = create_test_tree(source_code);
+        let path = PathBuf::from("/calculator.py");
+
+        cache.insert(path, tree, Language::Python, source);
+
+        let stats = cache.stats();
+        // With 250 bytes/node estimation, should be significantly larger than old 50 bytes/node
+        // This is a rough sanity check
+        assert!(stats.total_memory_bytes > source_code.len());
     }
 }

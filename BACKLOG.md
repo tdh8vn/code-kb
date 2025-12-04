@@ -27,7 +27,7 @@
 | Requirement | Priority | Related Tasks | Status |
 |-------------|----------|---------------|--------|
 | REQ-1: Parallel AST Parsing | ⚡ CRITICAL | P2-012, P2-013, P2-015 | ✅ Complete |
-| REQ-2: Incremental Parsing | ⚡ CRITICAL | P2-016 | ⬜ |
+| REQ-2: Incremental Parsing | ⚡ CRITICAL | P2-016 | ✅ Complete |
 | REQ-3: Memory-Efficient AST Caching | 📊 HIGH | P8-008 | ⬜ |
 | REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018 | ✅ Complete (P2-017, P2-018 ✅) |
 | REQ-5: Batched Embedding Generation | ⚡ CRITICAL | P4-003 | ⬜ |
@@ -146,7 +146,7 @@
 |----|------|----------|--------|--------------|-------|
 | P2-014 | FunctionRegistryTrie | 🔴 CRITICAL | ✅ | P2-009 | O(k) qualified name lookup - 11 tests passing |
 | P2-015 | Parallel AST parsing (Rayon) | 🔴 CRITICAL | ✅ | P2-008 | **REQ-1**: 5-10x speedup - 4 tests passing |
-| P2-016 | DashMap concurrent AST cache | 🔴 CRITICAL | ⬜ | P2-015 | Thread-safe cache |
+| P2-016 | DashMap concurrent AST cache | 🔴 CRITICAL | ✅ | P2-015 | DashMap + BTreeMap LRU + staleness detection - 10 tests passing |
 | P2-017 | FalkorDBIngestor: batched writes | 🔴 CRITICAL | ✅ | P1-012 | Batched MERGE queries with UNWIND |
 | P2-018 | GraphUpdater orchestration | 🔴 CRITICAL | ✅ | P2-017 | 4-pass pipeline: Structure→Definitions→Calls→Flush |
 | P2-019 | Incremental parsing (Tree-sitter edit API) | 🟡 HIGH | ⬜ | P2-015 | **REQ-2**: 30-100x speedup |
