@@ -56,6 +56,7 @@ pub mod definition_extractors;
 pub mod definition_processor;
 pub mod error;
 pub mod factory;
+pub mod import_processor;
 pub mod language_config;
 pub mod parser_pool;
 pub mod processor_traits;
@@ -71,6 +72,10 @@ pub use ast_utils::{
 pub use definition_processor::DefinitionProcessorImpl;
 pub use error::{ParserError, ParserResult};
 pub use factory::{FunctionRegistry, GraphIngestor, ProcessorFactory, SharedFunctionRegistry, SharedIngestor};
+pub use import_processor::{
+    Import, ImportExtractor, ImportMapping, ImportRegistry, ImportType, ModuleResolution,
+    ModuleResolver,
+};
 pub use language_config::{Language, LanguageConfig, LanguageFamily};
 pub use parser_pool::ParserPool;
 pub use processor_traits::{
