@@ -2,7 +2,6 @@
 ///
 /// This module defines the node types, relationships, and properties
 /// for the code graph database schema.
-
 use serde::{Deserialize, Serialize};
 
 // ============================================================================

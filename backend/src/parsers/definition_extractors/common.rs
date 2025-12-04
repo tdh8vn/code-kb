@@ -341,8 +341,8 @@ pub fn extract_docstring(node: Node, source: &[u8], language: Language) -> Optio
 fn extract_python_docstring(node: Node, source: &[u8]) -> Option<String> {
     let body = node.child_by_field_name("body")?;
 
-    // Look for first string expression
-    for child in body.named_children(&mut body.walk()) {
+    // Look for first string expression (docstring must be first statement)
+    if let Some(child) = body.named_children(&mut body.walk()).next() {
         if child.kind() == "expression_statement" {
             if let Some(string_node) = child.named_child(0) {
                 if string_node.kind() == "string" {
@@ -352,8 +352,6 @@ fn extract_python_docstring(node: Node, source: &[u8]) -> Option<String> {
                 }
             }
         }
-        // Stop after first non-docstring statement
-        break;
     }
 
     None

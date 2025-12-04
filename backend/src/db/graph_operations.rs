@@ -1,7 +1,6 @@
 /// FalkorDB Graph Operations
 ///
 /// This module provides high-level operations for working with the code graph.
-
 use super::falkordb::FalkorDBClient;
 use super::graph_schema::*;
 use redis::RedisError;

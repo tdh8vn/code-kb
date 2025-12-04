@@ -3,7 +3,6 @@
 /// This module provides HTTP endpoints for user authentication:
 /// - POST /api/auth/register - User registration
 /// - POST /api/auth/login - User login
-
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
 

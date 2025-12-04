@@ -12,7 +12,7 @@ use tree_sitter::Parser;
 use super::error::{ParserError, ParserResult};
 use super::language_config::Language;
 
-/// Thread-local parser storage.
+// Thread-local parser storage for per-thread parser instances.
 thread_local! {
     static PARSERS: RefCell<HashMap<Language, Parser>> = RefCell::new(HashMap::new());
 }

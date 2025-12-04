@@ -2,7 +2,6 @@
 ///
 /// This module provides authentication business logic including
 /// user registration, login, and token management.
-
 use chrono::{Duration, Utc};
 use sqlx::MySqlPool;
 use uuid::Uuid;
@@ -290,7 +289,19 @@ impl AuthService {
 
     /// Validate email format
     fn is_valid_email(email: &str) -> bool {
-        email.contains('@') && email.contains('.') && email.len() > 3
+        if email.len() <= 3 || !email.contains('@') || !email.contains('.') {
+            return false;
+        }
+
+        // Check that there's at least one character before '@'
+        let parts: Vec<&str> = email.split('@').collect();
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+            return false;
+        }
+
+        // Check that domain has at least one character before '.'
+        let domain_parts: Vec<&str> = parts[1].split('.').collect();
+        domain_parts.iter().all(|part| !part.is_empty())
     }
 
     /// Validate password strength

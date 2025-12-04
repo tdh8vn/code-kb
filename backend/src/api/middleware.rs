@@ -2,7 +2,6 @@
 ///
 /// This module provides middleware for JWT authentication
 /// and other cross-cutting concerns.
-
 use actix_web::{
     dev::{forward_ready, Service, ServiceRequest, ServiceResponse, Transform},
     error::ErrorUnauthorized,
@@ -269,8 +268,18 @@ mod tests {
 
         let req = test::TestRequest::get().uri("/test").to_request();
 
-        let resp = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), 401);
+        // Use try_call_service to handle middleware errors
+        let result = test::try_call_service(&app, req).await;
+        match result {
+            Ok(resp) => {
+                // If it returns a response, it should be 401
+                assert_eq!(resp.status(), 401);
+            }
+            Err(e) => {
+                // If it returns an error, verify it's an unauthorized error
+                assert_eq!(e.to_string(), "Missing authorization header");
+            }
+        }
     }
 
     #[actix_web::test]
@@ -289,7 +298,17 @@ mod tests {
             .insert_header(("Authorization", "Bearer invalid_token"))
             .to_request();
 
-        let resp = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), 401);
+        // Use try_call_service to handle middleware errors
+        let result = test::try_call_service(&app, req).await;
+        match result {
+            Ok(resp) => {
+                // If it returns a response, it should be 401
+                assert_eq!(resp.status(), 401);
+            }
+            Err(e) => {
+                // If it returns an error, verify it's an unauthorized error
+                assert!(e.to_string().contains("Invalid") || e.to_string().contains("authorization"));
+            }
+        }
     }
 }

@@ -215,14 +215,15 @@ fn extract_python_docstring<'a>(node: Node<'a>, source: &'a [u8]) -> Option<&'a 
     // Python docstrings are the first statement in a function/class body
     let body = node.child_by_field_name("body")?;
     let mut cursor = body.walk();
-    for child in body.children(&mut cursor) {
+
+    // Check only the first child (docstring must be first statement)
+    if let Some(child) = body.children(&mut cursor).next() {
         if child.kind() == "expression_statement" {
             let expr = child.child(0)?;
             if expr.kind() == "string" {
                 return node_text(expr, source);
             }
         }
-        break; // Docstring must be first statement
     }
     None
 }
