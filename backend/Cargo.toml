@@ -70,6 +70,7 @@ zip = "2.2"
 tar = "0.4"
 flate2 = "1.0"
 git2 = "0.19"
+walkdir = "2.5"
 
 # ONNX Runtime (Phase 4 - Embedding generation)
 # Disabled for Phase 1 - will enable in Phase 4

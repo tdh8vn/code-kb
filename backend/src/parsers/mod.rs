@@ -61,6 +61,7 @@ pub mod language_config;
 pub mod parser_pool;
 pub mod processor_traits;
 pub mod stdlib_lists;
+pub mod structure_processor;
 
 // Re-export commonly used types
 pub use ast_cache::{AstCache, AstCacheConfig, CacheStats, SharedAstCache, new_shared_cache};
@@ -77,6 +78,10 @@ pub use import_processor::{
     ModuleResolver,
 };
 pub use language_config::{Language, LanguageConfig, LanguageFamily};
+pub use structure_processor::{
+    ContainerType, ContainsRelationship, FileNode, FolderNode, PackageNode,
+    RelationshipType, StructureResult, StructureProcessor as StructureProcessorImpl,
+};
 pub use parser_pool::ParserPool;
 pub use processor_traits::{
     CallProcessor, CallSite, CallType, ClassDef, DefinitionProcessor, Field, FunctionDef,
