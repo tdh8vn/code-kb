@@ -14,8 +14,8 @@
 //! - `rust` - Rust extraction (with trait and impl support)
 
 pub mod common;
-// pub mod python;      // TODO: Implement in Phase 2
-// pub mod javascript;  // TODO: Implement in Phase 2
-// pub mod java;        // TODO: Implement in Phase 2
-// pub mod cpp;         // TODO: Implement in Phase 2
-// pub mod rust_lang;   // TODO: Implement in Phase 2 (named rust_lang to avoid keyword conflict)
+pub mod java;
+pub mod javascript;
+pub mod python;
+pub mod rust_lang; // Named rust_lang to avoid keyword conflict
+// pub mod cpp;         // TODO: Implement later (optional)

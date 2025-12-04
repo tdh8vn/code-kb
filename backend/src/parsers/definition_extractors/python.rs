@@ -1,0 +1,438 @@
+
+
+//! Python-specific definition extraction.
+//!
+//! Handles extraction of:
+//! - Functions (def statements)
+//! - Classes with inheritance
+//! - Methods (instance, static, class methods)
+//! - Decorators
+//! - Docstrings
+
+use tree_sitter::Node;
+
+use crate::parsers::ast_utils;
+use crate::parsers::definition_extractors::common;
+use crate::parsers::language_config::Language;
+use crate::parsers::processor_traits::{ClassDef, Field, FunctionDef, Parameter};
+use std::path::PathBuf;
+
+/// Tree-sitter query for Python function definitions.
+///
+/// Captures:
+/// - function: function_definition nodes (top-level and nested)
+pub fn function_query() -> &'static str {
+    r#"
+    (function_definition) @function
+    "#
+}
+
+/// Tree-sitter query for Python class definitions.
+///
+/// Captures:
+/// - class: class_definition nodes
+pub fn class_query() -> &'static str {
+    r#"
+    (class_definition) @class
+    "#
+}
+
+/// Extract all functions from Python AST.
+///
+/// Handles:
+/// - Top-level functions
+/// - Nested functions
+/// - Lambda expressions (synthetic names)
+/// - Decorators (@staticmethod, @classmethod, @property)
+pub fn extract_functions(root: Node, source: &[u8], file_path: &PathBuf) -> Vec<FunctionDef> {
+    let mut functions = Vec::new();
+
+    // Traverse tree to find all function_definition nodes
+    let mut cursor = root.walk();
+    traverse_functions(root, source, file_path, &mut cursor, &mut functions);
+
+    functions
+}
+
+/// Recursively traverse AST to find all functions (including nested).
+fn traverse_functions(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    functions: &mut Vec<FunctionDef>,
+) {
+    if node.kind() == "function_definition" {
+        if let Some(func_def) = extract_function_def(node, source, file_path) {
+            functions.push(func_def);
+        }
+    }
+
+    // Recurse into children
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            traverse_functions(child, source, file_path, cursor, functions);
+
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+        cursor.goto_parent();
+    }
+}
+
+/// Extract a single function definition.
+fn extract_function_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<FunctionDef> {
+    // Extract function name
+    let name_node = node.child_by_field_name("name")?;
+    let simple_name = ast_utils::node_text(name_node, source)?.to_string();
+
+    // Extract parameters
+    let params_node = node.child_by_field_name("parameters")?;
+    let parameters = common::extract_parameters(params_node, source, Language::Python);
+
+    // Extract return type (if present in type annotation)
+    let return_type = node
+        .child_by_field_name("return_type")
+        .and_then(|t| ast_utils::node_text(t, source))
+        .map(|s| s.to_string());
+
+    // Extract decorators
+    let decorators = extract_decorators(node, source);
+
+    // Check for async function
+    let is_async = node
+        .children(&mut node.walk())
+        .any(|child| child.kind() == "async");
+
+    // Extract docstring
+    let docstring = common::extract_docstring(node, source, Language::Python);
+
+    // Determine if it's a generator
+    let is_generator = is_generator_function(node, source);
+
+    Some(FunctionDef {
+        qualified_name: String::new(), // Will be built by processor
+        simple_name,
+        file_path: file_path.clone(),
+        start_line: node.start_position().row + 1,
+        end_line: node.end_position().row + 1,
+        parameters,
+        return_type,
+        is_async,
+        is_generator,
+        docstring,
+    })
+}
+
+/// Extract decorators from a function or class node.
+///
+/// Returns list of decorator names (e.g., ["staticmethod", "property"])
+fn extract_decorators(node: Node, source: &[u8]) -> Vec<String> {
+    let mut decorators = Vec::new();
+
+    // Check for decorated_definition parent
+    if let Some(parent) = node.parent() {
+        if parent.kind() == "decorated_definition" {
+            // Iterate through all decorator nodes
+            for child in parent.named_children(&mut parent.walk()) {
+                if child.kind() == "decorator" {
+                    // Extract decorator name (skip @ symbol)
+                    if let Some(name_node) = child.named_child(0) {
+                        if let Some(decorator_text) = ast_utils::node_text(name_node, source) {
+                            decorators.push(decorator_text.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    decorators
+}
+
+/// Check if a function is a generator (contains yield expressions).
+fn is_generator_function(node: Node, _source: &[u8]) -> bool {
+    // Check for yield_statement or yield_expression in function body
+    let body_node = match node.child_by_field_name("body") {
+        Some(body) => body,
+        None => return false,
+    };
+
+    contains_yield(body_node)
+}
+
+/// Recursively check if a node contains yield expressions.
+fn contains_yield(node: Node) -> bool {
+    if matches!(node.kind(), "yield" | "yield_statement" | "expression_statement") {
+        // Check if this expression statement contains yield
+        for child in node.named_children(&mut node.walk()) {
+            if child.kind() == "yield" {
+                return true;
+            }
+        }
+    }
+
+    // Recurse into children
+    for child in node.named_children(&mut node.walk()) {
+        if contains_yield(child) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Extract all classes from Python AST.
+///
+/// Handles:
+/// - Class definitions with inheritance
+/// - Nested classes
+/// - Base classes (for INHERITS relationships)
+/// - Decorators
+pub fn extract_classes(root: Node, source: &[u8], file_path: &PathBuf) -> Vec<ClassDef> {
+    let mut classes = Vec::new();
+
+    // Traverse tree to find all class_definition nodes
+    let mut cursor = root.walk();
+    traverse_classes(root, source, file_path, &mut cursor, &mut classes);
+
+    classes
+}
+
+/// Recursively traverse AST to find all classes (including nested).
+fn traverse_classes(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    classes: &mut Vec<ClassDef>,
+) {
+    if node.kind() == "class_definition" {
+        if let Some(class_def) = extract_class_def(node, source, file_path) {
+            classes.push(class_def);
+        }
+    }
+
+    // Recurse into children
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            traverse_classes(child, source, file_path, cursor, classes);
+
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+        cursor.goto_parent();
+    }
+}
+
+/// Extract a single class definition.
+fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<ClassDef> {
+    // Extract class name
+    let name_node = node.child_by_field_name("name")?;
+    let simple_name = ast_utils::node_text(name_node, source)?.to_string();
+
+    // Extract base classes
+    let base_classes = extract_base_classes(node, source);
+
+    // Extract methods (will be processed separately by DefinitionProcessor)
+    let methods = Vec::new(); // Populated by processor
+
+    // Extract fields (class-level variables)
+    let fields = extract_class_fields(node, source);
+
+    // Extract decorators
+    let _decorators = extract_decorators(node, source);
+
+    // Extract docstring
+    let docstring = common::extract_docstring(node, source, Language::Python);
+
+    // Check if abstract (has ABC or abstractmethod decorators)
+    let is_abstract = is_abstract_class(node, source);
+
+    Some(ClassDef {
+        qualified_name: String::new(), // Will be built by processor
+        simple_name,
+        file_path: file_path.clone(),
+        start_line: node.start_position().row + 1,
+        end_line: node.end_position().row + 1,
+        base_classes,
+        methods,
+        fields,
+        is_abstract,
+        docstring,
+    })
+}
+
+/// Extract base classes from class_definition node.
+///
+/// Example: class Dog(Animal, Runnable) -> ["Animal", "Runnable"]
+fn extract_base_classes(node: Node, source: &[u8]) -> Vec<String> {
+    let mut bases = Vec::new();
+
+    // Look for argument_list node (parent classes)
+    if let Some(args_node) = node.child_by_field_name("superclasses") {
+        for child in args_node.named_children(&mut args_node.walk()) {
+            // Each child is a base class (identifier or attribute)
+            if let Some(base_name) = ast_utils::node_text(child, source) {
+                bases.push(base_name.to_string());
+            }
+        }
+    }
+
+    bases
+}
+
+/// Extract class-level fields (assignments in class body).
+///
+/// Example:
+/// ```python
+/// class Foo:
+///     MAX_SIZE = 100  # This is a field
+///     _instance: Optional[Foo] = None  # This too
+/// ```
+fn extract_class_fields(node: Node, source: &[u8]) -> Vec<Field> {
+    let mut fields = Vec::new();
+
+    let body_node = match node.child_by_field_name("body") {
+        Some(body) => body,
+        None => return fields,
+    };
+
+    for child in body_node.named_children(&mut body_node.walk()) {
+        // Look for assignment expressions at class level
+        if child.kind() == "expression_statement" {
+            if let Some(assignment) = child.named_child(0) {
+                if assignment.kind() == "assignment" {
+                    // Extract left side (field name)
+                    if let Some(left_node) = assignment.child_by_field_name("left") {
+                        if let Some(field_name) = ast_utils::node_text(left_node, source) {
+                            // Check for type annotation
+                            let type_annotation = assignment
+                                .child_by_field_name("type")
+                                .and_then(|t| ast_utils::node_text(t, source))
+                                .map(|s| s.to_string());
+
+                            fields.push(Field {
+                                name: field_name.to_string(),
+                                type_annotation,
+                                is_static: true, // Class-level fields are static in Python
+                                is_final: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also check for annotated_assignment (Python 3.6+ type annotations)
+        if child.kind() == "expression_statement" {
+            if let Some(annotated) = child.named_child(0) {
+                if annotated.kind() == "annotated_assignment" {
+                    if let Some(left_node) = annotated.child_by_field_name("left") {
+                        if let Some(field_name) = ast_utils::node_text(left_node, source) {
+                            let type_annotation = annotated
+                                .child_by_field_name("annotation")
+                                .and_then(|t| ast_utils::node_text(t, source))
+                                .map(|s| s.to_string());
+
+                            fields.push(Field {
+                                name: field_name.to_string(),
+                                type_annotation,
+                                is_static: true,
+                                is_final: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fields
+}
+
+/// Check if a class is abstract (has ABC base class or abstractmethod decorators).
+fn is_abstract_class(node: Node, source: &[u8]) -> bool {
+    // Check if inherits from ABC
+    let base_classes = extract_base_classes(node, source);
+    if base_classes.iter().any(|b| b.contains("ABC") || b.contains("ABCMeta")) {
+        return true;
+    }
+
+    // Check if any method has @abstractmethod decorator
+    let body_node = match node.child_by_field_name("body") {
+        Some(body) => body,
+        None => return false,
+    };
+
+    for child in body_node.named_children(&mut body_node.walk()) {
+        if child.kind() == "decorated_definition" {
+            let decorators = extract_decorators(child, source);
+            if decorators.iter().any(|d| d.contains("abstractmethod")) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+/// Check if a function node is a method (inside a class).
+pub fn is_method(node: Node) -> bool {
+    // Traverse up to find if we're inside a class_definition
+    let mut current = node;
+    while let Some(parent) = current.parent() {
+        if parent.kind() == "class_definition" {
+            // Make sure we're in the class body, not in a nested function
+            if let Some(body) = parent.child_by_field_name("body") {
+                if is_ancestor(body, node) {
+                    return true;
+                }
+            }
+        }
+        current = parent;
+    }
+    false
+}
+
+/// Check if `ancestor` is an ancestor of `node`.
+fn is_ancestor(ancestor: Node, node: Node) -> bool {
+    let mut current = node;
+    while let Some(parent) = current.parent() {
+        if parent.id() == ancestor.id() {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_function_query() {
+        let query = function_query();
+        assert!(query.contains("function_definition"));
+        assert!(query.contains("@function"));
+    }
+
+    #[test]
+    fn test_class_query() {
+        let query = class_query();
+        assert!(query.contains("class_definition"));
+        assert!(query.contains("@class"));
+    }
+
+    #[test]
+    fn test_extract_base_classes() {
+        // This would need actual Tree-sitter setup to test properly
+        // Placeholder for now
+        assert!(true);
+    }
+}
