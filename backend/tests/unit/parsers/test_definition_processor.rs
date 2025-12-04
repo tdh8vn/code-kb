@@ -227,7 +227,7 @@ def calculate_sum(a, b):
 
     // Verify counts
     assert_eq!(result.entities_count, 2); // Module + Function
-    assert_eq!(result.relationships_count, 1); // DEFINES
+    assert_eq!(result.relationships_count, 2); // DEFINES + CONTAINS_MODULE
 
     // Verify Function node
     let nodes = ingestor.get_nodes();
@@ -334,7 +334,7 @@ class User:
 
     // Verify counts
     assert_eq!(result.entities_count, 2); // Module + Class
-    assert_eq!(result.relationships_count, 1); // DEFINES
+    assert_eq!(result.relationships_count, 2); // DEFINES + CONTAINS_MODULE
 
     // Verify Class node
     let nodes = ingestor.get_nodes();
@@ -505,8 +505,8 @@ class Rectangle {
         .process_file(&file_path, &tree, source.as_bytes(), Language::JavaScript)
         .unwrap();
 
-    // Verify Class node
-    assert_eq!(result.entities_count, 2); // Module + Class
+    // Verify Class node - now includes methods too
+    assert_eq!(result.entities_count, 4); // Module + Class + 2 Methods (constructor, area)
 
     let nodes = ingestor.get_nodes();
     let class_node = nodes.iter().find(|n| n.0 == "Class").unwrap();
@@ -642,14 +642,17 @@ class MyClass:
         .unwrap();
 
     // Verify relationships count
-    assert_eq!(result.relationships_count, 2); // DEFINES for function and class
+    assert_eq!(result.relationships_count, 3); // 2 DEFINES + 1 CONTAINS_MODULE
 
     // Verify relationships created
     let rels = ingestor.get_relationships();
-    assert_eq!(rels.len(), 2);
+    assert_eq!(rels.len(), 3);
 
     let defines_rels: Vec<_> = rels.iter().filter(|r| r.1 == "DEFINES").collect();
     assert_eq!(defines_rels.len(), 2);
+
+    let contains_module_rels: Vec<_> = rels.iter().filter(|r| r.1 == "CONTAINS_MODULE").collect();
+    assert_eq!(contains_module_rels.len(), 1);
 }
 
 // ============================================================================
@@ -672,7 +675,7 @@ fn test_empty_file() {
 
     // Should still create Module node
     assert_eq!(result.entities_count, 1); // Just Module
-    assert_eq!(result.relationships_count, 0);
+    assert_eq!(result.relationships_count, 1); // CONTAINS_MODULE
 }
 
 #[test]

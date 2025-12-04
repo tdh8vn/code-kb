@@ -8,7 +8,11 @@
 //! - Relative imports
 
 pub mod java;
+pub mod javascript;
 pub mod python;
+pub mod rust_lang;
 
 pub use java::JavaImportExtractor;
+pub use javascript::JavaScriptImportExtractor;
 pub use python::PythonImportExtractor;
+pub use rust_lang::RustImportExtractor;

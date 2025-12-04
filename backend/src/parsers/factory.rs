@@ -249,14 +249,21 @@ impl ProcessorFactory {
     ///
     /// Infers types for better call resolution.
     /// Implemented in task P2-013.
-    pub fn type_inference_engine(&self) -> &dyn TypeInferenceEngine {
-        let guard = self.type_inference.write().unwrap();
+    pub fn type_inference_engine(&self) -> Arc<dyn TypeInferenceEngine + Send + Sync> {
+        let mut guard = self.type_inference.write().unwrap();
         if guard.is_none() {
-            panic!("TypeInferenceEngine not registered. Implement in P2-013.");
-            // When P2-013 is complete, replace with:
-            // *guard = Some(Box::new(TypeInferenceEngineImpl::new(...)));
+            use crate::parsers::type_inference_engine::TypeInferenceEngineImpl;
+
+            // Class inheritance tracking - starts empty and is populated during processing
+            // In future, we can share this from CallProcessorImpl
+            let class_inheritance = Arc::new(RwLock::new(HashMap::new()));
+
+            *guard = Some(Arc::new(TypeInferenceEngineImpl::new(
+                None, // Import registry - can be added later
+                class_inheritance,
+            )));
         }
-        todo!("Return processor reference")
+        Arc::clone(guard.as_ref().unwrap())
     }
 
     // ========================================================================

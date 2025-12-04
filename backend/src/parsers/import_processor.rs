@@ -89,6 +89,42 @@ pub enum ImportType {
     /// Side-effect import (JS): `import './styles.css'`
     SideEffect,
 
+    /// Default export import (JS/TS): `import x from 'y'`
+    Default,
+
+    /// Namespace import (JS/TS): `import * as x from 'y'`
+    Namespace,
+
+    /// Named import (JS/TS): `import { x } from 'y'`
+    Named,
+
+    /// CommonJS require (JS): `const x = require('y')`
+    CommonJS,
+
+    /// Re-export (JS/TS): `export { x } from 'y'`
+    ReExport,
+
+    /// Wildcard re-export (JS/TS): `export * from 'y'`
+    WildcardReExport,
+
+    /// Extern crate (Rust): `extern crate x`
+    ExternCrate,
+
+    /// Crate-local import (Rust): `use crate::...`
+    CrateLocal,
+
+    /// Super-relative import (Rust): `use super::...`
+    SuperRelative,
+
+    /// Self-relative import (Rust): `use self::...`
+    SelfRelative,
+
+    /// Standard library import (Rust): `use std::...`
+    Std,
+
+    /// External crate import (Rust)
+    External,
+
     /// Unknown type (fallback)
     Unknown,
 }
@@ -657,6 +693,8 @@ pub struct ImportProcessorImpl {
     /// Language-specific extractors.
     python_extractor: PythonImportExtractor,
     java_extractor: JavaImportExtractor,
+    javascript_extractor: import_extractors::JavaScriptImportExtractor,
+    rust_extractor: import_extractors::RustImportExtractor,
 }
 
 impl ImportProcessorImpl {
@@ -676,6 +714,8 @@ impl ImportProcessorImpl {
             import_registry: Arc::new(RwLock::new(ImportRegistry::new())),
             python_extractor: PythonImportExtractor::new(),
             java_extractor: JavaImportExtractor::new(),
+            javascript_extractor: import_extractors::JavaScriptImportExtractor::new(),
+            rust_extractor: import_extractors::RustImportExtractor::new(),
         }
     }
 
@@ -696,6 +736,8 @@ impl ImportProcessorImpl {
             import_registry,
             python_extractor: PythonImportExtractor::new(),
             java_extractor: JavaImportExtractor::new(),
+            javascript_extractor: import_extractors::JavaScriptImportExtractor::new(),
+            rust_extractor: import_extractors::RustImportExtractor::new(),
         }
     }
 
@@ -756,14 +798,10 @@ impl ImportProcessorImpl {
                 self.java_extractor.extract_imports(root, source, &path_buf, module_qn)
             }
             Language::JavaScript | Language::TypeScript => {
-                // TODO: Implement JavaScript/TypeScript extractor
-                // For now, return empty - will be added in P2-012
-                Vec::new()
+                self.javascript_extractor.extract_imports(root, source, &path_buf, module_qn)
             }
             Language::Rust => {
-                // TODO: Implement Rust extractor
-                // For now, return empty - will be added in P2-012
-                Vec::new()
+                self.rust_extractor.extract_imports(root, source, &path_buf, module_qn)
             }
             _ => Vec::new(),
         }

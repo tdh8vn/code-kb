@@ -16,7 +16,7 @@ use crate::db::FalkorDBClient;
 use crate::parsers::factory::GraphIngestor;
 
 use super::error::{IndexingError, IndexingResult};
-use super::property_value::PropertyValue;
+use super::property_value::{escape_cypher_string, PropertyValue};
 
 // ============================================================================
 // Configuration
@@ -440,6 +440,126 @@ impl FalkorDBIngestor {
     pub fn clear_buffers(&self) {
         self.node_buffer.write().unwrap().clear();
         self.relationship_buffer.write().unwrap().clear();
+    }
+
+    // ========================================================================
+    // Delete Operations (for real-time updates)
+    // ========================================================================
+
+    /// Delete all nodes and relationships where the qualified_name starts with the given prefix.
+    ///
+    /// This is used when a file is removed or modified to clean up stale data.
+    /// Deletes:
+    /// 1. Module node with matching qualified_name
+    /// 2. All Function/Class/Method nodes under that module
+    /// 3. All CALLS relationships where caller or callee matches the prefix
+    /// 4. All DEFINES/DEFINES_METHOD relationships from the module
+    ///
+    /// # Arguments
+    /// * `qn_prefix` - Qualified name prefix (e.g., "project.module" removes project.module.*)
+    pub fn delete_by_qualified_name_prefix(&self, qn_prefix: &str) -> IndexingResult<()> {
+        info!("Deleting nodes and relationships with prefix: {}", qn_prefix);
+
+        // First, delete relationships involving nodes with this prefix
+        // Delete CALLS relationships where either side matches
+        let delete_calls_query = format!(
+            r#"
+            MATCH (a)-[r:CALLS]->(b)
+            WHERE a.qualified_name STARTS WITH '{}' OR b.qualified_name STARTS WITH '{}'
+            DELETE r
+            "#,
+            escape_cypher_string(qn_prefix),
+            escape_cypher_string(qn_prefix)
+        );
+        self.execute_with_retry(&delete_calls_query)?;
+
+        // Delete DEFINES/DEFINES_METHOD relationships from this module
+        let delete_defines_query = format!(
+            r#"
+            MATCH (m)-[r:DEFINES|DEFINES_METHOD]->(n)
+            WHERE m.qualified_name STARTS WITH '{}'
+            DELETE r
+            "#,
+            escape_cypher_string(qn_prefix)
+        );
+        self.execute_with_retry(&delete_defines_query)?;
+
+        // Delete INHERITS/IMPLEMENTS relationships involving this module's classes
+        let delete_inheritance_query = format!(
+            r#"
+            MATCH (a)-[r:INHERITS|IMPLEMENTS]->(b)
+            WHERE a.qualified_name STARTS WITH '{}' OR b.qualified_name STARTS WITH '{}'
+            DELETE r
+            "#,
+            escape_cypher_string(qn_prefix),
+            escape_cypher_string(qn_prefix)
+        );
+        self.execute_with_retry(&delete_inheritance_query)?;
+
+        // Delete IMPORTS relationships from this module
+        let delete_imports_query = format!(
+            r#"
+            MATCH (m)-[r:IMPORTS]->(n)
+            WHERE m.qualified_name STARTS WITH '{}'
+            DELETE r
+            "#,
+            escape_cypher_string(qn_prefix)
+        );
+        self.execute_with_retry(&delete_imports_query)?;
+
+        // Now delete the nodes themselves (Functions, Classes, Methods, Module)
+        let delete_nodes_query = format!(
+            r#"
+            MATCH (n)
+            WHERE n.qualified_name STARTS WITH '{}'
+            DETACH DELETE n
+            "#,
+            escape_cypher_string(qn_prefix)
+        );
+        self.execute_with_retry(&delete_nodes_query)?;
+
+        info!("Deleted all entities with prefix: {}", qn_prefix);
+        Ok(())
+    }
+
+    /// Delete a specific node by its qualified name.
+    ///
+    /// Also deletes all relationships connected to this node.
+    pub fn delete_node(&self, qualified_name: &str) -> IndexingResult<()> {
+        let query = format!(
+            r#"
+            MATCH (n {{qualified_name: '{}'}})
+            DETACH DELETE n
+            "#,
+            escape_cypher_string(qualified_name)
+        );
+        self.execute_with_retry(&query)
+    }
+
+    /// Delete all CALLS relationships for a specific caller.
+    ///
+    /// Used when re-processing a function to update its calls.
+    pub fn delete_calls_from(&self, caller_qn: &str) -> IndexingResult<()> {
+        let query = format!(
+            r#"
+            MATCH (caller {{qualified_name: '{}'}})-[r:CALLS]->()
+            DELETE r
+            "#,
+            escape_cypher_string(caller_qn)
+        );
+        self.execute_with_retry(&query)
+    }
+
+    /// Delete File node by path.
+    pub fn delete_file_by_path(&self, file_path: &str) -> IndexingResult<()> {
+        let query = format!(
+            r#"
+            MATCH (f:File {{path: '{}'}})
+            DETACH DELETE f
+            "#,
+            escape_cypher_string(file_path)
+        );
+        self.execute_with_retry(&query)
     }
 
     // ========================================================================

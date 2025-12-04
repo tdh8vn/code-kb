@@ -218,7 +218,105 @@ impl DefinitionProcessorImpl {
             mapping.insert(module_qn.to_string(), file_path.to_path_buf());
         }
 
+        // Link Module to parent container (Package, Folder, or Project)
+        self.link_module_to_parent(module_qn, file_path)?;
+
         Ok(())
+    }
+
+    /// Link a Module to its parent container via CONTAINS_MODULE relationship.
+    ///
+    /// Determines the parent type (Package, Folder, or Project) based on the
+    /// file's parent directory and creates the appropriate relationship.
+    fn link_module_to_parent(&self, module_qn: &str, file_path: &Path) -> ParserResult<()> {
+        // Get parent directory
+        let parent_dir = match file_path.parent() {
+            Some(p) => p,
+            None => {
+                // File at root - link to Project
+                self.ingestor.add_relationship(
+                    &format!("Project:qualified_name:{}", self.project_name),
+                    "CONTAINS_MODULE",
+                    &format!("Module:qualified_name:{}", module_qn),
+                );
+                return Ok(());
+            }
+        };
+
+        // Check if parent is the repo root
+        if parent_dir == self.repo_path {
+            // Link to Project
+            self.ingestor.add_relationship(
+                &format!("Project:qualified_name:{}", self.project_name),
+                "CONTAINS_MODULE",
+                &format!("Module:qualified_name:{}", module_qn),
+            );
+            return Ok(());
+        }
+
+        // Check if parent directory is a package (has package indicators)
+        if self.is_package_directory(parent_dir) {
+            // Calculate parent package QN
+            let parent_qn = self.calculate_parent_package_qn(parent_dir)?;
+            self.ingestor.add_relationship(
+                &format!("Package:qualified_name:{}", parent_qn),
+                "CONTAINS_MODULE",
+                &format!("Module:qualified_name:{}", module_qn),
+            );
+        } else {
+            // Parent is a regular folder - use path for lookup
+            let relative_path = parent_dir
+                .strip_prefix(&self.repo_path)
+                .unwrap_or(parent_dir)
+                .display()
+                .to_string();
+            self.ingestor.add_relationship(
+                &format!("Folder:path:{}", relative_path),
+                "CONTAINS_MODULE",
+                &format!("Module:qualified_name:{}", module_qn),
+            );
+        }
+
+        Ok(())
+    }
+
+    /// Check if a directory is a package (contains package indicators).
+    fn is_package_directory(&self, dir: &Path) -> bool {
+        const PACKAGE_INDICATORS: &[&str] = &[
+            "__init__.py",     // Python
+            "package.json",    // JavaScript/TypeScript
+            "pom.xml",         // Java (Maven)
+            "build.gradle",    // Java (Gradle)
+            "build.gradle.kts",// Kotlin (Gradle)
+            "Cargo.toml",      // Rust
+            "go.mod",          // Go
+            "CMakeLists.txt",  // C/C++
+        ];
+
+        for indicator in PACKAGE_INDICATORS {
+            if dir.join(indicator).exists() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Calculate the qualified name for a parent package directory.
+    fn calculate_parent_package_qn(&self, dir: &Path) -> ParserResult<String> {
+        let relative_path = dir
+            .strip_prefix(&self.repo_path)
+            .map_err(|e| ParserError::ast_extraction(format!("Dir not in repo: {}", e)))?;
+
+        let mut qn_parts = vec![self.project_name.clone()];
+        for component in relative_path.components() {
+            if let std::path::Component::Normal(name) = component {
+                if let Some(name_str) = name.to_str() {
+                    qn_parts.push(name_str.to_string());
+                }
+            }
+        }
+
+        Ok(qn_parts.join("."))
     }
 
     /// Create DEFINES relationship: Module → Entity.
@@ -429,11 +527,10 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
         // Calculate module qualified name
         let module_qn = self.calculate_module_qn(file_path)?;
 
-        // Create Module node
+        // Create Module node (also links to parent via CONTAINS_MODULE)
         self.create_module_node(&module_qn, file_path, language)?;
         result.entities_count += 1;
-
-        // TODO: Link Module to parent (Package/Folder/Project) - requires StructureProcessor
+        result.relationships_count += 1; // CONTAINS_MODULE relationship
 
         // Extract top-level functions
         let root = tree.root_node();
@@ -512,7 +609,7 @@ impl DefinitionProcessorImpl {
         match language {
             Language::Python => python::extract_methods(root, source, &PathBuf::from("")),
             Language::JavaScript | Language::TypeScript => {
-                javascript::extract_methods(root, source, &PathBuf::from(""))
+                javascript::extract_methods(root, source, &PathBuf::from(""), language)
             }
             Language::Java => java::extract_methods(root, source, &PathBuf::from("")),
             Language::Rust => rust_lang::extract_methods(root, source, &PathBuf::from("")),

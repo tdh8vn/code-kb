@@ -18,6 +18,27 @@ pub struct ProcessingResult {
     pub relationships_count: usize,
     /// Processing errors (non-fatal)
     pub warnings: Vec<String>,
+    /// Additional metadata counts (e.g., packages, folders, files)
+    pub metadata: ProcessingMetadata,
+}
+
+/// Additional metadata for processing results.
+#[derive(Debug, Clone, Default)]
+pub struct ProcessingMetadata {
+    /// Number of packages found (for structure processing)
+    pub packages_count: usize,
+    /// Number of folders found (for structure processing)
+    pub folders_count: usize,
+    /// Number of files found (for structure processing)
+    pub files_count: usize,
+    /// Number of modules found
+    pub modules_count: usize,
+    /// Number of functions found
+    pub functions_count: usize,
+    /// Number of classes found
+    pub classes_count: usize,
+    /// Number of methods found
+    pub methods_count: usize,
 }
 
 impl ProcessingResult {
@@ -27,6 +48,22 @@ impl ProcessingResult {
             entities_count: 0,
             relationships_count: 0,
             warnings: Vec::new(),
+            metadata: ProcessingMetadata::default(),
+        }
+    }
+
+    /// Create a result with structure counts.
+    pub fn with_structure(packages: usize, folders: usize, files: usize) -> Self {
+        Self {
+            entities_count: packages + folders + files,
+            relationships_count: 0,
+            warnings: Vec::new(),
+            metadata: ProcessingMetadata {
+                packages_count: packages,
+                folders_count: folders,
+                files_count: files,
+                ..Default::default()
+            },
         }
     }
 
@@ -35,6 +72,13 @@ impl ProcessingResult {
         self.entities_count += other.entities_count;
         self.relationships_count += other.relationships_count;
         self.warnings.extend(other.warnings);
+        self.metadata.packages_count += other.metadata.packages_count;
+        self.metadata.folders_count += other.metadata.folders_count;
+        self.metadata.files_count += other.metadata.files_count;
+        self.metadata.modules_count += other.metadata.modules_count;
+        self.metadata.functions_count += other.metadata.functions_count;
+        self.metadata.classes_count += other.metadata.classes_count;
+        self.metadata.methods_count += other.metadata.methods_count;
     }
 }
 

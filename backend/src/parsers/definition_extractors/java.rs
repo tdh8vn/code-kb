@@ -396,8 +396,85 @@ mod tests {
 
 /// Extract all methods from Java classes.
 ///
-/// TODO: Implement full Java method extraction.
-/// For now, returns empty vector - will be implemented when needed.
-pub fn extract_methods(_root: Node, _source: &[u8], _file_path: &PathBuf) -> Vec<FunctionDef> {
-    Vec::new()
+/// Finds all method_declaration and constructor_declaration nodes
+/// that are children of class_declaration, interface_declaration, or enum_declaration.
+pub fn extract_methods(root: Node, source: &[u8], file_path: &PathBuf) -> Vec<FunctionDef> {
+    let mut methods = Vec::new();
+    let mut cursor = root.walk();
+    traverse_methods(root, source, file_path, &mut cursor, &mut methods);
+    methods
+}
+
+/// Recursively traverse AST to find all methods.
+fn traverse_methods(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    methods: &mut Vec<FunctionDef>,
+) {
+    traverse_methods_with_scope(node, source, file_path, cursor, methods, &Vec::new());
+}
+
+/// Recursively traverse to find methods with class scope tracking.
+fn traverse_methods_with_scope(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    methods: &mut Vec<FunctionDef>,
+    parent_scope: &Vec<String>,
+) {
+    // If this is a class/interface/enum, track its name and recurse into body
+    if is_class_node(&node) {
+        if let Some(name_node) = node.child_by_field_name("name") {
+            if let Some(class_name) = ast_utils::node_text(name_node, source) {
+                let mut new_scope = parent_scope.clone();
+                new_scope.push(class_name.to_string());
+
+                // Recurse into class body to find methods
+                if cursor.goto_first_child() {
+                    loop {
+                        let child = cursor.node();
+                        traverse_methods_with_scope(child, source, file_path, cursor, methods, &new_scope);
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                    cursor.goto_parent();
+                }
+                return; // Already recursed
+            }
+        }
+    }
+
+    // If this is a method inside a class, extract it
+    if is_function_node(&node) && !parent_scope.is_empty() {
+        // Check if parent is a class body
+        let is_method = node.parent().map_or(false, |p| {
+            p.kind() == "class_body" || p.kind() == "interface_body" || p.kind() == "enum_body"
+        });
+
+        if is_method {
+            if let Some(mut method_def) = extract_function_def(node, source, file_path) {
+                // Store parent class scope in qualified_name field
+                method_def.qualified_name = parent_scope.join(".");
+                methods.push(method_def);
+            }
+        }
+    }
+
+    // Recurse into children
+    if !is_class_node(&node) {  // Don't re-traverse classes
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                traverse_methods_with_scope(child, source, file_path, cursor, methods, parent_scope);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+            cursor.goto_parent();
+        }
+    }
 }

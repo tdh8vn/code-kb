@@ -61,10 +61,12 @@ pub mod factory;
 pub mod function_registry;
 pub mod import_processor;
 pub mod language_config;
+pub mod parallel_processor;
 pub mod parser_pool;
 pub mod processor_traits;
 pub mod stdlib_lists;
 pub mod structure_processor;
+pub mod type_inference_engine;
 
 // Re-export commonly used types
 pub use ast_cache::{AstCache, AstCacheConfig, CacheStats, SharedAstCache, new_shared_cache};
@@ -89,10 +91,16 @@ pub use structure_processor::{
     RelationshipType, StructureResult, StructureProcessor as StructureProcessorImpl,
 };
 pub use parser_pool::ParserPool;
+pub use parallel_processor::{
+    ParallelConfig, ParallelFileProcessor, ParallelProcessingResult, FileProcessingResult,
+};
 pub use processor_traits::{
     CallProcessor, CallSite, CallType, ClassDef, DefinitionProcessor, Field, FunctionDef,
     ImportProcessor, Parameter, ProcessingResult, StructureProcessor, TypeInferenceEngine,
     TypeInfo,
+};
+pub use type_inference_engine::{
+    GenericType, GenericTypeTracker, TypeInferenceEngineImpl, VariableTypeInfo,
 };
 
 /// Parse source code and return the tree with language detection.

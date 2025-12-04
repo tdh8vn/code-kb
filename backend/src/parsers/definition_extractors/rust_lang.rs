@@ -328,8 +328,112 @@ mod tests {
 
 /// Extract all methods from Rust impl blocks.
 ///
-/// TODO: Implement full Rust method extraction.
-/// For now, returns empty vector - will be implemented when needed.
-pub fn extract_methods(_root: Node, _source: &[u8], _file_path: &PathBuf) -> Vec<FunctionDef> {
-    Vec::new()
+/// Finds all function_item nodes that are inside impl_item blocks
+/// and tracks the type being implemented.
+pub fn extract_methods(root: Node, source: &[u8], file_path: &PathBuf) -> Vec<FunctionDef> {
+    let mut methods = Vec::new();
+    let mut cursor = root.walk();
+    traverse_methods(root, source, file_path, &mut cursor, &mut methods);
+    methods
+}
+
+/// Recursively traverse AST to find all methods.
+fn traverse_methods(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    methods: &mut Vec<FunctionDef>,
+) {
+    traverse_methods_with_scope(node, source, file_path, cursor, methods, &Vec::new());
+}
+
+/// Recursively traverse to find methods with impl block scope tracking.
+fn traverse_methods_with_scope(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    methods: &mut Vec<FunctionDef>,
+    parent_scope: &Vec<String>,
+) {
+    // If this is an impl block, track the type name and recurse into body
+    if node.kind() == "impl_item" {
+        // Extract the type being implemented
+        // impl Type { ... } or impl Trait for Type { ... }
+        if let Some(type_name) = extract_impl_type_name(node, source) {
+            let mut new_scope = parent_scope.clone();
+            new_scope.push(type_name);
+
+            // Recurse into impl body to find methods
+            if cursor.goto_first_child() {
+                loop {
+                    let child = cursor.node();
+                    traverse_methods_with_scope(child, source, file_path, cursor, methods, &new_scope);
+                    if !cursor.goto_next_sibling() {
+                        break;
+                    }
+                }
+                cursor.goto_parent();
+            }
+            return; // Already recursed
+        }
+    }
+
+    // If this is a function inside an impl block, extract it
+    if node.kind() == "function_item" && !parent_scope.is_empty() {
+        // Check if parent is a declaration_list (impl body)
+        let is_method = node.parent().map_or(false, |p| p.kind() == "declaration_list");
+
+        if is_method {
+            if let Some(mut method_def) = extract_function_def(node, source, file_path) {
+                // Store parent type scope in qualified_name field
+                method_def.qualified_name = parent_scope.join("::");
+                methods.push(method_def);
+            }
+        }
+    }
+
+    // Recurse into children
+    if node.kind() != "impl_item" {  // Don't re-traverse impl blocks
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                traverse_methods_with_scope(child, source, file_path, cursor, methods, parent_scope);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+            cursor.goto_parent();
+        }
+    }
+}
+
+/// Extract the type name being implemented in an impl block.
+///
+/// Handles:
+/// - `impl Foo { ... }` -> "Foo"
+/// - `impl Trait for Foo { ... }` -> "Foo"
+/// - `impl<T> Foo<T> { ... }` -> "Foo"
+fn extract_impl_type_name(node: Node, source: &[u8]) -> Option<String> {
+    // Look for type field
+    if let Some(type_node) = node.child_by_field_name("type") {
+        // Get the type name
+        if let Some(text) = ast_utils::node_text(type_node, source) {
+            // Strip generic parameters if present
+            let name = text.split('<').next().unwrap_or(text);
+            return Some(name.trim().to_string());
+        }
+    }
+
+    // Fallback: try to find type_identifier child
+    for child in node.children(&mut node.walk()) {
+        if child.kind() == "type_identifier" {
+            if let Some(text) = ast_utils::node_text(child, source) {
+                return Some(text.to_string());
+            }
+        }
+    }
+
+    None
 }

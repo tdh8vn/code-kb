@@ -144,7 +144,7 @@ where
 /// Escape a string for use in Cypher queries.
 ///
 /// Handles single quotes, backslashes, and other special characters.
-fn escape_cypher_string(s: &str) -> String {
+pub fn escape_cypher_string(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\'', "\\'")
         .replace('\n', "\\n")

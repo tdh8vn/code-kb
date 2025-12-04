@@ -560,11 +560,9 @@ impl CallProcessor for CallProcessorImpl {
         // Ingest CALLS relationships
         self.ingest_calls(&resolved_calls)?;
 
-        Ok(ProcessingResult {
-            entities_count: 0,
-            relationships_count: resolved_calls.len(),
-            warnings: Vec::new(),
-        })
+        let mut result = ProcessingResult::new();
+        result.relationships_count = resolved_calls.len();
+        Ok(result)
     }
 
     fn extract_calls(&self, root: Node, source: &[u8], language: Language) -> Vec<CallSite> {

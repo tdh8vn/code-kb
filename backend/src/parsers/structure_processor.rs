@@ -343,15 +343,14 @@ impl StructureProcessorTrait for StructureProcessor {
 
         let result = processor.identify_structure();
 
-        // Convert StructureResult to ProcessingResult
-        let entities_count = result.packages.len() + result.folders.len();
+        // Convert StructureResult to ProcessingResult with metadata
+        let packages_count = result.packages.len();
+        let folders_count = result.folders.len();
         let relationships_count = result.package_relationships.len() + result.folder_relationships.len();
 
-        Ok(ProcessingResult {
-            entities_count,
-            relationships_count,
-            warnings: Vec::new(),
-        })
+        let mut processing_result = ProcessingResult::with_structure(packages_count, folders_count, 0);
+        processing_result.relationships_count = relationships_count;
+        Ok(processing_result)
     }
 
     /// Process a single folder.
@@ -359,11 +358,7 @@ impl StructureProcessorTrait for StructureProcessor {
         // Check if it's a package or regular folder (will be used for node creation in P2-017)
         let _is_pkg = self.is_package(folder_path);
 
-        Ok(ProcessingResult {
-            entities_count: 1,
-            relationships_count: 0, // Would need parent info to create relationship
-            warnings: Vec::new(),
-        })
+        Ok(ProcessingResult::new())
     }
 }
 
