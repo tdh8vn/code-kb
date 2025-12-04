@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 // NODE TYPES (Labels)
 // ============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum NodeType {
     // Structural Nodes
     Project,
@@ -78,7 +78,7 @@ impl NodeType {
 // RELATIONSHIP TYPES
 // ============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum RelationshipType {
     // Structural
     ContainsPackage,

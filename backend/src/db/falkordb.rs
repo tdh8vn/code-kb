@@ -1,8 +1,34 @@
-use redis::{Client, Connection, RedisError};
+use redis::{Client, Connection, RedisError, Value};
 
 /// FalkorDB client (uses Redis protocol)
+///
+/// This client wraps the Redis connection and provides methods
+/// for executing Cypher queries against FalkorDB graphs.
+#[derive(Clone)]
 pub struct FalkorDBClient {
     client: Client,
+}
+
+/// Query result from FalkorDB
+#[derive(Debug)]
+pub struct QueryResult {
+    /// Raw result data
+    pub data: Vec<Vec<String>>,
+    /// Statistics from the query execution
+    pub stats: QueryStats,
+}
+
+/// Statistics from a FalkorDB query execution
+#[derive(Debug, Default)]
+pub struct QueryStats {
+    /// Number of nodes created
+    pub nodes_created: usize,
+    /// Number of relationships created
+    pub relationships_created: usize,
+    /// Number of properties set
+    pub properties_set: usize,
+    /// Query execution time in milliseconds
+    pub execution_time_ms: f64,
 }
 
 impl FalkorDBClient {
@@ -49,6 +75,109 @@ impl FalkorDBClient {
         let mut conn = self.get_connection()?;
         let graphs: Vec<String> = redis::cmd("GRAPH.LIST").query(&mut conn)?;
         Ok(graphs)
+    }
+
+    /// Execute a Cypher query and return structured results with statistics.
+    ///
+    /// This method parses the FalkorDB response to extract both the query
+    /// results and execution statistics.
+    pub fn query_with_stats(
+        &self,
+        graph_name: &str,
+        cypher: &str,
+    ) -> Result<QueryResult, RedisError> {
+        let mut conn = self.get_connection()?;
+        let result: Value = redis::cmd("GRAPH.QUERY")
+            .arg(graph_name)
+            .arg(cypher)
+            .query(&mut conn)?;
+
+        Ok(parse_query_result(result))
+    }
+
+    /// Execute a read-only Cypher query.
+    ///
+    /// Uses GRAPH.RO_QUERY for better performance on read operations.
+    pub fn ro_query(&self, graph_name: &str, cypher: &str) -> Result<Vec<String>, RedisError> {
+        let mut conn = self.get_connection()?;
+        let result: Vec<String> = redis::cmd("GRAPH.RO_QUERY")
+            .arg(graph_name)
+            .arg(cypher)
+            .query(&mut conn)?;
+        Ok(result)
+    }
+
+    /// Check if a graph exists.
+    pub fn graph_exists(&self, graph_name: &str) -> Result<bool, RedisError> {
+        let graphs = self.list_graphs()?;
+        Ok(graphs.iter().any(|g| g == graph_name))
+    }
+
+    /// Get the Redis URL used to create this client.
+    pub fn redis_url(&self) -> String {
+        // Client doesn't expose the URL, so we return a placeholder
+        // In practice, this would be stored in the struct
+        "redis://unknown".to_string()
+    }
+}
+
+/// Parse FalkorDB query result into structured format.
+fn parse_query_result(value: Value) -> QueryResult {
+    let mut result = QueryResult {
+        data: Vec::new(),
+        stats: QueryStats::default(),
+    };
+
+    if let Value::Array(arr) = value {
+        for item in arr {
+            match item {
+                Value::Array(row) => {
+                    // Parse data rows
+                    let string_row: Vec<String> = row
+                        .into_iter()
+                        .filter_map(|v| match v {
+                            Value::BulkString(b) => String::from_utf8(b).ok(),
+                            Value::SimpleString(s) => Some(s),
+                            Value::Int(i) => Some(i.to_string()),
+                            _ => None,
+                        })
+                        .collect();
+                    if !string_row.is_empty() {
+                        result.data.push(string_row);
+                    }
+                }
+                Value::BulkString(b) => {
+                    // Parse statistics string
+                    if let Ok(s) = String::from_utf8(b) {
+                        parse_stats_line(&s, &mut result.stats);
+                    }
+                }
+                Value::SimpleString(s) => {
+                    parse_stats_line(&s, &mut result.stats);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    result
+}
+
+/// Parse a single line of FalkorDB statistics.
+fn parse_stats_line(line: &str, stats: &mut QueryStats) {
+    let line = line.trim();
+
+    if let Some(rest) = line.strip_prefix("Nodes created: ") {
+        stats.nodes_created = rest.parse().unwrap_or(0);
+    } else if let Some(rest) = line.strip_prefix("Relationships created: ") {
+        stats.relationships_created = rest.parse().unwrap_or(0);
+    } else if let Some(rest) = line.strip_prefix("Properties set: ") {
+        stats.properties_set = rest.parse().unwrap_or(0);
+    } else if let Some(rest) = line.strip_prefix("Query internal execution time: ") {
+        // Format: "1.234567 milliseconds"
+        if let Some(ms_str) = rest.split_whitespace().next() {
+            stats.execution_time_ms = ms_str.parse().unwrap_or(0.0);
+        }
     }
 }
 
