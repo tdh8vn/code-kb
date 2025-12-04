@@ -460,23 +460,39 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
     }
 
     fn extract_functions(&self, root: Node, source: &[u8], language: Language) -> Vec<FunctionDef> {
-        let mut functions = Vec::new();
+        use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
 
-        // TODO: Implement Tree-sitter query-based extraction
-        // For now, return empty vector
-        // This will be implemented in Phase 2-3
-
-        functions
+        // Use language-specific extractor
+        match language {
+            Language::Python => python::extract_functions(root, source, &PathBuf::from("")),
+            Language::JavaScript | Language::TypeScript => {
+                javascript::extract_functions(root, source, &PathBuf::from(""), language)
+            }
+            Language::Java => java::extract_functions(root, source, &PathBuf::from("")),
+            Language::Rust => rust_lang::extract_functions(root, source, &PathBuf::from("")),
+            _ => {
+                // For unsupported languages, return empty vector
+                Vec::new()
+            }
+        }
     }
 
     fn extract_classes(&self, root: Node, source: &[u8], language: Language) -> Vec<ClassDef> {
-        let mut classes = Vec::new();
+        use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
 
-        // TODO: Implement Tree-sitter query-based extraction
-        // For now, return empty vector
-        // This will be implemented in Phase 2-3
-
-        classes
+        // Use language-specific extractor
+        match language {
+            Language::Python => python::extract_classes(root, source, &PathBuf::from("")),
+            Language::JavaScript | Language::TypeScript => {
+                javascript::extract_classes(root, source, &PathBuf::from(""))
+            }
+            Language::Java => java::extract_classes(root, source, &PathBuf::from("")),
+            Language::Rust => rust_lang::extract_classes(root, source, &PathBuf::from("")),
+            _ => {
+                // For unsupported languages, return empty vector
+                Vec::new()
+            }
+        }
     }
 }
 
