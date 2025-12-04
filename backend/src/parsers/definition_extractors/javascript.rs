@@ -538,3 +538,11 @@ mod tests {
         assert!(true);
     }
 }
+
+/// Extract all methods from JavaScript/TypeScript classes.
+///
+/// TODO: Implement full JS/TS method extraction.
+/// For now, returns empty vector - will be implemented when needed.
+pub fn extract_methods(_root: Node, _source: &[u8], _file_path: &PathBuf) -> Vec<FunctionDef> {
+    Vec::new()
+}

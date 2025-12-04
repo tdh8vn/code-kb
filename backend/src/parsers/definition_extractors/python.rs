@@ -14,7 +14,7 @@ use tree_sitter::Node;
 use crate::parsers::ast_utils;
 use crate::parsers::definition_extractors::common;
 use crate::parsers::language_config::Language;
-use crate::parsers::processor_traits::{ClassDef, Field, FunctionDef, Parameter};
+use crate::parsers::processor_traits::{ClassDef, Field, FunctionDef};
 use std::path::PathBuf;
 
 /// Tree-sitter query for Python function definitions.
@@ -62,13 +62,50 @@ fn traverse_functions(
     cursor: &mut tree_sitter::TreeCursor,
     functions: &mut Vec<FunctionDef>,
 ) {
+    traverse_functions_with_scope(node, source, file_path, cursor, functions, &Vec::new());
+}
+
+/// Recursively traverse AST with scope tracking.
+fn traverse_functions_with_scope(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    functions: &mut Vec<FunctionDef>,
+    parent_scope: &Vec<String>,
+) {
     if node.kind() == "function_definition" {
         // Skip if this is a method (parent is a class_definition)
         let is_method = node.parent().map_or(false, |p| p.kind() == "class_definition");
 
         if !is_method {
-            if let Some(func_def) = extract_function_def(node, source, file_path) {
+            if let Some(mut func_def) = extract_function_def(node, source, file_path) {
+                // Build qualified name with parent scope
+                if !parent_scope.is_empty() {
+                    func_def.qualified_name = parent_scope.join(".");
+                }
                 functions.push(func_def);
+            }
+        }
+
+        // Build new scope for nested functions
+        if let Some(name_node) = node.child_by_field_name("name") {
+            if let Some(func_name) = ast_utils::node_text(name_node, source) {
+                let mut new_scope = parent_scope.clone();
+                new_scope.push(func_name.to_string());
+
+                // Recurse into function body to find nested functions
+                if cursor.goto_first_child() {
+                    loop {
+                        let child = cursor.node();
+                        traverse_functions_with_scope(child, source, file_path, cursor, functions, &new_scope);
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                    cursor.goto_parent();
+                }
+                return; // Already recursed
             }
         }
     }
@@ -79,7 +116,7 @@ fn traverse_functions(
         if cursor.goto_first_child() {
             loop {
                 let child = cursor.node();
-                traverse_functions(child, source, file_path, cursor, functions);
+                traverse_functions_with_scope(child, source, file_path, cursor, functions, parent_scope);
 
                 if !cursor.goto_next_sibling() {
                     break;
@@ -209,6 +246,87 @@ pub fn extract_classes(root: Node, source: &[u8], file_path: &PathBuf) -> Vec<Cl
     classes
 }
 
+/// Extract all methods from Python classes.
+///
+/// Finds all function_definition nodes that are direct children of class_definition.
+pub fn extract_methods(root: Node, source: &[u8], file_path: &PathBuf) -> Vec<FunctionDef> {
+    let mut methods = Vec::new();
+    let mut cursor = root.walk();
+    traverse_methods(root, source, file_path, &mut cursor, &mut methods);
+    methods
+}
+
+/// Recursively traverse AST to find all methods.
+fn traverse_methods(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    methods: &mut Vec<FunctionDef>,
+) {
+    traverse_methods_with_scope(node, source, file_path, cursor, methods, &Vec::new());
+}
+
+/// Recursively traverse to find methods with class scope tracking.
+fn traverse_methods_with_scope(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    methods: &mut Vec<FunctionDef>,
+    parent_scope: &Vec<String>,
+) {
+    // If this is a class, track its name and recurse into body
+    if node.kind() == "class_definition" {
+        if let Some(name_node) = node.child_by_field_name("name") {
+            if let Some(class_name) = ast_utils::node_text(name_node, source) {
+                let mut new_scope = parent_scope.clone();
+                new_scope.push(class_name.to_string());
+
+                // Recurse into class body to find methods
+                if cursor.goto_first_child() {
+                    loop {
+                        let child = cursor.node();
+                        traverse_methods_with_scope(child, source, file_path, cursor, methods, &new_scope);
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                    cursor.goto_parent();
+                }
+                return; // Already recursed
+            }
+        }
+    }
+
+    // If this is a function inside a class, it's a method
+    if node.kind() == "function_definition" {
+        let is_method = node.parent().map_or(false, |p| p.kind() == "class_definition");
+
+        if is_method && !parent_scope.is_empty() {
+            if let Some(mut method_def) = extract_function_def(node, source, file_path) {
+                // Store parent class scope in qualified_name field
+                method_def.qualified_name = parent_scope.join(".");
+                methods.push(method_def);
+            }
+        }
+    }
+
+    // Recurse into children
+    if node.kind() != "class_definition" {  // Don't re-traverse classes
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                traverse_methods_with_scope(child, source, file_path, cursor, methods, parent_scope);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+            cursor.goto_parent();
+        }
+    }
+}
+
 /// Recursively traverse AST to find all classes (including nested).
 fn traverse_classes(
     node: Node,
@@ -217,9 +335,46 @@ fn traverse_classes(
     cursor: &mut tree_sitter::TreeCursor,
     classes: &mut Vec<ClassDef>,
 ) {
+    traverse_classes_with_scope(node, source, file_path, cursor, classes, &Vec::new());
+}
+
+/// Recursively traverse AST with scope tracking for nested classes.
+fn traverse_classes_with_scope(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    classes: &mut Vec<ClassDef>,
+    parent_scope: &Vec<String>,
+) {
     if node.kind() == "class_definition" {
-        if let Some(class_def) = extract_class_def(node, source, file_path) {
+        if let Some(mut class_def) = extract_class_def(node, source, file_path) {
+            // Build qualified name with parent scope
+            if !parent_scope.is_empty() {
+                class_def.qualified_name = parent_scope.join(".");
+            }
             classes.push(class_def);
+        }
+
+        // Build new scope for nested classes
+        if let Some(name_node) = node.child_by_field_name("name") {
+            if let Some(class_name) = ast_utils::node_text(name_node, source) {
+                let mut new_scope = parent_scope.clone();
+                new_scope.push(class_name.to_string());
+
+                // Recurse into class body to find nested classes
+                if cursor.goto_first_child() {
+                    loop {
+                        let child = cursor.node();
+                        traverse_classes_with_scope(child, source, file_path, cursor, classes, &new_scope);
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                    cursor.goto_parent();
+                }
+                return; // Already recursed
+            }
         }
     }
 
@@ -227,7 +382,7 @@ fn traverse_classes(
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
-            traverse_classes(child, source, file_path, cursor, classes);
+            traverse_classes_with_scope(child, source, file_path, cursor, classes, parent_scope);
 
             if !cursor.goto_next_sibling() {
                 break;

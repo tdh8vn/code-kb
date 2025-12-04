@@ -1,4 +1,4 @@
-use redis::{Client, Commands, Connection, RedisError};
+use redis::{Client, Connection, RedisError};
 
 /// FalkorDB client (uses Redis protocol)
 pub struct FalkorDBClient {

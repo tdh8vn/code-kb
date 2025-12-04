@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::parsers::error::ParserResult;
-use crate::parsers::language_config::{LanguageConfig, Language};
 use crate::parsers::processor_traits::{ProcessingResult, StructureProcessor as StructureProcessorTrait};
 
 /// Default ignore patterns for directories

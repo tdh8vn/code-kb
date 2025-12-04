@@ -14,7 +14,6 @@ use std::sync::{Arc, RwLock};
 
 use tree_sitter::Node;
 
-use super::ast_utils;
 use super::error::{ParserError, ParserResult};
 use super::factory::{SharedFunctionRegistry, SharedIngestor};
 use super::language_config::Language;
@@ -453,8 +452,16 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
             self.ingest_class(&class, &module_qn, &mut result)?;
         }
 
-        // TODO: Process inheritance relationships (requires cross-file resolution)
-        // TODO: Process interface implementation relationships
+        // Extract and ingest methods from classes
+        let methods = self.extract_methods(root, source, language);
+        for method in methods {
+            self.ingest_method(&method, &module_qn, &mut result)?;
+        }
+
+        // Process inheritance relationships for classes in this file
+        self.process_inheritance_relationships(&mut result)?;
+
+        // TODO: Process interface implementation relationships (requires type resolution)
 
         Ok(result)
     }
@@ -497,6 +504,26 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
 }
 
 impl DefinitionProcessorImpl {
+    /// Extract methods from all classes.
+    fn extract_methods(&self, root: Node, source: &[u8], language: Language) -> Vec<FunctionDef> {
+        use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+
+        // Use language-specific method extractor
+        match language {
+            Language::Python => python::extract_methods(root, source, &PathBuf::from("")),
+            Language::JavaScript | Language::TypeScript => {
+                javascript::extract_methods(root, source, &PathBuf::from(""))
+            }
+            Language::Java => java::extract_methods(root, source, &PathBuf::from("")),
+            Language::Rust => rust_lang::extract_methods(root, source, &PathBuf::from("")),
+            _ => {
+                // For unsupported languages, return empty vector
+                Vec::new()
+            }
+        }
+    }
+
+
     /// Ingest a function definition to the graph.
     fn ingest_function(
         &self,
@@ -504,11 +531,14 @@ impl DefinitionProcessorImpl {
         module_qn: &str,
         result: &mut ProcessingResult,
     ) -> ParserResult<()> {
-        // Build qualified name if not already set
+        // Build qualified name:
+        // - If extractor provided parent scope (nested function): module.parent_scope.simple_name
+        // - Otherwise: module.simple_name
         let qualified_name = if func.qualified_name.is_empty() {
             format!("{}.{}", module_qn, func.simple_name)
         } else {
-            func.qualified_name.clone()
+            // Extractor provided parent scope path
+            format!("{}.{}.{}", module_qn, func.qualified_name, func.simple_name)
         };
 
         let mut props = HashMap::new();
@@ -572,11 +602,14 @@ impl DefinitionProcessorImpl {
         module_qn: &str,
         result: &mut ProcessingResult,
     ) -> ParserResult<()> {
-        // Build qualified name if not already set
+        // Build qualified name:
+        // - If extractor provided parent scope (nested class): module.parent_scope.simple_name
+        // - Otherwise: module.simple_name
         let qualified_name = if class.qualified_name.is_empty() {
             format!("{}.{}", module_qn, class.simple_name)
         } else {
-            class.qualified_name.clone()
+            // Extractor provided parent scope path
+            format!("{}.{}.{}", module_qn, class.qualified_name, class.simple_name)
         };
 
         let mut props = HashMap::new();
@@ -623,9 +656,111 @@ impl DefinitionProcessorImpl {
         result.entities_count += 1;
         result.relationships_count += 1;
 
-        // TODO: Extract and ingest methods
-        // TODO: Create DEFINES_METHOD relationships
-        // TODO: Create INHERITS relationships
+        Ok(())
+    }
+
+    /// Ingest a method definition to the graph.
+    ///
+    /// Methods are functions that belong to classes. They have a parent class scope
+    /// and are linked via DEFINES_METHOD relationships.
+    fn ingest_method(
+        &self,
+        method: &FunctionDef,
+        module_qn: &str,
+        result: &mut ProcessingResult,
+    ) -> ParserResult<()> {
+        // Build qualified name: module.class_scope.method_name
+        let qualified_name = if method.qualified_name.is_empty() {
+            // No parent scope - shouldn't happen for methods
+            return Ok(());
+        } else {
+            // Method has parent class scope
+            format!("{}.{}.{}", module_qn, method.qualified_name, method.simple_name)
+        };
+
+        // Extract class qualified name from method's parent scope
+        let class_qn = format!("{}.{}", module_qn, method.qualified_name);
+
+        let mut props = HashMap::new();
+        props.insert("qualified_name".to_string(), qualified_name.clone());
+        props.insert("name".to_string(), method.simple_name.clone());
+        props.insert(
+            "file_path".to_string(),
+            method.file_path.display().to_string(),
+        );
+        props.insert("start_line".to_string(), method.start_line.to_string());
+        props.insert("end_line".to_string(), method.end_line.to_string());
+
+        // Serialize parameters as JSON
+        if !method.parameters.is_empty() {
+            if let Ok(params_json) = serde_json::to_string(&method.parameters) {
+                props.insert("parameters_json".to_string(), params_json);
+            }
+        }
+
+        // Add return type if available
+        if let Some(ref return_type) = method.return_type {
+            props.insert("return_type".to_string(), return_type.clone());
+        }
+
+        // Add flags
+        props.insert("is_async".to_string(), method.is_async.to_string());
+        props.insert("is_generator".to_string(), method.is_generator.to_string());
+
+        // Add docstring if available
+        if let Some(ref docstring) = method.docstring {
+            props.insert("docstring".to_string(), docstring.clone());
+        }
+
+        // Add timestamps
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        props.insert("indexed_at".to_string(), now.to_string());
+        props.insert("modified_at".to_string(), now.to_string());
+
+        // Create Method node
+        self.ingestor.add_node("Method", props);
+
+        // Register in shared registries
+        self.register_entity(&qualified_name, &method.simple_name, &method.file_path);
+
+        // Create DEFINES_METHOD relationship: Class -> Method
+        self.ingestor.add_relationship(
+            &format!("Class:qualified_name:{}", class_qn),
+            "DEFINES_METHOD",
+            &format!("Method:qualified_name:{}", qualified_name),
+        );
+
+        result.entities_count += 1;
+        result.relationships_count += 1;
+
+        Ok(())
+    }
+
+    /// Process inheritance relationships for all tracked classes.
+    ///
+    /// Creates INHERITS relationships from child classes to parent classes/interfaces.
+    /// Note: This only creates relationships within the same file. Cross-file inheritance
+    /// will be resolved later when all files are processed.
+    fn process_inheritance_relationships(&self, result: &mut ProcessingResult) -> ParserResult<()> {
+        let inheritance = self.class_inheritance.read().unwrap();
+
+        for (child_qn, base_classes) in inheritance.iter() {
+            for base_class in base_classes {
+                // Create INHERITS relationship
+                // Note: We use "Class" as the parent type, but it could also be an interface
+                // This will be refined when we implement interface detection
+                self.ingestor.add_relationship(
+                    &format!("Class:qualified_name:{}", child_qn),
+                    "INHERITS",
+                    &format!("Class:qualified_name:{}", base_class),
+                );
+
+                result.relationships_count += 1;
+            }
+        }
 
         Ok(())
     }

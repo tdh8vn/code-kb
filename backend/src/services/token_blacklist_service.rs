@@ -3,7 +3,7 @@
 /// This service manages revoked JWT tokens using Redis for fast lookups.
 /// When a user logs out, their tokens are added to the blacklist until expiration.
 
-use redis::{Client, Commands, RedisError};
+use redis::{Client, Commands};
 use crate::error::AppError;
 
 #[derive(Clone)]

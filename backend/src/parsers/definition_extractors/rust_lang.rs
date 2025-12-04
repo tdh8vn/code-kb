@@ -325,3 +325,11 @@ mod tests {
         assert!(query.contains("trait_item"));
     }
 }
+
+/// Extract all methods from Rust impl blocks.
+///
+/// TODO: Implement full Rust method extraction.
+/// For now, returns empty vector - will be implemented when needed.
+pub fn extract_methods(_root: Node, _source: &[u8], _file_path: &PathBuf) -> Vec<FunctionDef> {
+    Vec::new()
+}
