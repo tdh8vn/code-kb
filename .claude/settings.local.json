@@ -9,7 +9,20 @@
       "Bash(npm install:*)",
       "Bash(npx playwright install)",
       "Bash(npm run build:*)",
-      "Bash(docker-compose up:*)"
+      "Bash(docker:*)",
+      "Bash(docker-compose:*)",
+      "Bash(npm run dev:*)",
+      "Bash(timeout /t 5 /nobreak)",
+      "Bash(ping:*)",
+      "Bash(npm install)",
+      "Bash(timeout /t 3 /nobreak)",
+      "Bash(cargo build:*)",
+      "Bash(dir:*)",
+      "Bash(findstr:*)",
+      "Bash(timeout /t 15 /nobreak)",
+      "Bash(where link.exe:*)",
+      "Bash(pkill:*)",
+      "Bash(taskkill:*)"
     ],
     "deny": [],
     "ask": []

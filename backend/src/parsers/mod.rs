@@ -53,8 +53,10 @@
 pub mod ast_cache;
 pub mod ast_utils;
 pub mod error;
+pub mod factory;
 pub mod language_config;
 pub mod parser_pool;
+pub mod processor_traits;
 
 // Re-export commonly used types
 pub use ast_cache::{AstCache, AstCacheConfig, CacheStats, SharedAstCache, new_shared_cache};
@@ -64,8 +66,14 @@ pub use ast_utils::{
     find_parent_scope, node_text, NodePosition,
 };
 pub use error::{ParserError, ParserResult};
+pub use factory::{FunctionRegistry, GraphIngestor, ProcessorFactory, SharedFunctionRegistry, SharedIngestor};
 pub use language_config::{Language, LanguageConfig, LanguageFamily};
 pub use parser_pool::ParserPool;
+pub use processor_traits::{
+    CallProcessor, CallSite, CallType, ClassDef, DefinitionProcessor, Field, FunctionDef,
+    ImportProcessor, Parameter, ProcessingResult, StructureProcessor, TypeInferenceEngine,
+    TypeInfo,
+};
 
 /// Parse source code and return the tree with language detection.
 ///
