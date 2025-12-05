@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-04 (P2-018 complete: GraphUpdater orchestration)
+**Last Updated**: 2025-12-05 (P2-013-B, P2-013-C complete: Method References + Callback Tracking)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 1 Complete → Phase 2 In Progress (64%)
+**Status**: Phase 1 Complete → Phase 2 In Progress (73%)
 
 ---
 
@@ -11,14 +11,14 @@
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
-| Phase 2: Parser & Indexing | 🔄 In Progress | 64% | 14/22 |
+| Phase 2: Parser & Indexing | 🔄 In Progress | 73% | 16/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **27%** | **39/144** |
+| **Total** | 🔄 In Progress | **28%** | **41/144** |
 
 ---
 
@@ -40,8 +40,8 @@
 | REQ-12: FalkorDB Vector Integration | ⚡ CRITICAL | P4-006, P4-007 | ⬜ |
 | REQ-13: LLM-Based Data Enrichment | 📊 HIGH | P5-005 to P5-011 | ⬜ |
 | REQ-14: Generic Type Tracking | ⚡ CRITICAL | P2-013-A | ✅ Complete |
-| REQ-15: Method Reference Support | 📊 HIGH | P2-013-B | ⬜ |
-| REQ-16: Callback Body Call Tracking | ⚡ CRITICAL | P2-013-C | ⬜ |
+| REQ-15: Method Reference Support | 📊 HIGH | P2-013-B | ✅ Complete |
+| REQ-16: Callback Body Call Tracking | ⚡ CRITICAL | P2-013-C | ✅ Complete |
 
 ---
 
@@ -137,8 +137,8 @@
 | P2-012 | CallProcessor | 🔴 CRITICAL | ✅ | P2-009, P2-010 | CALLS relationships - 4 language extractors + 5-phase resolution |
 | P2-013 | TypeInferenceEngine | 🟡 HIGH | ✅ | P2-012 | Cross-language type inference with generic tracking |
 | P2-013-A | Generic Type Tracker (REQ-14) | 🔴 CRITICAL | ✅ | P2-013 | Track List<User>, Map<K,V> type parameters - 13 tests passing |
-| P2-013-B | Method Reference Support (REQ-15) | 🟡 HIGH | ⬜ | P2-012, P2-013 | Java 8+ Class::method resolution |
-| P2-013-C | Callback Body Call Tracking (REQ-16) | 🔴 CRITICAL | 🔄 | P2-012 | Track calls inside lambdas/arrows |
+| P2-013-B | Method Reference Support (REQ-15) | 🟡 HIGH | ✅ | P2-012, P2-013 | Java 8+ Class::method resolution - 13 unit tests, 6 integration tests |
+| P2-013-C | Callback Body Call Tracking (REQ-16) | 🔴 CRITICAL | ✅ | P2-012 | Track calls inside lambdas/arrows - 48 tests (JS, Python, Java) |
 
 ### 2.3 Graph Indexing (REQ-1, REQ-2)
 
