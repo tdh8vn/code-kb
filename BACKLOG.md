@@ -156,7 +156,7 @@
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
 | P2-020 | AffectedScopeAnalyzer | 🔴 CRITICAL | ✅ | P2-018 | **REQ-4**: Detect change scope - 15 tests, smart_update_file() |
-| P2-021 | Smart CALLS edge update | 🔴 CRITICAL | ⬜ | P2-020 | O(1) for local changes |
+| P2-021 | Smart CALLS edge update | 🔴 CRITICAL | ✅ | P2-020 | **REQ-4**: O(1) CALLS update for LocalOnly - SmartCallsUpdater, call diffing, 8 tests |
 | P2-022 | File watcher (notify-rs) | 🟡 HIGH | ⬜ | P2-021 | RealtimeUpdater |
 
 ---

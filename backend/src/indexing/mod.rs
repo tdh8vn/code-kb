@@ -39,6 +39,7 @@ pub mod error;
 pub mod graph_updater;
 pub mod ingestor;
 pub mod property_value;
+pub mod smart_calls_updater;
 
 pub use affected_scope::{
     AffectedScope, AffectedScopeAnalyzer, FileChangeAnalysis, FunctionSignature,
@@ -53,3 +54,6 @@ pub use ingestor::{
     BufferedNode, BufferedRelationship, FalkorDBIngestor, IngestorConfig, IngestorStats,
 };
 pub use property_value::PropertyValue;
+pub use smart_calls_updater::{
+    CallsDiff, CallSignature, CallsUpdateResult, SmartCallsUpdater, SmartIngestor,
+};

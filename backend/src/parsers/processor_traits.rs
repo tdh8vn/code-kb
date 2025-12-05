@@ -228,7 +228,7 @@ pub struct CallSite {
 }
 
 /// Type of function call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallType {
     /// Direct function call: foo()
     Direct,
