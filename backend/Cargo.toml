@@ -72,6 +72,10 @@ flate2 = "1.0"
 git2 = "0.19"
 walkdir = "2.5"
 
+# File Watching (P2-022: RealtimeUpdater)
+notify = "7.0"
+notify-debouncer-mini = "0.5"
+
 # ONNX Runtime (Phase 4 - Embedding generation)
 # Disabled for Phase 1 - will enable in Phase 4
 # ort = { version = "2.0.0-rc.10", features = ["download-binaries"] }

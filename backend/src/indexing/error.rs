@@ -50,6 +50,10 @@ pub enum IndexingError {
     /// Generic Redis error
     #[error("Redis error: {0}")]
     RedisError(#[from] redis::RedisError),
+
+    /// Other/generic error
+    #[error("{0}")]
+    Other(String),
 }
 
 impl IndexingError {
@@ -82,6 +86,11 @@ impl IndexingError {
     /// Create a serialization error.
     pub fn serialization_error(msg: impl Into<String>) -> Self {
         IndexingError::SerializationError(msg.into())
+    }
+
+    /// Create a generic other error.
+    pub fn other(msg: impl Into<String>) -> Self {
+        IndexingError::Other(msg.into())
     }
 }
 

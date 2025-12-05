@@ -39,6 +39,7 @@ pub mod error;
 pub mod graph_updater;
 pub mod ingestor;
 pub mod property_value;
+pub mod realtime_updater;
 pub mod smart_calls_updater;
 
 pub use affected_scope::{
@@ -56,4 +57,9 @@ pub use ingestor::{
 pub use property_value::PropertyValue;
 pub use smart_calls_updater::{
     CallsDiff, CallSignature, CallsUpdateResult, SmartCallsUpdater, SmartIngestor,
+};
+pub use realtime_updater::{
+    FileChange, FileChangeHandler, FileChangeKind, GraphUpdateHandler,
+    RealtimeConfig, RealtimeUpdateResult, RealtimeUpdater, RealtimeUpdaterBuilder,
+    WatcherHandle, watch_with_callback,
 };
