@@ -166,6 +166,7 @@ impl PythonCallExtractor {
                 receiver: Some("super".to_string()),
                 is_chained,
                 constructor_class: None,
+                callback_context: None,
             });
         }
 

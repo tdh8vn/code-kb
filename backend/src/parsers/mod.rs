@@ -53,6 +53,7 @@
 pub mod ast_cache;
 pub mod ast_utils;
 pub mod call_extractors;
+pub mod callback_traverser;
 pub mod call_processor;
 pub mod definition_extractors;
 pub mod definition_processor;

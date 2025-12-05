@@ -138,7 +138,7 @@
 | P2-013 | TypeInferenceEngine | 🟡 HIGH | ✅ | P2-012 | Cross-language type inference with generic tracking |
 | P2-013-A | Generic Type Tracker (REQ-14) | 🔴 CRITICAL | ✅ | P2-013 | Track List<User>, Map<K,V> type parameters - 13 tests passing |
 | P2-013-B | Method Reference Support (REQ-15) | 🟡 HIGH | ⬜ | P2-012, P2-013 | Java 8+ Class::method resolution |
-| P2-013-C | Callback Body Call Tracking (REQ-16) | 🔴 CRITICAL | ⬜ | P2-012 | Track calls inside lambdas/arrows |
+| P2-013-C | Callback Body Call Tracking (REQ-16) | 🔴 CRITICAL | 🔄 | P2-012 | Track calls inside lambdas/arrows |
 
 ### 2.3 Graph Indexing (REQ-1, REQ-2)
 

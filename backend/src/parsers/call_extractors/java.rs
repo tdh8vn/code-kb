@@ -87,6 +87,7 @@ impl JavaCallExtractor {
                     receiver: Some("super".to_string()),
                     is_chained,
                     constructor_class: None,
+                    callback_context: None,
                 });
             }
 
@@ -101,6 +102,7 @@ impl JavaCallExtractor {
                     receiver: Some("this".to_string()),
                     is_chained,
                     constructor_class: None,
+                    callback_context: None,
                 });
             }
 

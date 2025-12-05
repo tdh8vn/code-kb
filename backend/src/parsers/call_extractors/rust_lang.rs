@@ -195,6 +195,7 @@ impl RustCallExtractor {
                 receiver: Some("self".to_string()),
                 is_chained,
                 constructor_class: None,
+                callback_context: None,
             });
         }
 

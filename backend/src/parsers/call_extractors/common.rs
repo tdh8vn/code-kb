@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use tree_sitter::Node;
 
+use crate::parsers::callback_traverser::CallbackContext;
 use crate::parsers::language_config::Language;
 use crate::parsers::processor_traits::CallType;
 
@@ -37,6 +38,10 @@ pub struct RawCallSite {
 
     /// For constructors, the class name being instantiated.
     pub constructor_class: Option<String>,
+
+    /// Callback context if this call is inside a lambda/arrow function/callback body.
+    /// Used for REQ-16: Callback Body Call Tracking.
+    pub callback_context: Option<CallbackContext>,
 }
 
 impl RawCallSite {
@@ -51,6 +56,7 @@ impl RawCallSite {
             receiver: None,
             is_chained: false,
             constructor_class: None,
+            callback_context: None,
         }
     }
 
@@ -71,6 +77,7 @@ impl RawCallSite {
             receiver: Some(receiver),
             is_chained: false,
             constructor_class: None,
+            callback_context: None,
         }
     }
 
@@ -90,6 +97,7 @@ impl RawCallSite {
             receiver: None,
             is_chained: false,
             constructor_class: Some(class_name),
+            callback_context: None,
         }
     }
 
@@ -110,6 +118,7 @@ impl RawCallSite {
             receiver: Some(class_name),
             is_chained: false,
             constructor_class: None,
+            callback_context: None,
         }
     }
 
