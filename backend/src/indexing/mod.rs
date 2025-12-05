@@ -34,14 +34,20 @@
 //! println!("Indexed {} files, {} entities", result.stats.files_processed, result.stats.entities_count);
 //! ```
 
+pub mod affected_scope;
 pub mod error;
 pub mod graph_updater;
 pub mod ingestor;
 pub mod property_value;
 
+pub use affected_scope::{
+    AffectedScope, AffectedScopeAnalyzer, FileChangeAnalysis, FunctionSignature,
+    Parameter, SignatureChange, SignatureChangeType, Visibility,
+};
 pub use error::{IndexingError, IndexingResult};
 pub use graph_updater::{
     GraphUpdater, GraphUpdaterConfig, IndexingProgress, IndexingRunResult, IndexingStats,
+    SmartUpdateResult,
 };
 pub use ingestor::{
     BufferedNode, BufferedRelationship, FalkorDBIngestor, IngestorConfig, IngestorStats,

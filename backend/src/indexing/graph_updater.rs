@@ -56,6 +56,7 @@ use crate::parsers::factory::{ProcessorFactory, SharedIngestor};
 use crate::parsers::language_config::Language;
 use crate::parsers::parser_pool::ParserPool;
 
+use super::affected_scope::{AffectedScope, AffectedScopeAnalyzer, FileChangeAnalysis};
 use super::error::{IndexingError, IndexingResult};
 use super::ingestor::{FalkorDBIngestor, IngestorConfig};
 use super::property_value::PropertyValue;
@@ -214,6 +215,30 @@ pub struct IndexingRunResult {
 }
 
 // ============================================================================
+// Smart Update Result (REQ-4)
+// ============================================================================
+
+/// Result of a smart file update operation.
+///
+/// Returned by `GraphUpdater::smart_update_file` to indicate the scope
+/// of the change and the cost of the update.
+#[derive(Debug)]
+pub struct SmartUpdateResult {
+    /// The detected scope of the change
+    pub scope: AffectedScope,
+    /// Update cost category (O(1), O(F), O(N))
+    pub cost_category: &'static str,
+    /// Whether callers need to be re-indexed
+    pub callers_reindexed: bool,
+    /// Number of entities updated
+    pub entities_updated: usize,
+    /// Number of relationships updated
+    pub relationships_updated: usize,
+    /// Processing time in microseconds
+    pub update_time_us: u64,
+}
+
+// ============================================================================
 // GraphUpdater
 // ============================================================================
 
@@ -235,6 +260,8 @@ pub struct GraphUpdater {
     ast_cache: SharedAstCache,
     /// Parser pool for Tree-sitter
     parser_pool: ParserPool,
+    /// Scope analyzer for smart updates (REQ-4)
+    scope_analyzer: AffectedScopeAnalyzer,
     /// Collected warnings
     warnings: Vec<String>,
 }
@@ -287,6 +314,9 @@ impl GraphUpdater {
         // Create parser pool
         let parser_pool = ParserPool::new();
 
+        // Create scope analyzer for smart updates (REQ-4)
+        let scope_analyzer = AffectedScopeAnalyzer::new();
+
         Ok(Self {
             ingestor,
             factory,
@@ -295,6 +325,7 @@ impl GraphUpdater {
             config,
             ast_cache,
             parser_pool,
+            scope_analyzer,
             warnings: Vec::new(),
         })
     }
@@ -677,6 +708,202 @@ impl GraphUpdater {
 
         info!("Successfully removed file from state: {:?}", file_path);
         Ok(())
+    }
+
+    // ========================================================================
+    // Smart Update Support (REQ-4)
+    // ========================================================================
+
+    /// Smart file update using AffectedScopeAnalyzer (REQ-4).
+    ///
+    /// This method analyzes the change between old and new source to determine
+    /// the minimal update scope:
+    ///
+    /// - **LocalOnly** (O(1)): Only function body changed, signature unchanged.
+    ///   Just update the function node's properties.
+    ///
+    /// - **FileLevel** (O(F)): Functions added or removed.
+    ///   Re-process the entire file but don't recalculate all callers.
+    ///
+    /// - **ApiChanged** (O(N)): Function signature changed.
+    ///   Need to recalculate CALLS relationships for affected functions.
+    ///
+    /// # Arguments
+    ///
+    /// * `file_path` - Path to the changed file
+    /// * `old_source` - Previous source code (None if new file)
+    /// * `new_source` - New source code (None if deleted)
+    ///
+    /// # Returns
+    ///
+    /// Result containing update statistics and scope information.
+    ///
+    /// # Example
+    ///
+    /// ```rust,ignore
+    /// // File was modified
+    /// let old_source = std::fs::read(&file_path)?;
+    /// // ... file is modified externally ...
+    /// let new_source = std::fs::read(&file_path)?;
+    ///
+    /// let result = updater.smart_update_file(
+    ///     &file_path,
+    ///     Some(&old_source),
+    ///     Some(&new_source),
+    /// )?;
+    ///
+    /// println!("Update cost: {}", result.cost_category);
+    /// ```
+    pub fn smart_update_file(
+        &mut self,
+        file_path: &Path,
+        old_source: Option<&[u8]>,
+        new_source: Option<&[u8]>,
+    ) -> IndexingResult<SmartUpdateResult> {
+        let start = std::time::Instant::now();
+
+        // Detect language
+        let language = match Language::from_path(file_path) {
+            Some(lang) => lang,
+            None => {
+                return Ok(SmartUpdateResult {
+                    scope: AffectedScope::NoChange,
+                    cost_category: "O(0)",
+                    callers_reindexed: false,
+                    entities_updated: 0,
+                    relationships_updated: 0,
+                    update_time_us: start.elapsed().as_micros() as u64,
+                });
+            }
+        };
+
+        // Analyze the change
+        let analysis = self.scope_analyzer.analyze_file_change(old_source, new_source, language);
+
+        info!(
+            "Smart update for {:?}: scope={:?}, cost={}",
+            file_path,
+            analysis.affected_scope,
+            analysis.affected_scope.cost_category()
+        );
+
+        let mut entities_updated = 0;
+        let mut relationships_updated = 0;
+        let callers_reindexed;
+
+        match &analysis.affected_scope {
+            AffectedScope::NoChange => {
+                // Nothing to do
+                callers_reindexed = false;
+            }
+
+            AffectedScope::LocalOnly { modified_functions } => {
+                // O(1): Just update function body properties
+                // In practice, we still need to re-parse the file to update
+                // the function's code/body property, but we don't need to
+                // recalculate any relationships.
+                callers_reindexed = false;
+
+                if let Some(new_src) = new_source {
+                    // Re-process only the modified functions
+                    // For now, we do a minimal file reprocess
+                    self.reprocess_file_definitions(file_path, new_src, language)?;
+                    entities_updated = modified_functions.len();
+                }
+            }
+
+            AffectedScope::FileLevel { added, removed } => {
+                // O(F): Re-process the entire file
+                callers_reindexed = false;
+
+                // Remove old entities if any functions were removed
+                if !removed.is_empty() {
+                    self.remove_file_from_state(file_path)?;
+                }
+
+                // Re-process with new source
+                if let Some(new_src) = new_source {
+                    self.reprocess_file_definitions(file_path, new_src, language)?;
+                    entities_updated = added.len() + removed.len();
+                }
+            }
+
+            AffectedScope::ApiChanged { changed_signatures } => {
+                // O(N): Need to recalculate CALLS relationships
+                callers_reindexed = true;
+
+                // Remove old file state
+                self.remove_file_from_state(file_path)?;
+
+                // Re-process with new source
+                if let Some(new_src) = new_source {
+                    self.reprocess_file_definitions(file_path, new_src, language)?;
+                    entities_updated = changed_signatures.len();
+
+                    // Recalculate CALLS relationships for the entire project
+                    // This is the expensive part - O(N)
+                    if self.config.process_calls {
+                        let call_result = self.pass3_calls()?;
+                        relationships_updated = call_result.relationships_count;
+                    }
+                }
+            }
+        }
+
+        // Flush any buffered writes
+        self.ingestor.flush_all()?;
+
+        // Get cost category before moving scope
+        let cost_category = analysis.affected_scope.cost_category();
+
+        Ok(SmartUpdateResult {
+            scope: analysis.affected_scope,
+            cost_category,
+            callers_reindexed,
+            entities_updated,
+            relationships_updated,
+            update_time_us: start.elapsed().as_micros() as u64,
+        })
+    }
+
+    /// Analyze a file change without applying updates.
+    ///
+    /// Useful for previewing the impact of a change before committing it.
+    pub fn analyze_file_change(
+        &self,
+        file_path: &Path,
+        old_source: Option<&[u8]>,
+        new_source: Option<&[u8]>,
+    ) -> FileChangeAnalysis {
+        let language = Language::from_path(file_path).unwrap_or(Language::Python);
+        self.scope_analyzer.analyze_file_change(old_source, new_source, language)
+    }
+
+    /// Re-process a file's definitions without full indexing.
+    fn reprocess_file_definitions(
+        &mut self,
+        file_path: &Path,
+        source: &[u8],
+        language: Language,
+    ) -> IndexingResult<usize> {
+        // Parse with Tree-sitter
+        let tree = self.parser_pool.parse(language, source)
+            .map_err(|e| IndexingError::query_error(format!("Parse failed: {}", e)))?;
+
+        // Process definitions
+        let processor = self.factory.definition_processor();
+        let result = processor.process_file(file_path, &tree, source, language)
+            .map_err(|e| IndexingError::query_error(format!("Definition processing failed: {}", e)))?;
+
+        // Update AST cache
+        self.ast_cache.insert(
+            file_path.to_path_buf(),
+            tree,
+            language,
+            source.to_vec(),
+        );
+
+        Ok(result.entities_count)
     }
 
     /// Calculate the module qualified name for a file.

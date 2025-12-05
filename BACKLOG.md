@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-05 (P2-013-B, P2-013-C complete: Method References + Callback Tracking)
+**Last Updated**: 2025-12-05 (P2-020 complete: AffectedScopeAnalyzer for Smart Updates)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 1 Complete → Phase 2 In Progress (73%)
+**Status**: Phase 1 Complete → Phase 2 In Progress (77%)
 
 ---
 
@@ -11,14 +11,14 @@
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
-| Phase 2: Parser & Indexing | 🔄 In Progress | 73% | 16/22 |
+| Phase 2: Parser & Indexing | 🔄 In Progress | 77% | 17/22 |
 | Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **28%** | **41/144** |
+| **Total** | 🔄 In Progress | **29%** | **42/144** |
 
 ---
 
@@ -29,7 +29,7 @@
 | REQ-1: Parallel AST Parsing | ⚡ CRITICAL | P2-012, P2-013, P2-015 | ✅ Complete |
 | REQ-2: Incremental Parsing | ⚡ CRITICAL | P2-016 | ✅ Complete |
 | REQ-3: Memory-Efficient AST Caching | 📊 HIGH | P8-008 | ⬜ |
-| REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018 | ✅ Complete (P2-017, P2-018 ✅) |
+| REQ-4: Smart Real-Time Updates | ⚡ CRITICAL | P2-017, P2-018, P2-020 | ✅ Complete (P2-017, P2-018, P2-020 ✅) |
 | REQ-5: Batched Embedding Generation | ⚡ CRITICAL | P4-003 | ⬜ |
 | REQ-6: Expanded Embedding Scope | 📊 HIGH | P4-009, P4-010 | ⬜ |
 | REQ-7: Real-Time Embedding Updates | ⚡ CRITICAL | P4-005 | ⬜ |
@@ -155,7 +155,7 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P2-020 | AffectedScopeAnalyzer | 🔴 CRITICAL | ⬜ | P2-018 | **REQ-4**: Detect change scope |
+| P2-020 | AffectedScopeAnalyzer | 🔴 CRITICAL | ✅ | P2-018 | **REQ-4**: Detect change scope - 15 tests, smart_update_file() |
 | P2-021 | Smart CALLS edge update | 🔴 CRITICAL | ⬜ | P2-020 | O(1) for local changes |
 | P2-022 | File watcher (notify-rs) | 🟡 HIGH | ⬜ | P2-021 | RealtimeUpdater |
 
