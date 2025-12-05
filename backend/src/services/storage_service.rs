@@ -1,4 +1,4 @@
-//! Storage Service (P3-005, P3-006, P3-008)
+//! Storage Service (P3-005, P3-006, P3-007, P3-008)
 //!
 //! This module provides file storage management for project source code.
 //!
@@ -7,6 +7,7 @@
 //! - Create/delete project storage directories
 //! - Save uploaded files
 //! - Extract ZIP and tar.gz archives
+//! - Clone Git repositories
 //! - List files in project storage
 //! - Get file counts and statistics
 //!
@@ -45,6 +46,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use git2::{FetchOptions, RemoteCallbacks, Cred, CredentialType};
 use walkdir::WalkDir;
 use zip::ZipArchive;
 use flate2::read::GzDecoder;
@@ -110,6 +112,40 @@ pub struct StorageStats {
     pub total_size_mb: f64,
     /// Files by extension
     pub files_by_extension: HashMap<String, usize>,
+}
+
+/// Result of a git clone operation.
+#[derive(Debug, Clone, Serialize)]
+pub struct CloneResult {
+    /// Repository URL that was cloned
+    pub repo_url: String,
+    /// Branch that was checked out
+    pub branch: String,
+    /// Commit hash (short)
+    pub commit_hash: String,
+    /// Total number of files
+    pub files_count: usize,
+    /// Total size of files in bytes
+    pub total_size_bytes: u64,
+    /// Size in MB
+    pub total_size_mb: f64,
+    /// Files by extension
+    pub files_by_extension: HashMap<String, usize>,
+    /// Path to cloned files
+    pub source_path: String,
+}
+
+/// Options for git clone operation.
+#[derive(Debug, Clone, Default)]
+pub struct CloneOptions {
+    /// Branch to checkout (default: default branch)
+    pub branch: Option<String>,
+    /// Depth for shallow clone (default: full clone)
+    pub depth: Option<u32>,
+    /// Username for authentication
+    pub username: Option<String>,
+    /// Password or token for authentication
+    pub password: Option<String>,
 }
 
 impl StorageService {
@@ -529,6 +565,166 @@ impl StorageService {
         let source_path = self.source_path(project_id);
         source_path.exists() && source_path.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false)
     }
+
+    // =========================================================================
+    // Git Clone Operations (P3-007)
+    // =========================================================================
+
+    /// Clone a git repository into project storage.
+    ///
+    /// # Arguments
+    ///
+    /// * `project_id` - Project ID
+    /// * `repo_url` - Git repository URL (https or git protocol)
+    /// * `options` - Clone options (branch, depth, auth)
+    ///
+    /// # Returns
+    ///
+    /// CloneResult with repository info and file statistics.
+    ///
+    /// # Example
+    ///
+    /// ```rust,ignore
+    /// let result = service.clone_repository(
+    ///     "project-123",
+    ///     "https://github.com/user/repo.git",
+    ///     CloneOptions::default(),
+    /// )?;
+    /// ```
+    pub fn clone_repository(
+        &self,
+        project_id: &str,
+        repo_url: &str,
+        options: CloneOptions,
+    ) -> Result<CloneResult, AppError> {
+        // Validate URL
+        validate_git_url(repo_url)?;
+
+        // Create project storage
+        self.create_project_storage(project_id)?;
+
+        let source_path = self.source_path(project_id);
+
+        // Remove existing source files if any
+        if source_path.exists() {
+            fs::remove_dir_all(&source_path).map_err(|e| {
+                AppError::FileError(format!("Failed to clear source directory: {}", e))
+            })?;
+            fs::create_dir_all(&source_path).map_err(|e| {
+                AppError::FileError(format!("Failed to recreate source directory: {}", e))
+            })?;
+        }
+
+        log::info!("Cloning repository {} to {:?}", repo_url, source_path);
+
+        // Setup callbacks for authentication
+        let mut callbacks = RemoteCallbacks::new();
+
+        // Handle authentication if credentials provided
+        if let (Some(ref username), Some(ref password)) = (&options.username, &options.password) {
+            let username = username.clone();
+            let password = password.clone();
+            callbacks.credentials(move |_url, _username_from_url, allowed_types| {
+                if allowed_types.contains(CredentialType::USER_PASS_PLAINTEXT) {
+                    Cred::userpass_plaintext(&username, &password)
+                } else {
+                    Err(git2::Error::from_str("Unsupported credential type"))
+                }
+            });
+        }
+
+        // Setup fetch options
+        let mut fetch_options = FetchOptions::new();
+        fetch_options.remote_callbacks(callbacks);
+
+        // Setup builder with options
+        let mut builder = git2::build::RepoBuilder::new();
+        builder.fetch_options(fetch_options);
+
+        // Set branch if specified
+        if let Some(ref branch) = options.branch {
+            builder.branch(branch);
+        }
+
+        // Clone the repository
+        let repo = builder.clone(repo_url, &source_path).map_err(|e| {
+            AppError::UploadError(format!("Failed to clone repository: {}", e))
+        })?;
+
+        // Get repository info
+        let head = repo.head().map_err(|e| {
+            AppError::UploadError(format!("Failed to get HEAD: {}", e))
+        })?;
+
+        let branch_name = head
+            .shorthand()
+            .unwrap_or("HEAD")
+            .to_string();
+
+        let commit = head.peel_to_commit().map_err(|e| {
+            AppError::UploadError(format!("Failed to get commit: {}", e))
+        })?;
+
+        let commit_hash = commit.id().to_string()[..8].to_string();
+
+        // Calculate file statistics (excluding .git directory)
+        let stats = self.calculate_directory_stats(&source_path)?;
+
+        log::info!(
+            "Cloned {} files ({} MB) from {} @ {}",
+            stats.files_count,
+            stats.total_size_mb,
+            repo_url,
+            commit_hash
+        );
+
+        Ok(CloneResult {
+            repo_url: repo_url.to_string(),
+            branch: branch_name,
+            commit_hash,
+            files_count: stats.files_count,
+            total_size_bytes: stats.total_size_bytes,
+            total_size_mb: stats.total_size_mb,
+            files_by_extension: stats.files_by_extension,
+            source_path: source_path.to_string_lossy().to_string(),
+        })
+    }
+
+    /// Calculate directory statistics (excluding .git directory).
+    fn calculate_directory_stats(&self, path: &Path) -> Result<StorageStats, AppError> {
+        let mut files_count = 0;
+        let mut total_size_bytes = 0u64;
+        let mut files_by_extension: HashMap<String, usize> = HashMap::new();
+
+        for entry in WalkDir::new(path)
+            .into_iter()
+            .filter_entry(|e| {
+                // Skip .git directory
+                !e.file_name().to_str().map(|s| s == ".git").unwrap_or(false)
+            })
+            .filter_map(|e| e.ok())
+        {
+            if entry.file_type().is_file() {
+                files_count += 1;
+                if let Ok(metadata) = entry.metadata() {
+                    total_size_bytes += metadata.len();
+                }
+
+                // Track extension
+                if let Some(ext) = entry.path().extension() {
+                    let ext_str = ext.to_string_lossy().to_lowercase();
+                    *files_by_extension.entry(ext_str).or_insert(0) += 1;
+                }
+            }
+        }
+
+        Ok(StorageStats {
+            files_count,
+            total_size_bytes,
+            total_size_mb: total_size_bytes as f64 / 1_048_576.0,
+            files_by_extension,
+        })
+    }
 }
 
 /// Sanitize filename to prevent path traversal attacks.
@@ -563,6 +759,26 @@ fn validate_archive_extension(filename: &str) -> Result<(), AppError> {
     }
 
     Ok(())
+}
+
+/// Validate git repository URL.
+fn validate_git_url(url: &str) -> Result<(), AppError> {
+    // Allow https:// and git:// protocols
+    if url.starts_with("https://") || url.starts_with("git://") || url.starts_with("git@") {
+        // Basic validation - should have host and path
+        if url.len() > 15 && (url.contains("github.com") || url.contains("gitlab.com") || url.contains("bitbucket.org") || url.contains('/')) {
+            return Ok(());
+        }
+    }
+
+    // Also allow ssh-style URLs: git@host:user/repo.git
+    if url.starts_with("git@") && url.contains(':') && url.contains('/') {
+        return Ok(());
+    }
+
+    Err(AppError::UploadError(
+        "Invalid git URL. Use https://, git://, or git@host:user/repo.git format".to_string()
+    ))
 }
 
 #[cfg(test)]
@@ -684,5 +900,96 @@ mod tests {
         let source_path = service.source_path("test-project");
         fs::write(source_path.join("test.txt"), "hello").unwrap();
         assert!(service.has_source_files("test-project"));
+    }
+
+    // =========================================================================
+    // Git Clone Tests (P3-007)
+    // =========================================================================
+
+    #[test]
+    fn test_validate_git_url_https() {
+        assert!(validate_git_url("https://github.com/user/repo.git").is_ok());
+        assert!(validate_git_url("https://gitlab.com/user/repo.git").is_ok());
+        assert!(validate_git_url("https://bitbucket.org/user/repo.git").is_ok());
+        assert!(validate_git_url("https://example.com/user/repo.git").is_ok());
+    }
+
+    #[test]
+    fn test_validate_git_url_git_protocol() {
+        assert!(validate_git_url("git://github.com/user/repo.git").is_ok());
+    }
+
+    #[test]
+    fn test_validate_git_url_ssh() {
+        assert!(validate_git_url("git@github.com:user/repo.git").is_ok());
+        assert!(validate_git_url("git@gitlab.com:group/repo.git").is_ok());
+    }
+
+    #[test]
+    fn test_validate_git_url_invalid() {
+        assert!(validate_git_url("http://github.com/user/repo.git").is_err()); // HTTP not allowed
+        assert!(validate_git_url("ftp://github.com/user/repo.git").is_err());
+        assert!(validate_git_url("not-a-url").is_err());
+        assert!(validate_git_url("").is_err());
+    }
+
+    #[test]
+    fn test_clone_options_default() {
+        let options = CloneOptions::default();
+        assert!(options.branch.is_none());
+        assert!(options.depth.is_none());
+        assert!(options.username.is_none());
+        assert!(options.password.is_none());
+    }
+
+    #[test]
+    fn test_clone_options_with_branch() {
+        let options = CloneOptions {
+            branch: Some("develop".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(options.branch, Some("develop".to_string()));
+    }
+
+    #[test]
+    fn test_clone_result_struct() {
+        let result = CloneResult {
+            repo_url: "https://github.com/user/repo.git".to_string(),
+            branch: "main".to_string(),
+            commit_hash: "abc12345".to_string(),
+            files_count: 100,
+            total_size_bytes: 1_000_000,
+            total_size_mb: 0.95,
+            files_by_extension: HashMap::new(),
+            source_path: "/storage/project/source".to_string(),
+        };
+
+        assert_eq!(result.repo_url, "https://github.com/user/repo.git");
+        assert_eq!(result.branch, "main");
+        assert_eq!(result.commit_hash, "abc12345");
+        assert_eq!(result.files_count, 100);
+    }
+
+    #[test]
+    fn test_calculate_directory_stats() {
+        let temp = tempdir().unwrap();
+        let service = StorageService::new(temp.path(), 1024 * 1024);
+
+        // Create some test files
+        let dir = temp.path().join("test_dir");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("file1.rs"), "fn main() {}").unwrap();
+        fs::write(dir.join("file2.rs"), "// comment").unwrap();
+        fs::write(dir.join("file3.py"), "print('hello')").unwrap();
+
+        // Create a .git directory that should be excluded
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git/config"), "[core]").unwrap();
+
+        let stats = service.calculate_directory_stats(&dir).unwrap();
+
+        assert_eq!(stats.files_count, 3); // .git files excluded
+        assert_eq!(stats.files_by_extension.get("rs"), Some(&2));
+        assert_eq!(stats.files_by_extension.get("py"), Some(&1));
     }
 }

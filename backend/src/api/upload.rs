@@ -1,7 +1,8 @@
-//! Upload API endpoints (P3-005)
+//! Upload API endpoints (P3-005, P3-007)
 //!
 //! This module provides HTTP endpoints for source code upload:
 //! - POST /api/projects/{id}/upload - Upload source code archive
+//! - POST /api/projects/{id}/upload/git - Clone from Git repository
 //! - GET /api/projects/{id}/files - List project files
 //! - GET /api/projects/{id}/storage - Get storage statistics
 
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::models::ProjectStatus;
-use crate::services::{ProjectService, StorageService, ExtractResult, StorageStats};
+use crate::services::{ProjectService, StorageService, ExtractResult, StorageStats, CloneOptions, CloneResult};
 
 /// Upload response combining upload and extraction results.
 #[derive(Debug, Serialize)]
@@ -62,6 +63,29 @@ pub struct StorageStatsResponse {
     pub project_id: String,
     #[serde(flatten)]
     pub stats: StorageStats,
+}
+
+/// Git clone request.
+#[derive(Debug, Deserialize)]
+pub struct GitCloneRequest {
+    /// Git repository URL (https:// or git@)
+    pub repo_url: String,
+    /// Branch to checkout (optional, defaults to default branch)
+    pub branch: Option<String>,
+    /// Username for authentication (optional)
+    pub username: Option<String>,
+    /// Password or token for authentication (optional)
+    pub password: Option<String>,
+}
+
+/// Git clone response.
+#[derive(Debug, Serialize)]
+pub struct GitCloneResponse {
+    pub success: bool,
+    pub project_id: String,
+    #[serde(flatten)]
+    pub result: CloneResult,
+    pub cloned_at: String,
 }
 
 /// Maximum payload size for uploads (1GB default, can be overridden)
@@ -319,6 +343,86 @@ pub async fn delete_files(
     Ok(HttpResponse::NoContent().finish())
 }
 
+/// POST /api/projects/{id}/upload/git
+///
+/// Clone a Git repository as project source.
+///
+/// Request: JSON body with GitCloneRequest
+///
+/// Response: 200 OK with GitCloneResponse
+pub async fn clone_git(
+    project_service: web::Data<ProjectService>,
+    storage_service: web::Data<StorageService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+    body: web::Json<GitCloneRequest>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    // Validate project exists and user owns it
+    let project = project_service.get_project(&user_id, &project_id).await?;
+
+    // Check project status - must be Created, Uploaded, or Error (for re-clone)
+    match project.status {
+        ProjectStatus::Created | ProjectStatus::Uploaded | ProjectStatus::Error => {}
+        _ => {
+            return Err(AppError::BadRequest(format!(
+                "Cannot clone to project in '{}' status. Project must be in 'created', 'uploaded', or 'error' status.",
+                format!("{:?}", project.status).to_lowercase()
+            )));
+        }
+    }
+
+    // Update status to Uploading
+    project_service
+        .update_status(&project_id, ProjectStatus::Uploading)
+        .await?;
+
+    // Build clone options from request
+    let options = CloneOptions {
+        branch: body.branch.clone(),
+        depth: None, // Full clone for now
+        username: body.username.clone(),
+        password: body.password.clone(),
+    };
+
+    // Clone the repository
+    let clone_result = match storage_service.clone_repository(&project_id, &body.repo_url, options) {
+        Ok(result) => result,
+        Err(e) => {
+            let _ = project_service
+                .update_status(&project_id, ProjectStatus::Error)
+                .await;
+            return Err(e);
+        }
+    };
+
+    // Update project with repo path and status
+    project_service
+        .update_repo_path(&project_id, &clone_result.source_path)
+        .await?;
+
+    project_service
+        .update_status(&project_id, ProjectStatus::Uploaded)
+        .await?;
+
+    log::info!(
+        "Git clone complete for project {}: {} files, {} MB from {} @ {}",
+        project_id,
+        clone_result.files_count,
+        clone_result.total_size_mb,
+        clone_result.repo_url,
+        clone_result.commit_hash
+    );
+
+    Ok(HttpResponse::Ok().json(GitCloneResponse {
+        success: true,
+        project_id,
+        result: clone_result,
+        cloned_at: chrono::Utc::now().to_rfc3339(),
+    }))
+}
+
 /// Configure upload routes.
 ///
 /// Note: These routes should be added to the /api/projects scope.
@@ -327,6 +431,7 @@ pub fn configure_upload(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/projects")
             .route("/{id}/upload", web::post().to(upload_source))
+            .route("/{id}/upload/git", web::post().to(clone_git))
             .route("/{id}/files", web::get().to(list_files))
             .route("/{id}/files", web::delete().to(delete_files))
             .route("/{id}/storage", web::get().to(get_storage_stats)),

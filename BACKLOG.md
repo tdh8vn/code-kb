@@ -178,8 +178,8 @@
 |----|------|----------|--------|--------------|-------|
 | P3-005 | File upload endpoint (multipart) | 🔴 CRITICAL | ✅ | P3-002 | POST /api/projects/{id}/upload with actix-multipart, 1 test |
 | P3-006 | ZIP/tar.gz extraction | 🔴 CRITICAL | ✅ | P3-005 | zip, tar, flate2 crates with security checks |
-| P3-007 | Git repository cloning | 🟡 HIGH | ⬜ | P3-005 | git2 crate |
-| P3-008 | Storage service (local filesystem) | 🔴 CRITICAL | ✅ | P3-006 | StorageService with STORAGE_PATH, 11 tests |
+| P3-007 | Git repository cloning | 🟡 HIGH | ✅ | P3-005 | git2 crate, POST /api/projects/{id}/upload/git, 8 tests |
+| P3-008 | Storage service (local filesystem) | 🔴 CRITICAL | ✅ | P3-006 | StorageService with STORAGE_PATH, 19 tests |
 | P3-009 | File validation & sanitization | 🟡 HIGH | ✅ | P3-005 | Size limits, path sanitization, archive bomb protection |
 
 ### 3.3 Indexing Job System
