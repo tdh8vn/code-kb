@@ -7,11 +7,13 @@
 //! - IIFE (Immediately Invoked Function Expressions): `(function(){})()` or `(() => {})()`
 //! - Chained calls: `obj.a().b().c()`
 //! - Optional chaining: `obj?.method()`
+//! - **Callback body calls (REQ-16)**: Calls inside arrow functions, function expressions, promise chains
 
 use std::path::PathBuf;
 use tree_sitter::Node;
 
 use super::common::{count_arguments, node_text, CallExtractor, RawCallSite};
+use crate::parsers::callback_traverser::{CallbackContext, CallbackType};
 use crate::parsers::language_config::Language;
 use crate::parsers::processor_traits::CallType;
 
@@ -37,24 +39,51 @@ impl JavaScriptCallExtractor {
     }
 
     /// Recursively extract all calls from a node and its children.
+    ///
+    /// REQ-16: Also extracts calls from callback bodies (arrow functions, function expressions).
     fn extract_calls_recursive(&self, node: Node, source: &[u8], calls: &mut Vec<RawCallSite>) {
+        self.extract_calls_recursive_with_context(node, source, calls, None);
+    }
+
+    /// Internal recursive extraction with callback context tracking (REQ-16).
+    fn extract_calls_recursive_with_context(
+        &self,
+        node: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
         match node.kind() {
             "call_expression" => {
-                if let Some(call) = self.extract_call_expression(node, source) {
+                if let Some(mut call) = self.extract_call_expression(node, source) {
+                    // Set callback context if we're inside a callback
+                    if let Some(ctx) = parent_callback_context {
+                        call.callback_context = Some(ctx.clone());
+                    }
                     calls.push(call);
                 }
             }
             "new_expression" => {
-                if let Some(call) = self.extract_new_expression(node, source) {
+                if let Some(mut call) = self.extract_new_expression(node, source) {
+                    // Set callback context if we're inside a callback
+                    if let Some(ctx) = parent_callback_context {
+                        call.callback_context = Some(ctx.clone());
+                    }
                     calls.push(call);
                 }
+            }
+            "arrow_function" | "function_expression" => {
+                // REQ-16: Extract calls from callback body
+                self.extract_callback_body_calls(node, source, calls, parent_callback_context);
+                // Don't recurse into children - already handled in extract_callback_body_calls
+                return;
             }
             _ => {}
         }
 
         // Recurse into children
         for child in node.named_children(&mut node.walk()) {
-            self.extract_calls_recursive(child, source, calls);
+            self.extract_calls_recursive_with_context(child, source, calls, parent_callback_context);
         }
     }
 
@@ -302,6 +331,57 @@ impl JavaScriptCallExtractor {
 
         let first_char = name.chars().next().unwrap();
         first_char.is_uppercase() && !name.chars().all(|c| c.is_uppercase() || c == '_')
+    }
+
+    /// Extract calls from callback function body (REQ-16).
+    ///
+    /// When encountering arrow functions or function expressions:
+    /// 1. Generate synthetic name: `anonymous_<line>_<col>`
+    /// 2. Create CallbackContext with parent info
+    /// 3. Recursively extract calls from body with context
+    fn extract_callback_body_calls(
+        &self,
+        callback_node: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
+        // Generate synthetic name for anonymous callback
+        let line = callback_node.start_position().row + 1;
+        let column = callback_node.start_position().column;
+        let synthetic_name = format!("anonymous_{}_{}", line, column);
+
+        // Determine callback type
+        let callback_type = match callback_node.kind() {
+            "arrow_function" => CallbackType::ArrowFunction,
+            "function_expression" => CallbackType::FunctionExpression,
+            _ => return, // Not a callback
+        };
+
+        // Create callback context
+        // If we're already in a callback, nest the synthetic names
+        let parent_function = if let Some(parent_ctx) = parent_callback_context {
+            format!("{}.{}", parent_ctx.parent_function, parent_ctx.synthetic_name)
+        } else {
+            // Top-level callback (not nested in another callback)
+            // This will be filled in later when we know the enclosing function
+            "<unknown>".to_string()
+        };
+
+        let callback_context = CallbackContext {
+            parent_function,
+            callback_type,
+            synthetic_name: synthetic_name.clone(),
+        };
+
+        // Get callback body
+        let body_node = match callback_node.child_by_field_name("body") {
+            Some(body) => body,
+            None => return, // No body to extract from
+        };
+
+        // Recursively extract calls from body with callback context
+        self.extract_calls_recursive_with_context(body_node, source, calls, Some(&callback_context));
     }
 }
 
