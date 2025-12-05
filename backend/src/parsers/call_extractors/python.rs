@@ -7,11 +7,13 @@
 //! - Constructor calls: `ClassName()`
 //! - Super calls: `super().__init__()`
 //! - Static/class method calls: `ClassName.method()`
+//! - **Lambda callback body calls (REQ-16)**: Calls inside lambda expressions
 
 use std::path::PathBuf;
 use tree_sitter::Node;
 
 use super::common::{count_arguments, node_text, CallExtractor, RawCallSite};
+use crate::parsers::callback_traverser::{CallbackContext, CallbackType};
 use crate::parsers::language_config::Language;
 use crate::parsers::processor_traits::CallType;
 
@@ -25,22 +27,47 @@ impl PythonCallExtractor {
     }
 
     /// Recursively extract all calls from a node and its children.
+    ///
+    /// REQ-16: Also extracts calls from lambda expression bodies.
     fn extract_calls_recursive(
         &self,
         node: Node,
         source: &[u8],
         calls: &mut Vec<RawCallSite>,
     ) {
+        self.extract_calls_recursive_with_context(node, source, calls, None);
+    }
+
+    /// Internal recursive extraction with callback context tracking (REQ-16).
+    fn extract_calls_recursive_with_context(
+        &self,
+        node: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
+        // Check if this node is a lambda
+        if node.kind() == "lambda" {
+            // REQ-16: Extract calls from lambda body
+            self.extract_lambda_body_calls(node, source, calls, parent_callback_context);
+            // Don't recurse into children - already handled in extract_lambda_body_calls
+            return;
+        }
+
         // Check if this node is a call
         if self.is_call_node(&node) {
-            if let Some(call) = self.extract_call_from_node(node, source) {
+            if let Some(mut call) = self.extract_call_from_node(node, source) {
+                // Set callback context if we're inside a lambda
+                if let Some(ctx) = parent_callback_context {
+                    call.callback_context = Some(ctx.clone());
+                }
                 calls.push(call);
             }
         }
 
         // Recurse into children
         for child in node.named_children(&mut node.walk()) {
-            self.extract_calls_recursive(child, source, calls);
+            self.extract_calls_recursive_with_context(child, source, calls, parent_callback_context);
         }
     }
 
@@ -211,6 +238,49 @@ impl PythonCallExtractor {
 
         // Multi-character: starts with uppercase AND not all uppercase (exclude CONSTANTS)
         first_char.is_uppercase() && !name.chars().all(|c| c.is_uppercase() || c == '_')
+    }
+
+    /// Extract calls from lambda expression body (REQ-16).
+    ///
+    /// When encountering lambda expressions:
+    /// 1. Generate synthetic name: `lambda_<line>_<col>`
+    /// 2. Create CallbackContext with parent info
+    /// 3. Recursively extract calls from body with context
+    fn extract_lambda_body_calls(
+        &self,
+        lambda_node: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
+        // Generate synthetic name for lambda
+        let line = lambda_node.start_position().row + 1;
+        let column = lambda_node.start_position().column;
+        let synthetic_name = format!("lambda_{}_{}", line, column);
+
+        // Create callback context
+        // If we're already in a callback, nest the synthetic names
+        let parent_function = if let Some(parent_ctx) = parent_callback_context {
+            format!("{}.{}", parent_ctx.parent_function, parent_ctx.synthetic_name)
+        } else {
+            // Top-level lambda (not nested in another callback)
+            "<unknown>".to_string()
+        };
+
+        let callback_context = CallbackContext {
+            parent_function,
+            callback_type: CallbackType::PythonLambda,
+            synthetic_name: synthetic_name.clone(),
+        };
+
+        // Get lambda body
+        let body_node = match lambda_node.child_by_field_name("body") {
+            Some(body) => body,
+            None => return, // No body to extract from
+        };
+
+        // Recursively extract calls from body with callback context
+        self.extract_calls_recursive_with_context(body_node, source, calls, Some(&callback_context));
     }
 
     /// Check if a name looks like a class name (PascalCase).
