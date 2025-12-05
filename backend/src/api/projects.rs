@@ -1,0 +1,312 @@
+//! Project API endpoints (P3-002)
+//!
+//! This module provides HTTP endpoints for project management:
+//! - POST /api/projects - Create a new project
+//! - GET /api/projects - List user's projects
+//! - GET /api/projects/{id} - Get project by ID
+//! - PUT /api/projects/{id} - Update project
+//! - DELETE /api/projects/{id} - Delete project (soft delete)
+
+use actix_web::{web, HttpResponse, Responder};
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest};
+use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService};
+
+/// Query parameters for listing projects (from URL query string).
+#[derive(Debug, Deserialize)]
+pub struct ListProjectsQueryParams {
+    /// Filter by status (created, uploading, uploaded, indexing, indexed, error).
+    pub status: Option<String>,
+    /// Limit number of results (default: 50, max: 100).
+    pub limit: Option<i32>,
+    /// Offset for pagination.
+    pub offset: Option<i32>,
+    /// Order by field (created_at, updated_at, name).
+    pub order_by: Option<String>,
+    /// Order direction (asc, desc).
+    pub order_dir: Option<String>,
+}
+
+impl ListProjectsQueryParams {
+    /// Convert query params to service query.
+    fn into_service_query(self) -> ListProjectsQuery {
+        ListProjectsQuery {
+            status: self.status.and_then(|s| parse_project_status(&s)),
+            limit: self.limit,
+            offset: self.offset,
+            order_by: self.order_by,
+            order_dir: self.order_dir,
+        }
+    }
+}
+
+/// Parse status string to ProjectStatus enum.
+fn parse_project_status(s: &str) -> Option<ProjectStatus> {
+    match s.to_lowercase().as_str() {
+        "created" => Some(ProjectStatus::Created),
+        "uploading" => Some(ProjectStatus::Uploading),
+        "uploaded" => Some(ProjectStatus::Uploaded),
+        "indexing" => Some(ProjectStatus::Indexing),
+        "indexed" => Some(ProjectStatus::Indexed),
+        "error" => Some(ProjectStatus::Error),
+        "deleted" => Some(ProjectStatus::Deleted),
+        _ => None,
+    }
+}
+
+/// Response for paginated project list (JSON serializable).
+#[derive(Debug, Serialize)]
+pub struct ProjectListApiResponse {
+    /// List of projects.
+    pub projects: Vec<ProjectResponse>,
+    /// Total count of projects matching the query.
+    pub total: i64,
+    /// Current page limit.
+    pub limit: i32,
+    /// Current offset.
+    pub offset: i32,
+}
+
+impl From<ProjectListResponse> for ProjectListApiResponse {
+    fn from(r: ProjectListResponse) -> Self {
+        ProjectListApiResponse {
+            projects: r.projects,
+            total: r.total,
+            limit: r.limit,
+            offset: r.offset,
+        }
+    }
+}
+
+/// POST /api/projects
+///
+/// Create a new project.
+///
+/// Request body:
+/// ```json
+/// {
+///     "name": "My Project",
+///     "description": "Optional description"
+/// }
+/// ```
+///
+/// Response: 201 Created with ProjectResponse
+pub async fn create_project(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>, // Injected by JWT middleware
+    request: web::Json<CreateProjectRequest>,
+) -> Result<impl Responder, AppError> {
+    let project = project_service
+        .create_project(&user_id, request.into_inner())
+        .await?;
+
+    Ok(HttpResponse::Created().json(project))
+}
+
+/// GET /api/projects
+///
+/// List all projects for the authenticated user.
+///
+/// Query parameters:
+/// - status: Filter by status (created, uploading, uploaded, indexing, indexed, error)
+/// - limit: Number of results (default: 50, max: 100)
+/// - offset: Pagination offset
+/// - order_by: Sort field (created_at, updated_at, name)
+/// - order_dir: Sort direction (asc, desc)
+///
+/// Response: 200 OK with ProjectListApiResponse
+pub async fn list_projects(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    query: web::Query<ListProjectsQueryParams>,
+) -> Result<impl Responder, AppError> {
+    let service_query = query.into_inner().into_service_query();
+    let result = project_service
+        .list_projects(&user_id, Some(service_query))
+        .await?;
+
+    Ok(HttpResponse::Ok().json(ProjectListApiResponse::from(result)))
+}
+
+/// GET /api/projects/{id}
+///
+/// Get a project by ID.
+///
+/// Response: 200 OK with ProjectResponse, or 404 Not Found
+pub async fn get_project(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let project = project_service.get_project(&user_id, &project_id).await?;
+
+    Ok(HttpResponse::Ok().json(project))
+}
+
+/// PUT /api/projects/{id}
+///
+/// Update a project.
+///
+/// Request body (all fields optional):
+/// ```json
+/// {
+///     "name": "New Name",
+///     "description": "New description",
+///     "status": "indexing"
+/// }
+/// ```
+///
+/// Response: 200 OK with updated ProjectResponse
+pub async fn update_project(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+    request: web::Json<UpdateProjectRequest>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let project = project_service
+        .update_project(&user_id, &project_id, request.into_inner())
+        .await?;
+
+    Ok(HttpResponse::Ok().json(project))
+}
+
+/// DELETE /api/projects/{id}
+///
+/// Soft delete a project (sets status to 'deleted').
+///
+/// Response: 204 No Content
+pub async fn delete_project(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    project_service.delete_project(&user_id, &project_id).await?;
+
+    Ok(HttpResponse::NoContent().finish())
+}
+
+/// GET /api/projects/{id}/status
+///
+/// Get project status (lightweight endpoint for polling).
+///
+/// Response: 200 OK with status object
+pub async fn get_project_status(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let project = project_service.get_project(&user_id, &project_id).await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "id": project.id,
+        "status": project.status,
+        "updated_at": project.updated_at,
+    })))
+}
+
+/// Configure project routes.
+///
+/// Registers the following routes under /projects:
+/// - POST / - Create project
+/// - GET / - List projects
+/// - GET /{id} - Get project
+/// - PUT /{id} - Update project
+/// - DELETE /{id} - Delete project
+/// - GET /{id}/status - Get project status
+pub fn configure_projects(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/projects")
+            .route("", web::post().to(create_project))
+            .route("", web::get().to(list_projects))
+            .route("/{id}", web::get().to(get_project))
+            .route("/{id}", web::put().to(update_project))
+            .route("/{id}", web::delete().to(delete_project))
+            .route("/{id}/status", web::get().to(get_project_status)),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_project_status_valid() {
+        assert!(matches!(
+            parse_project_status("created"),
+            Some(ProjectStatus::Created)
+        ));
+        assert!(matches!(
+            parse_project_status("UPLOADING"),
+            Some(ProjectStatus::Uploading)
+        ));
+        assert!(matches!(
+            parse_project_status("Indexed"),
+            Some(ProjectStatus::Indexed)
+        ));
+    }
+
+    #[test]
+    fn test_parse_project_status_invalid() {
+        assert!(parse_project_status("invalid").is_none());
+        assert!(parse_project_status("").is_none());
+    }
+
+    #[test]
+    fn test_query_params_conversion() {
+        let params = ListProjectsQueryParams {
+            status: Some("indexed".to_string()),
+            limit: Some(25),
+            offset: Some(10),
+            order_by: Some("name".to_string()),
+            order_dir: Some("asc".to_string()),
+        };
+
+        let query = params.into_service_query();
+
+        assert!(matches!(query.status, Some(ProjectStatus::Indexed)));
+        assert_eq!(query.limit, Some(25));
+        assert_eq!(query.offset, Some(10));
+        assert_eq!(query.order_by, Some("name".to_string()));
+        assert_eq!(query.order_dir, Some("asc".to_string()));
+    }
+
+    #[test]
+    fn test_query_params_conversion_defaults() {
+        let params = ListProjectsQueryParams {
+            status: None,
+            limit: None,
+            offset: None,
+            order_by: None,
+            order_dir: None,
+        };
+
+        let query = params.into_service_query();
+
+        assert!(query.status.is_none());
+        assert!(query.limit.is_none());
+        assert!(query.offset.is_none());
+    }
+
+    #[test]
+    fn test_project_list_api_response_from() {
+        let service_response = ProjectListResponse {
+            projects: vec![],
+            total: 100,
+            limit: 50,
+            offset: 0,
+        };
+
+        let api_response: ProjectListApiResponse = service_response.into();
+
+        assert_eq!(api_response.total, 100);
+        assert_eq!(api_response.limit, 50);
+        assert_eq!(api_response.offset, 0);
+        assert!(api_response.projects.is_empty());
+    }
+}

@@ -15,7 +15,7 @@ use dotenv::dotenv;
 
 use crate::config::Config;
 use crate::db::{mysql, redis, falkordb};
-use crate::services::AuthService;
+use crate::services::{AuthService, ProjectService};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -71,6 +71,9 @@ async fn main() -> std::io::Result<()> {
         jwt_expiration_hours,
     );
 
+    // Create ProjectService
+    let project_service = ProjectService::new(mysql_pool.clone());
+
     log::info!("✅ All services initialized successfully");
     log::info!("🚀 Server starting at http://{}:{}", config.server.host, config.server.port);
 
@@ -86,11 +89,13 @@ async fn main() -> std::io::Result<()> {
             .wrap(middleware::Logger::default())
             .wrap(cors)
             .app_data(web::Data::new(auth_service.clone()))
+            .app_data(web::Data::new(project_service.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             .service(
                 web::scope("/api")
-                    .configure(api::auth::configure)
+                    .configure(api::auth::configure_auth)
+                    .configure(api::projects::configure_projects)
             )
     })
     .bind((server_host, server_port))?

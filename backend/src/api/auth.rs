@@ -94,7 +94,7 @@ pub async fn logout(
 }
 
 /// Configure authentication routes
-pub fn configure(cfg: &mut web::ServiceConfig) {
+pub fn configure_auth(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/auth")
             .route("/register", web::post().to(register))
@@ -133,7 +133,7 @@ mod tests {
         let app = test::init_service(
             App::new()
                 .app_data(web::Data::new(auth_service))
-                .configure(configure),
+                .configure(configure_auth),
         )
         .await;
 
@@ -157,7 +157,7 @@ mod tests {
         let app = test::init_service(
             App::new()
                 .app_data(web::Data::new(auth_service))
-                .configure(configure),
+                .configure(configure_auth),
         )
         .await;
 
