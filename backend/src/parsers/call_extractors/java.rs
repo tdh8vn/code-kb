@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use tree_sitter::Node;
 
 use super::common::{count_arguments, node_text, CallExtractor, RawCallSite};
+use crate::parsers::callback_traverser::{CallbackContext, CallbackType};
 use crate::parsers::language_config::Language;
 use crate::parsers::processor_traits::CallType;
 
@@ -26,19 +27,65 @@ impl JavaCallExtractor {
 
     /// Recursively extract all calls from a node and its children.
     fn extract_calls_recursive(&self, node: Node, source: &[u8], calls: &mut Vec<RawCallSite>) {
+        self.extract_calls_recursive_with_context(node, source, calls, None);
+    }
+
+    /// Internal recursive extraction with callback context tracking (REQ-16).
+    fn extract_calls_recursive_with_context(
+        &self,
+        node: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
+        // Check if this node is a lambda expression
+        if node.kind() == "lambda_expression" {
+            self.extract_lambda_body_calls(node, source, calls, parent_callback_context);
+            return; // Don't recurse further - lambda body already handled
+        }
+
         match node.kind() {
             "method_invocation" => {
-                if let Some(call) = self.extract_method_invocation(node, source) {
+                if let Some(mut call) = self.extract_method_invocation(node, source) {
+                    // Set callback context if we're inside a callback (REQ-16)
+                    if let Some(ctx) = parent_callback_context {
+                        call.callback_context = Some(ctx.clone());
+                    }
                     calls.push(call);
                 }
             }
             "object_creation_expression" => {
-                if let Some(call) = self.extract_object_creation(node, source) {
-                    calls.push(call);
+                // Check if this is an anonymous class by looking for class_body child node
+                let mut class_body_node = None;
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    if child.kind() == "class_body" {
+                        class_body_node = Some(child);
+                        break;
+                    }
+                }
+
+                if let Some(class_body) = class_body_node {
+                    // Anonymous class: extract both constructor and body calls
+                    self.extract_anonymous_class_calls(node, class_body, source, calls, parent_callback_context);
+                    return; // Don't recurse - anonymous class already handled
+                } else {
+                    // Regular object creation
+                    if let Some(mut call) = self.extract_object_creation(node, source) {
+                        // Set callback context if we're inside a callback (REQ-16)
+                        if let Some(ctx) = parent_callback_context {
+                            call.callback_context = Some(ctx.clone());
+                        }
+                        calls.push(call);
+                    }
                 }
             }
             "explicit_constructor_invocation" => {
-                if let Some(call) = self.extract_explicit_constructor(node, source) {
+                if let Some(mut call) = self.extract_explicit_constructor(node, source) {
+                    // Set callback context if we're inside a callback (REQ-16)
+                    if let Some(ctx) = parent_callback_context {
+                        call.callback_context = Some(ctx.clone());
+                    }
                     calls.push(call);
                 }
             }
@@ -47,8 +94,89 @@ impl JavaCallExtractor {
 
         // Recurse into children
         for child in node.named_children(&mut node.walk()) {
-            self.extract_calls_recursive(child, source, calls);
+            self.extract_calls_recursive_with_context(child, source, calls, parent_callback_context);
         }
+    }
+
+    /// Extract calls from lambda expression body (REQ-16).
+    ///
+    /// Example: `.filter(user -> user.isActive())`
+    /// Should track: user.isActive()
+    fn extract_lambda_body_calls(
+        &self,
+        lambda_node: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
+        let line = lambda_node.start_position().row + 1;
+        let column = lambda_node.start_position().column;
+        let synthetic_name = format!("lambda_{}_{}", line, column);
+
+        // Create callback context for this lambda
+        let callback_context = CallbackContext {
+            parent_function: if let Some(parent_ctx) = parent_callback_context {
+                format!("{}.{}", parent_ctx.parent_function, synthetic_name)
+            } else {
+                synthetic_name.clone()
+            },
+            callback_type: CallbackType::Lambda,
+            synthetic_name: synthetic_name.clone(),
+        };
+
+        // Lambda has a "body" field which can be an expression or block
+        if let Some(body_node) = lambda_node.child_by_field_name("body") {
+            self.extract_calls_recursive_with_context(body_node, source, calls, Some(&callback_context));
+        }
+    }
+
+    /// Extract calls from anonymous class body (REQ-16).
+    ///
+    /// Example: `new Runnable() { public void run() { processData(); } }`
+    /// Should track: processData()
+    fn extract_anonymous_class_calls(
+        &self,
+        object_creation_node: Node,
+        class_body: Node,
+        source: &[u8],
+        calls: &mut Vec<RawCallSite>,
+        parent_callback_context: Option<&CallbackContext>,
+    ) {
+        let line = object_creation_node.start_position().row + 1;
+        let column = object_creation_node.start_position().column;
+
+        // Get the class name from the type field
+        let class_name = if let Some(type_node) = object_creation_node.child_by_field_name("type") {
+            self.extract_type_name(type_node, source)
+                .unwrap_or_else(|| "Anonymous".to_string())
+        } else {
+            "Anonymous".to_string()
+        };
+
+        let synthetic_name = format!("anonymous_{}_{}_{}", class_name, line, column);
+
+        // Create callback context for this anonymous class
+        let callback_context = CallbackContext {
+            parent_function: if let Some(parent_ctx) = parent_callback_context {
+                format!("{}.{}", parent_ctx.parent_function, synthetic_name)
+            } else {
+                synthetic_name.clone()
+            },
+            callback_type: CallbackType::AnonymousClass,
+            synthetic_name: synthetic_name.clone(),
+        };
+
+        // First, add the constructor call itself
+        if let Some(mut call) = self.extract_object_creation(object_creation_node, source) {
+            // Set parent callback context if exists
+            if let Some(ctx) = parent_callback_context {
+                call.callback_context = Some(ctx.clone());
+            }
+            calls.push(call);
+        }
+
+        // Then extract calls from the anonymous class body with callback context
+        self.extract_calls_recursive_with_context(class_body, source, calls, Some(&callback_context));
     }
 
     /// Extract a method invocation.

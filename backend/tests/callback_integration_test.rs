@@ -3,7 +3,7 @@
 //! Tests that calls inside callbacks are properly extracted with context.
 
 use code_graph_rag::parsers::{
-    call_extractors::{JavaScriptCallExtractor, common::CallExtractor},
+    call_extractors::{JavaScriptCallExtractor, JavaCallExtractor, common::CallExtractor},
     callback_traverser::CallbackType,
     language_config::Language,
     parser_pool::ParserPool,
@@ -16,6 +16,13 @@ fn parse_js(source: &str) -> tree_sitter::Tree {
     let pool = ParserPool::new();
     pool.parse(Language::JavaScript, source.as_bytes())
         .expect("Failed to parse JavaScript")
+}
+
+/// Helper function to parse Java source code.
+fn parse_java(source: &str) -> tree_sitter::Tree {
+    let pool = ParserPool::new();
+    pool.parse(Language::Java, source.as_bytes())
+        .expect("Failed to parse Java")
 }
 
 #[test]
@@ -216,4 +223,244 @@ fn test_no_duplicate_calls() {
     // Count occurrences of 'process' call
     let process_count = calls.iter().filter(|c| c.call_name == "process").count();
     assert_eq!(process_count, 1, "process() should only appear once, found {} times", process_count);
+}
+
+// ==================== Java Lambda Tests ====================
+
+#[test]
+fn test_java_stream_filter_lambda() {
+    // Test: users.stream().filter(user -> user.isActive())
+    // Expected: stream(), filter() (top-level), user.isActive() (in lambda callback)
+    let source = r#"
+        class Test {
+            void test(List<User> users) {
+                users.stream().filter(user -> user.isActive());
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    // Should find: users.stream(), filter(), user.isActive()
+    assert!(calls.len() >= 3, "Should find at least 3 calls, found {}", calls.len());
+
+    // Verify stream call
+    let stream_call = calls.iter().find(|c| c.call_name == "stream");
+    assert!(stream_call.is_some(), "Should find 'stream' call");
+
+    // Verify filter call
+    let filter_call = calls.iter().find(|c| c.call_name == "filter");
+    assert!(filter_call.is_some(), "Should find 'filter' call");
+
+    // Verify isActive call (inside lambda)
+    let is_active = calls.iter().find(|c| c.call_name == "isActive");
+    assert!(is_active.is_some(), "Should find 'isActive' call inside lambda");
+
+    let is_active_call = is_active.unwrap();
+    assert!(is_active_call.callback_context.is_some(), "isActive should have callback_context");
+    assert_eq!(is_active_call.callback_context.as_ref().unwrap().callback_type, CallbackType::Lambda);
+}
+
+#[test]
+fn test_java_stream_map_lambda() {
+    // Test: users.stream().map(user -> user.getName())
+    let source = r#"
+        class Test {
+            void test(List<User> users) {
+                users.stream().map(user -> user.getName());
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    // Should find: users.stream(), map(), user.getName()
+    assert!(calls.len() >= 3, "Should find at least 3 calls, found {}", calls.len());
+
+    // Verify getName call (inside lambda)
+    let get_name = calls.iter().find(|c| c.call_name == "getName");
+    assert!(get_name.is_some(), "Should find 'getName' call inside map lambda");
+    assert!(get_name.unwrap().callback_context.is_some());
+}
+
+#[test]
+fn test_java_nested_stream_lambdas() {
+    // Test: categories.flatMap(cat -> cat.getProducts().stream().filter(p -> p.inStock()))
+    // Expected: flatMap, cat.getProducts() (in flatMap), stream() (in flatMap), filter() (in flatMap), p.inStock() (in nested lambda)
+    let source = r#"
+        class Test {
+            void test(List<Category> categories) {
+                categories.stream()
+                    .flatMap(cat -> cat.getProducts().stream().filter(p -> p.inStock()));
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, has_ctx: {})",
+            i, call.call_name, call.call_type, call.callback_context.is_some());
+    }
+
+    // Should find: categories.stream(), flatMap(), cat.getProducts(), stream(), filter(), p.inStock()
+    assert!(calls.len() >= 6, "Should find at least 6 calls, found {}", calls.len());
+
+    // All calls after flatMap should have callback_context
+    let calls_with_context: Vec<_> = calls.iter()
+        .filter(|c| c.callback_context.is_some())
+        .collect();
+    assert!(calls_with_context.len() >= 3, "Should have at least 3 calls with callback context");
+
+    // Verify getProducts call (in first lambda)
+    let get_products = calls.iter().find(|c| c.call_name == "getProducts");
+    assert!(get_products.is_some(), "Should find 'getProducts' call");
+    assert!(get_products.unwrap().callback_context.is_some());
+
+    // Verify inStock call (in nested lambda)
+    let in_stock = calls.iter().find(|c| c.call_name == "inStock");
+    assert!(in_stock.is_some(), "Should find 'inStock' call in nested lambda");
+    assert!(in_stock.unwrap().callback_context.is_some());
+}
+
+#[test]
+fn test_java_lambda_with_block_body() {
+    // Test: items.map(item -> { validate(item); return process(item); })
+    let source = r#"
+        class Test {
+            void test(List<Item> items) {
+                items.stream().map(item -> {
+                    validate(item);
+                    return process(item);
+                });
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    // Should find: items.stream(), map(), validate(), process()
+    assert!(calls.len() >= 4, "Should find at least 4 calls, found {}", calls.len());
+
+    // Both validate and process should have callback_context
+    let validate = calls.iter().find(|c| c.call_name == "validate");
+    assert!(validate.is_some(), "Should find 'validate' call");
+    assert!(validate.unwrap().callback_context.is_some());
+
+    let process = calls.iter().find(|c| c.call_name == "process");
+    assert!(process.is_some(), "Should find 'process' call");
+    assert!(process.unwrap().callback_context.is_some());
+}
+
+#[test]
+fn test_java_anonymous_class_callback() {
+    // Test: new Runnable() { public void run() { processData(); cleanup(); } }
+    let source = r#"
+        class Test {
+            void test() {
+                executor.submit(new Runnable() {
+                    @Override
+                    public void run() {
+                        processData();
+                        cleanup();
+                    }
+                });
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, has_ctx: {}, cb_type: {:?})",
+            i, call.call_name, call.call_type, call.callback_context.is_some(),
+            call.callback_context.as_ref().map(|ctx| &ctx.callback_type));
+    }
+
+    // Should find: executor.submit(), new Runnable(), processData(), cleanup()
+    assert!(calls.len() >= 4, "Should find at least 4 calls, found {}", calls.len());
+
+    // Verify submit call
+    let submit = calls.iter().find(|c| c.call_name == "submit");
+    assert!(submit.is_some(), "Should find 'submit' call");
+
+    // Verify Runnable constructor
+    let runnable = calls.iter().find(|c| c.call_name == "Runnable");
+    assert!(runnable.is_some(), "Should find 'Runnable' constructor");
+
+    // Verify processData call (inside anonymous class)
+    let process_data = calls.iter().find(|c| c.call_name == "processData");
+    assert!(process_data.is_some(), "Should find 'processData' call inside anonymous class");
+
+    let process_call = process_data.unwrap();
+    assert!(process_call.callback_context.is_some(), "processData should have callback_context");
+    assert_eq!(process_call.callback_context.as_ref().unwrap().callback_type, CallbackType::AnonymousClass);
+
+    // Verify cleanup call
+    let cleanup = calls.iter().find(|c| c.call_name == "cleanup");
+    assert!(cleanup.is_some(), "Should find 'cleanup' call inside anonymous class");
+    assert!(cleanup.unwrap().callback_context.is_some());
+}
+
+#[test]
+fn test_java_stream_reduce_lambda() {
+    // Test: numbers.stream().reduce(0, (acc, num) -> calculateSum(acc, num))
+    let source = r#"
+        class Test {
+            void test(List<Integer> numbers) {
+                numbers.stream().reduce(0, (acc, num) -> calculateSum(acc, num));
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    // Should find: numbers.stream(), reduce(), calculateSum()
+    assert!(calls.len() >= 3, "Should find at least 3 calls, found {}", calls.len());
+
+    // Verify calculateSum call (inside lambda)
+    let calc_sum = calls.iter().find(|c| c.call_name == "calculateSum");
+    assert!(calc_sum.is_some(), "Should find 'calculateSum' call inside reduce lambda");
+    assert!(calc_sum.unwrap().callback_context.is_some());
+}
+
+#[test]
+fn test_java_stream_sorted_comparator_lambda() {
+    // Test: items.sorted((a, b) -> a.getPriority() - b.getPriority())
+    let source = r#"
+        class Test {
+            void test(List<Item> items) {
+                items.stream()
+                    .sorted((a, b) -> a.getPriority() - b.getPriority());
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    // Should find: items.stream(), sorted(), a.getPriority(), b.getPriority()
+    assert!(calls.len() >= 4, "Should find at least 4 calls, found {}", calls.len());
+
+    // Both getPriority calls should have callback_context
+    let priority_calls: Vec<_> = calls.iter()
+        .filter(|c| c.call_name == "getPriority")
+        .collect();
+    assert_eq!(priority_calls.len(), 2, "Should find 2 getPriority calls");
+    assert!(priority_calls.iter().all(|c| c.callback_context.is_some()));
 }
