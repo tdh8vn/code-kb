@@ -39,7 +39,7 @@ pub struct UpdateProjectRequest {
     pub status: Option<ProjectStatus>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ProjectResponse {
     pub id: String,
     pub name: String,

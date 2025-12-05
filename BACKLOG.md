@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-05 (P2-019 complete: IncrementalParser for REQ-2)
+**Last Updated**: 2025-12-05 (P3-001 complete: ProjectService CRUD)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 1 Complete → Phase 2 In Progress (82%)
+**Status**: Phase 2 Complete → Phase 3 In Progress (7%)
 
 ---
 
@@ -11,14 +11,14 @@
 | Phase | Status | Progress | Tasks Done/Total |
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
-| Phase 2: Parser & Indexing | 🔄 In Progress | 82% | 18/22 |
-| Phase 3: Project Management | 🔴 Not Started | 0% | 0/15 |
+| Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
+| Phase 3: Project Management | 🔄 In Progress | 7% | 1/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **30%** | **43/144** |
+| **Total** | 🔄 In Progress | **33%** | **48/144** |
 
 ---
 
@@ -167,7 +167,7 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P3-001 | ProjectService: create, update, delete, list | 🔴 CRITICAL | ⬜ | P1-011 | See BACKEND_ARCHITECTURE_SPEC |
+| P3-001 | ProjectService: create, update, delete, list | 🔴 CRITICAL | ✅ | P1-011 | CRUD + status validation, 8 tests |
 | P3-002 | Project API endpoints | 🔴 CRITICAL | ⬜ | P3-001 | REST API |
 | P3-003 | Project status state machine | 🔴 CRITICAL | ⬜ | P3-001 | 7 states |
 | P3-004 | Multi-tenant isolation (graph-per-tenant) | 🔴 CRITICAL | ⬜ | P3-001, P1-012 | **REQ-8** |
