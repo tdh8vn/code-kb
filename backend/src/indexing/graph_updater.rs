@@ -53,6 +53,7 @@ use crate::db::graph_schema::NodeType;
 use crate::db::FalkorDBClient;
 use crate::parsers::ast_cache::{AstCache, SharedAstCache};
 use crate::parsers::factory::{ProcessorFactory, SharedIngestor};
+use crate::parsers::incremental_parser::{IncrementalParser, SharedIncrementalParser};
 use crate::parsers::language_config::Language;
 use crate::parsers::parser_pool::ParserPool;
 
@@ -262,6 +263,8 @@ pub struct GraphUpdater {
     parser_pool: ParserPool,
     /// Scope analyzer for smart updates (REQ-4)
     scope_analyzer: AffectedScopeAnalyzer,
+    /// Incremental parser for fast re-parsing (REQ-2)
+    incremental_parser: SharedIncrementalParser,
     /// Collected warnings
     warnings: Vec<String>,
 }
@@ -317,6 +320,9 @@ impl GraphUpdater {
         // Create scope analyzer for smart updates (REQ-4)
         let scope_analyzer = AffectedScopeAnalyzer::new();
 
+        // Create incremental parser for fast re-parsing (REQ-2)
+        let incremental_parser = Arc::new(IncrementalParser::with_parser_pool(parser_pool.clone()));
+
         Ok(Self {
             ingestor,
             factory,
@@ -326,6 +332,7 @@ impl GraphUpdater {
             ast_cache,
             parser_pool,
             scope_analyzer,
+            incremental_parser,
             warnings: Vec::new(),
         })
     }
@@ -799,21 +806,24 @@ impl GraphUpdater {
 
             AffectedScope::LocalOnly { modified_functions } => {
                 // O(1): Just update function body properties
-                // In practice, we still need to re-parse the file to update
-                // the function's code/body property, but we don't need to
-                // recalculate any relationships.
+                // Use incremental parsing (REQ-2) for 30-100x speedup
                 callers_reindexed = false;
 
                 if let Some(new_src) = new_source {
-                    // Re-process only the modified functions
-                    // For now, we do a minimal file reprocess
-                    self.reprocess_file_definitions(file_path, new_src, language)?;
+                    // Re-process with incremental parsing for speed
+                    self.reprocess_file_definitions_incremental(
+                        file_path,
+                        old_source,
+                        new_src,
+                        language,
+                    )?;
                     entities_updated = modified_functions.len();
                 }
             }
 
             AffectedScope::FileLevel { added, removed } => {
                 // O(F): Re-process the entire file
+                // Use incremental parsing (REQ-2) for faster re-parse
                 callers_reindexed = false;
 
                 // Remove old entities if any functions were removed
@@ -821,23 +831,34 @@ impl GraphUpdater {
                     self.remove_file_from_state(file_path)?;
                 }
 
-                // Re-process with new source
+                // Re-process with incremental parsing
                 if let Some(new_src) = new_source {
-                    self.reprocess_file_definitions(file_path, new_src, language)?;
+                    self.reprocess_file_definitions_incremental(
+                        file_path,
+                        old_source,
+                        new_src,
+                        language,
+                    )?;
                     entities_updated = added.len() + removed.len();
                 }
             }
 
             AffectedScope::ApiChanged { changed_signatures } => {
                 // O(N): Need to recalculate CALLS relationships
+                // Still use incremental parsing (REQ-2) for the parse step
                 callers_reindexed = true;
 
                 // Remove old file state
                 self.remove_file_from_state(file_path)?;
 
-                // Re-process with new source
+                // Re-process with incremental parsing
                 if let Some(new_src) = new_source {
-                    self.reprocess_file_definitions(file_path, new_src, language)?;
+                    self.reprocess_file_definitions_incremental(
+                        file_path,
+                        old_source,
+                        new_src,
+                        language,
+                    )?;
                     entities_updated = changed_signatures.len();
 
                     // Recalculate CALLS relationships for the entire project
@@ -886,8 +907,10 @@ impl GraphUpdater {
         source: &[u8],
         language: Language,
     ) -> IndexingResult<usize> {
-        // Parse with Tree-sitter
-        let tree = self.parser_pool.parse(language, source)
+        // Use incremental parsing (REQ-2) for faster updates
+        // This automatically uses cached tree if available
+        let tree = self.incremental_parser
+            .parse_or_update_auto(file_path, source, language)
             .map_err(|e| IndexingError::query_error(format!("Parse failed: {}", e)))?;
 
         // Process definitions
@@ -895,12 +918,53 @@ impl GraphUpdater {
         let result = processor.process_file(file_path, &tree, source, language)
             .map_err(|e| IndexingError::query_error(format!("Definition processing failed: {}", e)))?;
 
-        // Update AST cache
+        // Update AST cache (for compatibility with other parts of the system)
         self.ast_cache.insert(
             file_path.to_path_buf(),
             tree,
             language,
             source.to_vec(),
+        );
+
+        Ok(result.entities_count)
+    }
+
+    /// Reprocess file definitions with incremental parsing using old source.
+    ///
+    /// This method explicitly provides the old source for optimal incremental
+    /// parsing performance (REQ-2: <100ms updates).
+    fn reprocess_file_definitions_incremental(
+        &mut self,
+        file_path: &Path,
+        old_source: Option<&[u8]>,
+        new_source: &[u8],
+        language: Language,
+    ) -> IndexingResult<usize> {
+        // Use incremental parsing (REQ-2) with explicit old source
+        let tree = self.incremental_parser
+            .parse_or_update(file_path, old_source, new_source, language)
+            .map_err(|e| IndexingError::query_error(format!("Incremental parse failed: {}", e)))?;
+
+        // Log incremental parsing stats
+        let stats = self.incremental_parser.stats();
+        debug!(
+            "Incremental parse stats: {} full, {} incremental, {:.1}% incremental ratio",
+            stats.full_parses,
+            stats.incremental_updates,
+            stats.incremental_ratio() * 100.0
+        );
+
+        // Process definitions
+        let processor = self.factory.definition_processor();
+        let result = processor.process_file(file_path, &tree, new_source, language)
+            .map_err(|e| IndexingError::query_error(format!("Definition processing failed: {}", e)))?;
+
+        // Update AST cache
+        self.ast_cache.insert(
+            file_path.to_path_buf(),
+            tree,
+            language,
+            new_source.to_vec(),
         );
 
         Ok(result.entities_count)

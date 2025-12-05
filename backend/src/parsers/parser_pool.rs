@@ -70,12 +70,43 @@ impl ParserPool {
     /// This method is thread-safe - each thread gets its own parser instance.
     pub fn parse(&self, language: Language, source: &[u8]) -> ParserResult<tree_sitter::Tree> {
         Self::get_or_create_parser(language)?;
-        
+
         PARSERS.with(|parsers| {
             let mut parsers = parsers.borrow_mut();
             let parser = parsers.get_mut(&language).unwrap();
             parser
                 .parse(source, None)
+                .ok_or_else(|| ParserError::parse_failed(language.name(), "Parser returned None"))
+        })
+    }
+
+    /// Parse source code with an optional old tree for incremental parsing.
+    ///
+    /// When `old_tree` is provided and has been updated with `tree.edit()`,
+    /// Tree-sitter can reuse unchanged subtrees for faster parsing.
+    ///
+    /// # Arguments
+    ///
+    /// * `language` - The programming language to parse
+    /// * `source` - The source code bytes
+    /// * `old_tree` - Optional previous tree (should have been edited with InputEdit)
+    ///
+    /// # Returns
+    ///
+    /// The parsed syntax tree, potentially reusing parts of the old tree.
+    pub fn parse_with_old_tree(
+        &self,
+        language: Language,
+        source: &[u8],
+        old_tree: Option<&tree_sitter::Tree>,
+    ) -> ParserResult<tree_sitter::Tree> {
+        Self::get_or_create_parser(language)?;
+
+        PARSERS.with(|parsers| {
+            let mut parsers = parsers.borrow_mut();
+            let parser = parsers.get_mut(&language).unwrap();
+            parser
+                .parse(source, old_tree)
                 .ok_or_else(|| ParserError::parse_failed(language.name(), "Parser returned None"))
         })
     }

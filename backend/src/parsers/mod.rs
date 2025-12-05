@@ -61,6 +61,7 @@ pub mod error;
 pub mod factory;
 pub mod function_registry;
 pub mod import_processor;
+pub mod incremental_parser;
 pub mod language_config;
 pub mod parallel_processor;
 pub mod parser_pool;
@@ -102,6 +103,10 @@ pub use processor_traits::{
 };
 pub use type_inference_engine::{
     GenericType, GenericTypeTracker, TypeInferenceEngineImpl, VariableTypeInfo,
+};
+pub use incremental_parser::{
+    compute_input_edit, IncrementalParser, IncrementalStatsSnapshot, SharedIncrementalParser,
+    VersionedTree, new_shared_incremental_parser,
 };
 
 /// Parse source code and return the tree with language detection.
