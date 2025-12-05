@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-05 (P3-004 complete: Multi-tenant isolation)
+**Last Updated**: 2025-12-05 (P3-015 complete: Indexing Job System)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 2 Complete → Phase 3 In Progress (27%)
+**Status**: Phase 2 Complete → Phase 3 In Progress (67%)
 
 ---
 
@@ -12,13 +12,13 @@
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
 | Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
-| Phase 3: Project Management | 🔄 In Progress | 27% | 4/15 |
+| Phase 3: Project Management | 🔄 In Progress | 67% | 10/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **35%** | **51/144** |
+| **Total** | 🔄 In Progress | **40%** | **57/144** |
 
 ---
 
@@ -186,12 +186,12 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P3-010 | Job queue (Redis) | 🔴 CRITICAL | ⬜ | P1-003 | Background processing |
-| P3-011 | Background worker for indexing | 🔴 CRITICAL | ⬜ | P3-010 | Tokio tasks |
-| P3-012 | Job status tracking (8 stages) | 🔴 CRITICAL | ⬜ | P3-011 | See USER_WORKFLOW_SPEC |
-| P3-013 | WebSocket server (real-time progress) | 🔴 CRITICAL | ⬜ | P3-012 | actix-ws |
-| P3-014 | Redis pub/sub for job events | 🔴 CRITICAL | ⬜ | P3-013 | indexing:{project_id} |
-| P3-015 | Cost estimation before indexing | 🟡 HIGH | ⬜ | P3-012 | LLM API cost |
+| P3-010 | Job queue (Redis) | 🔴 CRITICAL | ✅ | P1-003 | IndexingJobService with FIFO queue (RPUSH/LPOP), 9 tests |
+| P3-011 | Background worker for indexing | 🔴 CRITICAL | ✅ | P3-010 | IndexingWorker with Tokio, 4-stage pipeline |
+| P3-012 | Job status tracking (8 stages) | 🔴 CRITICAL | ✅ | P3-011 | 8 stages: queued→running→parsing→enriching→embedding→finalizing→completed/failed |
+| P3-013 | WebSocket server (real-time progress) | 🔴 CRITICAL | ✅ | P3-012 | actix-ws, /ws/projects/{id}/indexing, heartbeat + events |
+| P3-014 | Redis pub/sub for job events | 🔴 CRITICAL | ✅ | P3-013 | IndexingPubSubService, 9 event types, broadcast channels |
+| P3-015 | Cost estimation before indexing | 🟡 HIGH | ✅ | P3-012 | estimate_cost(), GET /api/projects/{id}/index/estimate |
 
 ---
 
