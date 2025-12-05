@@ -383,7 +383,7 @@
 
 | ID | Issue | Priority | Status | Related Task | Notes |
 |----|-------|----------|--------|--------------|-------|
-| BUG-001 | Docker build fails on Windows (missing .dockerignore) | 🟡 HIGH | ⬜ | P1-001 | Error: `file not found or excluded by .dockerignore` - Need to create `backend/.dockerignore` with `target/`, `Cargo.lock`, `.git/` |
+| BUG-001 | Docker build fails on Windows (missing .dockerignore) | 🟡 HIGH | ✅ | P1-001 | Fixed: Created `backend/.dockerignore` |
 | BUG-002 | Rust nightly "never type fallback" warnings | 🟢 MEDIUM | ✅ | P1-001 | Fixed with `[lints.rust] dependency_on_unit_never_type_fallback = "allow"` in Cargo.toml |
 
 ---

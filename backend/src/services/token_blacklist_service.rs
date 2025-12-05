@@ -28,7 +28,7 @@ impl TokenBlacklistService {
         let key = format!("blacklist:{}", token);
 
         // Set with expiration - no need to store after token would expire anyway
-        conn.set_ex(&key, "revoked", ttl_seconds as u64)
+        conn.set_ex::<_, _, ()>(&key, "revoked", ttl_seconds as u64)
             .map_err(|e| AppError::Internal(format!("Failed to blacklist token: {}", e)))?;
 
         Ok(())
@@ -56,7 +56,7 @@ impl TokenBlacklistService {
 
         let key = format!("blacklist:{}", token);
 
-        conn.del(&key)
+        conn.del::<_, ()>(&key)
             .map_err(|e| AppError::Internal(format!("Failed to remove from blacklist: {}", e)))?;
 
         Ok(())
@@ -71,7 +71,7 @@ impl TokenBlacklistService {
 
         let key = format!("blacklist:user:{}", user_id);
 
-        conn.set_ex(&key, "revoked", ttl_seconds as u64)
+        conn.set_ex::<_, _, ()>(&key, "revoked", ttl_seconds as u64)
             .map_err(|e| AppError::Internal(format!("Failed to blacklist user tokens: {}", e)))?;
 
         Ok(())

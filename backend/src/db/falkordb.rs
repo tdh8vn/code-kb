@@ -66,7 +66,7 @@ impl FalkorDBClient {
         let mut conn = self.get_connection()?;
         redis::cmd("GRAPH.DELETE")
             .arg(graph_name)
-            .query(&mut conn)?;
+            .query::<()>(&mut conn)?;
         Ok(())
     }
 

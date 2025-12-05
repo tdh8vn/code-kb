@@ -129,7 +129,7 @@ impl RateLimiterService {
             .map_err(|e| AppError::Internal(format!("Redis connection error: {}", e)))?;
 
         let redis_key = format!("ratelimit:{}", key);
-        conn.del(&redis_key)
+        conn.del::<_, ()>(&redis_key)
             .map_err(|e| AppError::Internal(format!("Failed to reset rate limit: {}", e)))?;
 
         Ok(())

@@ -1,0 +1,50 @@
+# Build output
+target/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Rust
+Cargo.lock
+**/*.rs.bk
+
+# Test coverage
+*.profraw
+*.profdata
+tarpaulin-report.html
+
+# Local environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Docker files (don't need to include these in context)
+Dockerfile*
+.dockerignore
+docker-compose*.yml
+
+# Documentation
+*.md
+!README.md
+docs/
+
+# Test fixtures (large files)
+tests/fixtures/large_*
+
+# Backup files
+*~
+*.bak
