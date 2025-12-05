@@ -7,6 +7,12 @@
 //! - Super calls: `super.method()`, `super()`
 //! - This calls: `this.method()`, `this()`
 //! - Chained calls: `obj.a().b().c()`
+//! - Method references (Java 8+ REQ-15):
+//!   - Static method: `Math::abs`
+//!   - Instance method: `user::getName`
+//!   - Type method: `String::length`
+//!   - Constructor: `ArrayList::new`
+//!   - Super method: `super::toString`
 
 use std::path::PathBuf;
 use tree_sitter::Node;
@@ -83,6 +89,16 @@ impl JavaCallExtractor {
             "explicit_constructor_invocation" => {
                 if let Some(mut call) = self.extract_explicit_constructor(node, source) {
                     // Set callback context if we're inside a callback (REQ-16)
+                    if let Some(ctx) = parent_callback_context {
+                        call.callback_context = Some(ctx.clone());
+                    }
+                    calls.push(call);
+                }
+            }
+            // Method references (Java 8+ REQ-15)
+            "method_reference" => {
+                if let Some(mut call) = self.extract_method_reference(node, source) {
+                    // Set callback context if we're inside a callback
                     if let Some(ctx) = parent_callback_context {
                         call.callback_context = Some(ctx.clone());
                     }
@@ -327,6 +343,87 @@ impl JavaCallExtractor {
         }
     }
 
+    /// Extract method reference (Java 8+ REQ-15).
+    ///
+    /// Handles:
+    /// - Static method reference: `Math::abs` → StaticMethod(abs, Math)
+    /// - Instance method reference: `user::getName` → Method(getName, user)
+    /// - Type method reference: `String::length` → Method(length, String)
+    /// - Constructor reference: `ArrayList::new` → Constructor(ArrayList)
+    /// - Super method reference: `super::toString` → Method(toString, super)
+    fn extract_method_reference(&self, node: Node, source: &[u8]) -> Option<RawCallSite> {
+        let line = node.start_position().row + 1;
+        let column = node.start_position().column;
+
+        // Best approach: parse the full text of method_reference
+        // Tree-sitter Java method_reference format: `Qualifier::methodName` or `Qualifier::new`
+        let full_text = node_text(node, source)?;
+
+        // Split by :: to get qualifier and method name
+        let parts: Vec<&str> = full_text.split("::").collect();
+        if parts.len() != 2 {
+            return None;
+        }
+
+        let qualifier = parts[0].trim().to_string();
+        let method_name = parts[1].trim().to_string();
+
+        // Determine the call type based on method name and qualifier
+        if method_name == "new" {
+            // Constructor reference: ArrayList::new
+            Some(RawCallSite::constructor(
+                qualifier,
+                line,
+                column,
+                0, // Method references don't have explicit arguments
+            ))
+        } else if qualifier == "super" {
+            // Super method reference: super::toString
+            Some(RawCallSite {
+                call_name: format!("super.{}", method_name),
+                call_type: CallType::Method,
+                line,
+                column,
+                arguments_count: 0,
+                receiver: Some("super".to_string()),
+                is_chained: false,
+                constructor_class: None,
+                callback_context: None,
+            })
+        } else if qualifier == "this" {
+            // This method reference: this::method
+            Some(RawCallSite {
+                call_name: method_name,
+                call_type: CallType::Method,
+                line,
+                column,
+                arguments_count: 0,
+                receiver: Some("this".to_string()),
+                is_chained: false,
+                constructor_class: None,
+                callback_context: None,
+            })
+        } else if self.looks_like_class_name(&qualifier) {
+            // Static or type method reference: Math::abs, String::length
+            Some(RawCallSite::static_method(
+                method_name,
+                qualifier,
+                line,
+                column,
+                0,
+            ))
+        } else {
+            // Instance method reference: user::getName
+            Some(RawCallSite::method(
+                method_name,
+                qualifier,
+                line,
+                column,
+                0,
+            ))
+        }
+    }
+
     /// Extract type name, handling generic types.
     fn extract_type_name(&self, type_node: Node, source: &[u8]) -> Option<String> {
         match type_node.kind() {
@@ -386,7 +483,7 @@ impl CallExtractor for JavaCallExtractor {
     fn is_call_node(&self, node: &Node) -> bool {
         matches!(
             node.kind(),
-            "method_invocation" | "object_creation_expression" | "explicit_constructor_invocation"
+            "method_invocation" | "object_creation_expression" | "explicit_constructor_invocation" | "method_reference"
         )
     }
 
@@ -399,6 +496,14 @@ impl CallExtractor for JavaCallExtractor {
             "object_creation_expression" => {
                 let type_node = node.child_by_field_name("type")?;
                 self.extract_type_name(type_node, source)
+            }
+            "method_reference" => {
+                // Extract the method name from the method reference
+                if let Some(call) = self.extract_method_reference(node, source) {
+                    Some(call.call_name)
+                } else {
+                    None
+                }
             }
             _ => None,
         }
@@ -509,5 +614,170 @@ mod tests {
 
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].call_name, "println");
+    }
+
+    // Method Reference Tests (Java 8+ REQ-15)
+
+    #[test]
+    fn test_method_reference_static() {
+        // Math::abs - static method reference
+        let source = r#"
+            import java.util.function.Function;
+            class Test {
+                void test() {
+                    Function<Integer, Integer> f = Math::abs;
+                }
+            }
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        assert_eq!(calls.len(), 1, "Expected 1 method reference call");
+        assert_eq!(calls[0].call_name, "abs");
+        assert_eq!(calls[0].call_type, CallType::StaticMethod);
+        assert_eq!(calls[0].receiver, Some("Math".to_string()));
+    }
+
+    #[test]
+    fn test_method_reference_type() {
+        // String::length - type method reference
+        let source = r#"
+            import java.util.function.Function;
+            class Test {
+                void test() {
+                    Function<String, Integer> f = String::length;
+                }
+            }
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        assert_eq!(calls.len(), 1, "Expected 1 method reference call");
+        assert_eq!(calls[0].call_name, "length");
+        assert_eq!(calls[0].call_type, CallType::StaticMethod); // Type method refs look like static
+        assert_eq!(calls[0].receiver, Some("String".to_string()));
+    }
+
+    #[test]
+    fn test_method_reference_constructor() {
+        // ArrayList::new - constructor reference
+        let source = r#"
+            import java.util.function.Supplier;
+            import java.util.ArrayList;
+            class Test {
+                void test() {
+                    Supplier<ArrayList> s = ArrayList::new;
+                }
+            }
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        assert_eq!(calls.len(), 1, "Expected 1 constructor reference call");
+        assert_eq!(calls[0].call_name, "ArrayList");
+        assert_eq!(calls[0].call_type, CallType::Constructor);
+    }
+
+    #[test]
+    fn test_method_reference_in_stream() {
+        // User::getName in stream map
+        let source = r#"
+            import java.util.List;
+            import java.util.stream.Collectors;
+            class Test {
+                List<String> test(List<User> users) {
+                    return users.stream()
+                        .map(User::getName)
+                        .collect(Collectors.toList());
+                }
+            }
+            class User { String getName() { return ""; } }
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        // Expected: stream(), map(), getName (method ref), collect(), toList()
+        let method_ref_calls: Vec<_> = calls.iter().filter(|c| c.call_name == "getName").collect();
+        assert_eq!(method_ref_calls.len(), 1, "Expected 1 getName method reference");
+        assert_eq!(method_ref_calls[0].call_type, CallType::StaticMethod);
+        assert_eq!(method_ref_calls[0].receiver, Some("User".to_string()));
+    }
+
+    #[test]
+    fn test_method_reference_instance() {
+        // validator::isValid - instance method reference
+        let source = r#"
+            import java.util.function.Predicate;
+            class Test {
+                void test(Validator validator) {
+                    Predicate<User> p = validator::isValid;
+                }
+            }
+            class Validator { boolean isValid(User u) { return true; } }
+            class User {}
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        assert_eq!(calls.len(), 1, "Expected 1 instance method reference");
+        assert_eq!(calls[0].call_name, "isValid");
+        assert_eq!(calls[0].call_type, CallType::Method);
+        assert_eq!(calls[0].receiver, Some("validator".to_string()));
+    }
+
+    #[test]
+    fn test_method_reference_system_out() {
+        // System.out::println - instance method reference
+        let source = r#"
+            import java.util.List;
+            class Test {
+                void test(List<String> messages) {
+                    messages.forEach(System.out::println);
+                }
+            }
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        // Expected: forEach(), println (method ref)
+        let println_calls: Vec<_> = calls.iter().filter(|c| c.call_name == "println").collect();
+        assert_eq!(println_calls.len(), 1, "Expected 1 println method reference");
+    }
+
+    #[test]
+    fn test_multiple_method_references() {
+        // Multiple method references in one method
+        let source = r#"
+            import java.util.*;
+            import java.util.stream.Collectors;
+            class Test {
+                List<User> test(List<User> users) {
+                    return users.stream()
+                        .filter(User::isActive)
+                        .sorted(Comparator.comparing(User::getName))
+                        .collect(Collectors.toList());
+                }
+            }
+            class User {
+                boolean isActive() { return true; }
+                String getName() { return ""; }
+            }
+        "#;
+        let tree = parse_java(source);
+        let extractor = JavaCallExtractor::new();
+        let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+        // Count method reference calls
+        let is_active = calls.iter().filter(|c| c.call_name == "isActive").count();
+        let get_name = calls.iter().filter(|c| c.call_name == "getName").count();
+
+        assert_eq!(is_active, 1, "Expected 1 isActive method reference");
+        assert_eq!(get_name, 1, "Expected 1 getName method reference");
     }
 }

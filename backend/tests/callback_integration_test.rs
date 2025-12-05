@@ -464,3 +464,199 @@ fn test_java_stream_sorted_comparator_lambda() {
     assert_eq!(priority_calls.len(), 2, "Should find 2 getPriority calls");
     assert!(priority_calls.iter().all(|c| c.callback_context.is_some()));
 }
+
+// ============================================================================
+// Method Reference Tests (Java 8+ REQ-15)
+// ============================================================================
+
+#[test]
+fn test_java_method_reference_static() {
+    // Test: Math::abs - static method reference
+    let source = r#"
+        import java.util.*;
+        import java.util.stream.*;
+        class Test {
+            List<Integer> test(List<Integer> numbers) {
+                return numbers.stream()
+                    .map(Math::abs)
+                    .collect(Collectors.toList());
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, receiver: {:?})",
+            i, call.call_name, call.call_type, call.receiver);
+    }
+
+    // Should find: stream(), map(), abs (method ref), collect(), toList()
+    let abs_call = calls.iter().find(|c| c.call_name == "abs");
+    assert!(abs_call.is_some(), "Should find 'abs' method reference");
+    assert_eq!(abs_call.unwrap().call_type, CallType::StaticMethod);
+    assert_eq!(abs_call.unwrap().receiver, Some("Math".to_string()));
+}
+
+#[test]
+fn test_java_method_reference_type() {
+    // Test: User::getName - type method reference
+    let source = r#"
+        import java.util.*;
+        import java.util.stream.*;
+        class Test {
+            List<String> test(List<User> users) {
+                return users.stream()
+                    .map(User::getName)
+                    .collect(Collectors.toList());
+            }
+        }
+        class User { String getName() { return ""; } }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, receiver: {:?})",
+            i, call.call_name, call.call_type, call.receiver);
+    }
+
+    // Should find User::getName as a method reference
+    let get_name_call = calls.iter().find(|c| c.call_name == "getName");
+    assert!(get_name_call.is_some(), "Should find 'getName' method reference");
+    assert_eq!(get_name_call.unwrap().receiver, Some("User".to_string()));
+}
+
+#[test]
+fn test_java_method_reference_constructor() {
+    // Test: ArrayList::new - constructor reference
+    let source = r#"
+        import java.util.*;
+        import java.util.function.*;
+        class Test {
+            void test() {
+                Supplier<ArrayList> supplier = ArrayList::new;
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?})",
+            i, call.call_name, call.call_type);
+    }
+
+    // Should find ArrayList::new as constructor
+    let constructor_call = calls.iter().find(|c| c.call_name == "ArrayList");
+    assert!(constructor_call.is_some(), "Should find 'ArrayList' constructor reference");
+    assert_eq!(constructor_call.unwrap().call_type, CallType::Constructor);
+}
+
+#[test]
+fn test_java_method_reference_instance() {
+    // Test: validator::isValid - instance method reference
+    let source = r#"
+        import java.util.*;
+        import java.util.stream.*;
+        class Test {
+            List<User> test(List<User> users, Validator validator) {
+                return users.stream()
+                    .filter(validator::isValid)
+                    .collect(Collectors.toList());
+            }
+        }
+        class Validator { boolean isValid(User u) { return true; } }
+        class User {}
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, receiver: {:?})",
+            i, call.call_name, call.call_type, call.receiver);
+    }
+
+    // Should find validator::isValid as instance method reference
+    let is_valid_call = calls.iter().find(|c| c.call_name == "isValid");
+    assert!(is_valid_call.is_some(), "Should find 'isValid' instance method reference");
+    assert_eq!(is_valid_call.unwrap().call_type, CallType::Method);
+    assert_eq!(is_valid_call.unwrap().receiver, Some("validator".to_string()));
+}
+
+#[test]
+fn test_java_method_reference_println() {
+    // Test: System.out::println - field access method reference
+    let source = r#"
+        import java.util.*;
+        class Test {
+            void test(List<String> messages) {
+                messages.forEach(System.out::println);
+            }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, receiver: {:?})",
+            i, call.call_name, call.call_type, call.receiver);
+    }
+
+    // Should find System.out::println
+    let println_call = calls.iter().find(|c| c.call_name == "println");
+    assert!(println_call.is_some(), "Should find 'println' method reference");
+}
+
+#[test]
+fn test_java_multiple_method_references() {
+    // Test: Multiple method references in stream chain
+    let source = r#"
+        import java.util.*;
+        import java.util.stream.*;
+        class Test {
+            List<User> test(List<User> users) {
+                return users.stream()
+                    .filter(User::isActive)
+                    .sorted(Comparator.comparing(User::getName))
+                    .collect(Collectors.toList());
+            }
+        }
+        class User {
+            boolean isActive() { return true; }
+            String getName() { return ""; }
+        }
+    "#;
+
+    let tree = parse_java(source);
+    let extractor = JavaCallExtractor::new();
+    let calls = extractor.extract_calls(tree.root_node(), source.as_bytes(), &PathBuf::new());
+
+    println!("Found {} calls:", calls.len());
+    for (i, call) in calls.iter().enumerate() {
+        println!("  {}: {} (type: {:?}, receiver: {:?})",
+            i, call.call_name, call.call_type, call.receiver);
+    }
+
+    // Should find User::isActive and User::getName as method references
+    let is_active_call = calls.iter().find(|c| c.call_name == "isActive");
+    assert!(is_active_call.is_some(), "Should find 'isActive' method reference");
+
+    let get_name_call = calls.iter().find(|c| c.call_name == "getName");
+    assert!(get_name_call.is_some(), "Should find 'getName' method reference");
+}
