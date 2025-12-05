@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-05 (P3-002, P3-003 complete: Project API endpoints & status machine)
+**Last Updated**: 2025-12-05 (P3-004 complete: Multi-tenant isolation)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 2 Complete → Phase 3 In Progress (20%)
+**Status**: Phase 2 Complete → Phase 3 In Progress (27%)
 
 ---
 
@@ -12,13 +12,13 @@
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
 | Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
-| Phase 3: Project Management | 🔄 In Progress | 20% | 3/15 |
+| Phase 3: Project Management | 🔄 In Progress | 27% | 4/15 |
 | Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
 | Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
 | Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **35%** | **50/144** |
+| **Total** | 🔄 In Progress | **35%** | **51/144** |
 
 ---
 
@@ -170,7 +170,7 @@
 | P3-001 | ProjectService: create, update, delete, list | 🔴 CRITICAL | ✅ | P1-011 | CRUD + status validation, 8 tests |
 | P3-002 | Project API endpoints | 🔴 CRITICAL | ✅ | P3-001 | REST API: POST/GET/PUT/DELETE /api/projects, 5 tests |
 | P3-003 | Project status state machine | 🔴 CRITICAL | ✅ | P3-001 | 7 states with validate_status_transition (in P3-001) |
-| P3-004 | Multi-tenant isolation (graph-per-tenant) | 🔴 CRITICAL | ⬜ | P3-001, P1-012 | **REQ-8** |
+| P3-004 | Multi-tenant isolation (graph-per-tenant) | 🔴 CRITICAL | ✅ | P3-001, P1-012 | **REQ-8**: TenantGraphService, 3 tests |
 
 ### 3.2 Source Upload & Storage
 
