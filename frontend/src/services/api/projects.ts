@@ -1,0 +1,113 @@
+import { apiClient } from '@/lib/api'
+import type {
+  Project,
+  ProjectConfig,
+  IndexingJob,
+  CostEstimate,
+  CreateProjectRequest,
+  UpdateProjectRequest,
+  UpdateProjectConfigRequest,
+  GitCloneRequest,
+  StartIndexingRequest,
+  ProjectsResponse,
+  ProjectResponse,
+  IndexingJobResponse,
+  CostEstimateResponse,
+} from '@/types/project'
+
+export const projectsApi = {
+  // List all projects for current user
+  getAll: async (): Promise<Project[]> => {
+    const response = await apiClient.get<ProjectsResponse>('/projects')
+    return response.data.projects
+  },
+
+  // Get single project with config and latest job
+  getById: async (id: string): Promise<ProjectResponse> => {
+    const response = await apiClient.get<ProjectResponse>(`/projects/${id}`)
+    return response.data
+  },
+
+  // Create new project
+  create: async (data: CreateProjectRequest): Promise<Project> => {
+    const response = await apiClient.post<{ project: Project }>('/projects', data)
+    return response.data.project
+  },
+
+  // Update project
+  update: async (id: string, data: UpdateProjectRequest): Promise<Project> => {
+    const response = await apiClient.put<{ project: Project }>(`/projects/${id}`, data)
+    return response.data.project
+  },
+
+  // Delete project
+  delete: async (id: string): Promise<void> => {
+    await apiClient.delete(`/projects/${id}`)
+  },
+
+  // Get project config
+  getConfig: async (id: string): Promise<ProjectConfig> => {
+    const response = await apiClient.get<{ config: ProjectConfig }>(`/projects/${id}/config`)
+    return response.data.config
+  },
+
+  // Update project config
+  updateConfig: async (id: string, data: UpdateProjectConfigRequest): Promise<ProjectConfig> => {
+    const response = await apiClient.put<{ config: ProjectConfig }>(`/projects/${id}/config`, data)
+    return response.data.config
+  },
+
+  // Upload source code (ZIP/tar.gz)
+  uploadSource: async (id: string, file: File, onProgress?: (progress: number) => void): Promise<void> => {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    await apiClient.post(`/projects/${id}/upload`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const progress = Math.round((progressEvent.loaded * 100) / progressEvent.total)
+          onProgress(progress)
+        }
+      },
+    })
+  },
+
+  // Clone from Git repository
+  cloneFromGit: async (id: string, data: GitCloneRequest): Promise<void> => {
+    await apiClient.post(`/projects/${id}/upload/git`, data)
+  },
+
+  // Get cost estimate before indexing
+  getCostEstimate: async (id: string): Promise<CostEstimate> => {
+    const response = await apiClient.get<CostEstimateResponse>(`/projects/${id}/index/estimate`)
+    return response.data.estimate
+  },
+
+  // Start indexing
+  startIndexing: async (id: string, options?: StartIndexingRequest): Promise<IndexingJob> => {
+    const response = await apiClient.post<IndexingJobResponse>(`/projects/${id}/index`, options || {})
+    return response.data.job
+  },
+
+  // Get current indexing job status
+  getIndexingStatus: async (id: string): Promise<IndexingJob | null> => {
+    const response = await apiClient.get<{ job: IndexingJob | null }>(`/projects/${id}/indexing/status`)
+    return response.data.job
+  },
+
+  // Cancel indexing job
+  cancelIndexing: async (id: string): Promise<void> => {
+    await apiClient.post(`/projects/${id}/indexing/cancel`)
+  },
+
+  // List project files
+  listFiles: async (id: string, path?: string): Promise<string[]> => {
+    const response = await apiClient.get<{ files: string[] }>(`/projects/${id}/files`, {
+      params: { path },
+    })
+    return response.data.files
+  },
+}

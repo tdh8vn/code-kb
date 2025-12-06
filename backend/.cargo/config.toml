@@ -1,0 +1,44 @@
+# Cargo configuration for faster development builds
+# See: https://doc.rust-lang.org/cargo/reference/config.html
+
+[build]
+# Use all available CPU cores for parallel compilation
+jobs = -1
+
+# Enable incremental compilation for faster rebuilds
+incremental = true
+
+# Linker configuration for Windows
+# Option 1: Use rust-lld (bundled with rustup llvm-tools)
+# Run: rustup component add llvm-tools-preview
+# Then uncomment below:
+# [target.x86_64-pc-windows-msvc]
+# linker = "rust-lld"
+
+# Option 2: Use lld-link from LLVM installation
+# Install LLVM: winget install LLVM.LLVM
+# Then uncomment below:
+# [target.x86_64-pc-windows-msvc]
+# linker = "lld-link"
+
+# For now, use default MSVC linker with optimizations in rustflags
+[target.x86_64-pc-windows-msvc]
+# Parallel codegen for faster linking
+rustflags = ["-C", "codegen-units=256", "-C", "incremental=true"]
+
+[env]
+# Compile dependencies with optimizations even in dev mode
+# This significantly speeds up runtime while keeping your code unoptimized for fast builds
+# Disabled by default - uncomment if needed
+# CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL = "2"
+
+[alias]
+# Quick check without building (fastest feedback)
+c = "check"
+# Run with release optimizations
+rr = "run --release"
+# Test with release optimizations
+tr = "test --release"
+# Watch for changes and rebuild (requires cargo-watch)
+w = "watch -x run"
+wc = "watch -x check"

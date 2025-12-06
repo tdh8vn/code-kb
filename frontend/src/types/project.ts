@@ -1,0 +1,131 @@
+// Project status state machine
+export type ProjectStatus =
+  | 'created'
+  | 'configuring'
+  | 'uploading'
+  | 'uploaded'
+  | 'indexing'
+  | 'ready'
+  | 'failed'
+
+// Indexing job status
+export type IndexingJobStatus =
+  | 'queued'
+  | 'running'
+  | 'parsing'
+  | 'enriching'
+  | 'embedding'
+  | 'finalizing'
+  | 'completed'
+  | 'failed'
+
+export interface Project {
+  id: string
+  user_id: string
+  name: string
+  description: string | null
+  repo_path: string | null
+  status: ProjectStatus
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectConfig {
+  project_id: string
+  system_overview: string | null
+  tech_stack: string[] | null
+  business_domains: string[] | null
+  critical_components: string[] | null
+  feature_mapping: Record<string, string[]> | null
+  created_at: string
+  updated_at: string
+}
+
+export interface IndexingJob {
+  id: string
+  project_id: string
+  status: IndexingJobStatus
+  total_files: number | null
+  processed_files: number | null
+  total_entities: number | null
+  processed_entities: number | null
+  current_stage: string | null
+  error_message: string | null
+  started_at: string | null
+  completed_at: string | null
+  created_at: string
+}
+
+export interface IndexingProgress {
+  job_id: string
+  status: IndexingJobStatus
+  stage: string
+  progress: number
+  total_files: number
+  processed_files: number
+  total_entities: number
+  processed_entities: number
+  current_file?: string
+  message?: string
+  estimated_time_remaining?: number
+}
+
+export interface CostEstimate {
+  total_files: number
+  total_lines: number
+  estimated_entities: number
+  estimated_llm_cost: number
+  estimated_time_seconds: number
+}
+
+// API Request/Response types
+export interface CreateProjectRequest {
+  name: string
+  description?: string
+}
+
+export interface UpdateProjectRequest {
+  name?: string
+  description?: string
+}
+
+export interface UpdateProjectConfigRequest {
+  system_overview?: string
+  tech_stack?: string[]
+  business_domains?: string[]
+  critical_components?: string[]
+  feature_mapping?: Record<string, string[]>
+}
+
+export interface UploadSourceRequest {
+  file: File
+}
+
+export interface GitCloneRequest {
+  git_url: string
+  branch?: string
+  auth_token?: string
+}
+
+export interface StartIndexingRequest {
+  enable_enrichment?: boolean
+  enable_embedding?: boolean
+}
+
+export interface ProjectsResponse {
+  projects: Project[]
+}
+
+export interface ProjectResponse {
+  project: Project
+  config?: ProjectConfig
+  latest_job?: IndexingJob
+}
+
+export interface IndexingJobResponse {
+  job: IndexingJob
+}
+
+export interface CostEstimateResponse {
+  estimate: CostEstimate
+}

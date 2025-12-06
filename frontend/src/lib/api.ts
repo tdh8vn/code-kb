@@ -138,3 +138,6 @@ export function getErrorMessage(error: unknown): string {
   }
   return 'An unknown error occurred'
 }
+
+// Alias for compatibility
+export const apiClient = api

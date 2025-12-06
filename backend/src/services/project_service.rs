@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::models::{
-    CreateProjectRequest, Project, ProjectResponse, ProjectStatus, UpdateProjectRequest,
+    CreateProjectRequest, Project, ProjectResponse, ProjectRow, ProjectStatus, UpdateProjectRequest,
 };
 
 /// Query parameters for listing projects.
@@ -108,7 +108,7 @@ impl ProjectService {
         }
 
         // Check if project with same name already exists for this user
-        let existing = sqlx::query_as::<_, Project>(
+        let existing = sqlx::query_as::<_, ProjectRow>(
             "SELECT * FROM projects WHERE user_id = ? AND name = ? AND status != 'deleted'",
         )
         .bind(user_id)
@@ -161,7 +161,7 @@ impl ProjectService {
         user_id: &str,
         project_id: &str,
     ) -> Result<ProjectResponse, AppError> {
-        let project = sqlx::query_as::<_, Project>(
+        let project = sqlx::query_as::<_, ProjectRow>(
             "SELECT * FROM projects WHERE id = ? AND user_id = ? AND status != 'deleted'",
         )
         .bind(project_id)
@@ -171,7 +171,7 @@ impl ProjectService {
         .map_err(|e| AppError::Database(format!("Failed to fetch project: {}", e)))?;
 
         match project {
-            Some(p) => Ok(ProjectResponse::from(p)),
+            Some(row) => Ok(ProjectResponse::from(Project::from(row))),
             None => Err(AppError::NotFound(format!(
                 "Project {} not found",
                 project_id
@@ -183,7 +183,7 @@ impl ProjectService {
     ///
     /// Use with caution - this bypasses ownership verification.
     pub async fn get_project_internal(&self, project_id: &str) -> Result<Project, AppError> {
-        let project = sqlx::query_as::<_, Project>(
+        let project = sqlx::query_as::<_, ProjectRow>(
             "SELECT * FROM projects WHERE id = ? AND status != 'deleted'",
         )
         .bind(project_id)
@@ -192,7 +192,7 @@ impl ProjectService {
         .map_err(|e| AppError::Database(format!("Failed to fetch project: {}", e)))?;
 
         match project {
-            Some(p) => Ok(p),
+            Some(row) => Ok(Project::from(row)),
             None => Err(AppError::NotFound(format!(
                 "Project {} not found",
                 project_id
@@ -266,7 +266,7 @@ impl ProjectService {
             where_clause, order_by, order_dir
         );
 
-        let projects: Vec<Project> = if let Some(ref status) = status_filter {
+        let project_rows: Vec<ProjectRow> = if let Some(ref status) = status_filter {
             sqlx::query_as(&select_query)
                 .bind(user_id)
                 .bind(status)
@@ -286,7 +286,7 @@ impl ProjectService {
         };
 
         Ok(ProjectListResponse {
-            projects: projects.into_iter().map(ProjectResponse::from).collect(),
+            projects: project_rows.into_iter().map(|row| ProjectResponse::from(Project::from(row))).collect(),
             total: total.0,
             limit,
             offset,
@@ -328,7 +328,7 @@ impl ProjectService {
 
             // Check for duplicate name
             if name != &existing.name {
-                let duplicate = sqlx::query_as::<_, Project>(
+                let duplicate = sqlx::query_as::<_, ProjectRow>(
                     "SELECT * FROM projects WHERE user_id = ? AND name = ? AND id != ? AND status != 'deleted'",
                 )
                 .bind(user_id)
