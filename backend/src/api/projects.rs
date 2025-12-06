@@ -102,7 +102,10 @@ pub async fn create_project(
         .create_project(&user_id, request.into_inner())
         .await?;
 
-    Ok(HttpResponse::Created().json(project))
+    // Return wrapped response matching frontend's expected format
+    Ok(HttpResponse::Created().json(serde_json::json!({
+        "project": project
+    })))
 }
 
 /// GET /api/projects
@@ -176,7 +179,10 @@ pub async fn update_project(
         .update_project(&user_id, &project_id, request.into_inner())
         .await?;
 
-    Ok(HttpResponse::Ok().json(project))
+    // Return wrapped response matching frontend's expected format
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "project": project
+    })))
 }
 
 /// DELETE /api/projects/{id}
