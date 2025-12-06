@@ -13,6 +13,7 @@ use actix_web::{web, App, HttpServer, middleware};
 use actix_cors::Cors;
 use dotenv::dotenv;
 
+use crate::api::middleware::JwtAuth;
 use crate::config::Config;
 use crate::db::{mysql, redis, falkordb};
 use crate::services::{
@@ -111,12 +112,19 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(indexing_pubsub_service.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
+            // API routes
             .service(
                 web::scope("/api")
+                    // Public auth routes (no middleware)
                     .configure(api::auth::configure_auth)
-                    .configure(api::projects::configure_projects)
-                    .configure(api::upload::configure_upload)
-                    .configure(api::indexing::configure_indexing)
+                    // Protected routes with JWT auth
+                    .service(
+                        web::scope("")
+                            .wrap(JwtAuth::new(config.jwt.secret.clone()))
+                            .configure(api::projects::configure_projects)
+                            // Note: upload routes are now part of configure_projects
+                            .configure(api::indexing::configure_indexing)
+                    )
             )
             // WebSocket routes (outside /api scope)
             .configure(api::websocket::configure_websocket)

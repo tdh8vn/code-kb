@@ -69,12 +69,16 @@ pub struct StorageStatsResponse {
 #[derive(Debug, Deserialize)]
 pub struct GitCloneRequest {
     /// Git repository URL (https:// or git@)
+    /// Accepts both 'repo_url' and 'git_url' from frontend
+    #[serde(alias = "git_url")]
     pub repo_url: String,
     /// Branch to checkout (optional, defaults to default branch)
     pub branch: Option<String>,
     /// Username for authentication (optional)
     pub username: Option<String>,
     /// Password or token for authentication (optional)
+    /// Accepts both 'password' and 'auth_token' from frontend
+    #[serde(alias = "auth_token")]
     pub password: Option<String>,
 }
 
@@ -425,17 +429,19 @@ pub async fn clone_git(
 
 /// Configure upload routes.
 ///
-/// Note: These routes should be added to the /api/projects scope.
+/// Note: These routes are added to the /projects scope defined in projects.rs.
 /// They use project-specific paths like /{id}/upload.
+pub fn configure_upload_routes(cfg: &mut web::ServiceConfig) {
+    cfg.route("/projects/{id}/upload", web::post().to(upload_source))
+       .route("/projects/{id}/upload/git", web::post().to(clone_git))
+       .route("/projects/{id}/files", web::get().to(list_files))
+       .route("/projects/{id}/files", web::delete().to(delete_files))
+       .route("/projects/{id}/storage", web::get().to(get_storage_stats));
+}
+
+/// Old function name for backward compatibility
 pub fn configure_upload(cfg: &mut web::ServiceConfig) {
-    cfg.service(
-        web::scope("/projects")
-            .route("/{id}/upload", web::post().to(upload_source))
-            .route("/{id}/upload/git", web::post().to(clone_git))
-            .route("/{id}/files", web::get().to(list_files))
-            .route("/{id}/files", web::delete().to(delete_files))
-            .route("/{id}/storage", web::get().to(get_storage_stats)),
-    );
+    configure_upload_routes(cfg);
 }
 
 #[cfg(test)]

@@ -134,7 +134,7 @@ pub async fn list_projects(
 ///
 /// Get a project by ID.
 ///
-/// Response: 200 OK with ProjectResponse, or 404 Not Found
+/// Response: 200 OK with ProjectDetailResponse, or 404 Not Found
 pub async fn get_project(
     project_service: web::Data<ProjectService>,
     user_id: web::ReqData<String>,
@@ -143,7 +143,12 @@ pub async fn get_project(
     let project_id = path.into_inner();
     let project = project_service.get_project(&user_id, &project_id).await?;
 
-    Ok(HttpResponse::Ok().json(project))
+    // Return wrapped response matching frontend's ProjectResponse interface
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "project": project,
+        "config": null,
+        "latest_job": null
+    })))
 }
 
 /// PUT /api/projects/{id}
@@ -219,7 +224,14 @@ pub async fn get_project_status(
 /// - PUT /{id} - Update project
 /// - DELETE /{id} - Delete project
 /// - GET /{id}/status - Get project status
+/// - POST /{id}/upload - Upload source (from upload module)
+/// - POST /{id}/upload/git - Clone from git (from upload module)
+/// - GET /{id}/files - List files (from upload module)
+/// - DELETE /{id}/files - Delete files (from upload module)
+/// - GET /{id}/storage - Storage stats (from upload module)
 pub fn configure_projects(cfg: &mut web::ServiceConfig) {
+    use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
+
     cfg.service(
         web::scope("/projects")
             .route("", web::post().to(create_project))
@@ -227,7 +239,13 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}", web::get().to(get_project))
             .route("/{id}", web::put().to(update_project))
             .route("/{id}", web::delete().to(delete_project))
-            .route("/{id}/status", web::get().to(get_project_status)),
+            .route("/{id}/status", web::get().to(get_project_status))
+            // Upload routes
+            .route("/{id}/upload", web::post().to(upload_source))
+            .route("/{id}/upload/git", web::post().to(clone_git))
+            .route("/{id}/files", web::get().to(list_files))
+            .route("/{id}/files", web::delete().to(delete_files))
+            .route("/{id}/storage", web::get().to(get_storage_stats)),
     );
 }
 
