@@ -5,8 +5,8 @@
 //! # Endpoints
 //!
 //! - POST /api/projects/{id}/index - Start indexing job
-//! - GET /api/projects/{id}/index/status - Get indexing job status
-//! - POST /api/projects/{id}/index/cancel - Cancel indexing job
+//! - GET /api/projects/{id}/indexing/status - Get indexing job status
+//! - POST /api/projects/{id}/indexing/cancel - Cancel indexing job
 //! - GET /api/projects/{id}/index/estimate - Get cost estimate
 
 use actix_web::{web, HttpResponse, Responder};
@@ -66,49 +66,60 @@ impl From<StartIndexingRequest> for IndexingJobConfig {
     }
 }
 
-/// Indexing job response
+/// Indexing job response matching frontend's IndexingJob interface
 #[derive(Debug, Serialize)]
-pub struct IndexingJobResponse {
-    pub job_id: String,
+pub struct IndexingJobApiResponse {
+    pub id: String,
     pub project_id: String,
-    pub stage: IndexingStage,
-    pub progress: f64,
-    pub stats: JobStatsResponse,
-    pub cost_estimate: CostEstimate,
-    pub error: Option<String>,
-    pub created_at: String,
+    pub status: String,  // Maps from stage
+    pub total_files: Option<usize>,
+    pub processed_files: Option<usize>,
+    pub total_entities: Option<usize>,
+    pub processed_entities: Option<usize>,
+    pub current_stage: Option<String>,
+    pub error_message: Option<String>,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
+    pub created_at: String,
 }
 
-impl From<IndexingJob> for IndexingJobResponse {
+impl From<IndexingJob> for IndexingJobApiResponse {
     fn from(job: IndexingJob) -> Self {
-        // Calculate progress before moving any fields
-        let progress = job.overall_progress();
         let created_at = job.created_at.to_rfc3339();
         let started_at = job.started_at.map(|t| t.to_rfc3339());
         let completed_at = job.completed_at.map(|t| t.to_rfc3339());
 
+        // Map stage to status string matching frontend's IndexingJobStatus
+        let status = match job.stage {
+            IndexingStage::Queued => "queued",
+            IndexingStage::Running => "running",
+            IndexingStage::Parsing => "parsing",
+            IndexingStage::Enriching => "enriching",
+            IndexingStage::Embedding => "embedding",
+            IndexingStage::Finalizing => "finalizing",
+            IndexingStage::Completed => "completed",
+            IndexingStage::Failed => "failed",
+        }.to_string();
+
+        // Estimate total entities (rough estimate: 5 entities per file)
+        let total_entities = Some(job.cost_estimate.estimated_entities);
+        let processed_entities = Some(
+            job.stats.classes_found + job.stats.functions_found + job.stats.methods_found
+        );
+
         Self {
-            job_id: job.id,
+            id: job.id,
             project_id: job.project_id,
-            stage: job.stage,
-            progress,
-            stats: JobStatsResponse {
-                files_scanned: job.stats.files_scanned,
-                classes_found: job.stats.classes_found,
-                functions_found: job.stats.functions_found,
-                methods_found: job.stats.methods_found,
-                relationships_created: job.stats.relationships_created,
-                entities_enriched: job.stats.entities_enriched,
-                embeddings_generated: job.stats.embeddings_generated,
-                enrichment_cost_spent: job.stats.enrichment_cost_spent,
-            },
-            cost_estimate: job.cost_estimate,
-            error: job.error,
-            created_at,
+            status,
+            total_files: Some(job.cost_estimate.estimated_entities / 5), // Rough estimate
+            processed_files: Some(job.stats.files_scanned),
+            total_entities,
+            processed_entities,
+            current_stage: Some(format!("{:?}", job.stage).to_lowercase()),
+            error_message: job.error,
             started_at,
             completed_at,
+            created_at,
         }
     }
 }
@@ -126,15 +137,14 @@ pub struct JobStatsResponse {
     pub enrichment_cost_spent: f64,
 }
 
-/// Cost estimate response
+/// Cost estimate response matching frontend's CostEstimate interface
 #[derive(Debug, Serialize)]
-pub struct CostEstimateResponse {
-    pub project_id: String,
-    pub file_count: usize,
+pub struct CostEstimateApiResponse {
+    pub total_files: usize,
+    pub total_lines: usize,  // Estimated
     pub estimated_entities: usize,
-    pub estimated_cost: f64,
+    pub estimated_llm_cost: f64,
     pub estimated_time_seconds: u64,
-    pub cost_per_1k_entities: f64,
 }
 
 /// POST /api/projects/{id}/index
@@ -208,14 +218,17 @@ pub async fn start_indexing(
         file_count
     );
 
-    Ok(HttpResponse::Accepted().json(IndexingJobResponse::from(job)))
+    // Wrap response to match frontend's IndexingJobResponse: { job: IndexingJob }
+    Ok(HttpResponse::Accepted().json(serde_json::json!({
+        "job": IndexingJobApiResponse::from(job)
+    })))
 }
 
-/// GET /api/projects/{id}/index/status
+/// GET /api/projects/{id}/indexing/status
 ///
 /// Get the current indexing job status for a project.
 ///
-/// Response: 200 OK with IndexingJobResponse, or 404 if no job found
+/// Response: 200 OK with { job: IndexingJob | null }
 pub async fn get_indexing_status(
     project_service: web::Data<ProjectService>,
     job_service: web::Data<IndexingJobService>,
@@ -227,20 +240,22 @@ pub async fn get_indexing_status(
     // Validate project exists and user owns it
     let _ = project_service.get_project(&user_id, &project_id).await?;
 
-    // Get job status
+    // Get job status - return null if no job found (not 404)
     match job_service.get_project_job_status(&project_id).await? {
-        Some(job) => Ok(HttpResponse::Ok().json(IndexingJobResponse::from(job))),
-        None => Err(AppError::NotFound(
-            "No indexing job found for project".to_string()
-        )),
+        Some(job) => Ok(HttpResponse::Ok().json(serde_json::json!({
+            "job": IndexingJobApiResponse::from(job)
+        }))),
+        None => Ok(HttpResponse::Ok().json(serde_json::json!({
+            "job": null
+        }))),
     }
 }
 
-/// GET /api/projects/{id}/index/job/{job_id}
+/// GET /api/projects/{id}/indexing/job/{job_id}
 ///
 /// Get a specific indexing job by ID.
 ///
-/// Response: 200 OK with IndexingJobResponse, or 404 if not found
+/// Response: 200 OK with { job: IndexingJob }, or 404 if not found
 pub async fn get_indexing_job(
     project_service: web::Data<ProjectService>,
     job_service: web::Data<IndexingJobService>,
@@ -259,13 +274,15 @@ pub async fn get_indexing_job(
             if job.project_id != project_id {
                 return Err(AppError::NotFound("Job not found".to_string()));
             }
-            Ok(HttpResponse::Ok().json(IndexingJobResponse::from(job)))
+            Ok(HttpResponse::Ok().json(serde_json::json!({
+                "job": IndexingJobApiResponse::from(job)
+            })))
         }
         None => Err(AppError::NotFound("Job not found".to_string())),
     }
 }
 
-/// POST /api/projects/{id}/index/cancel
+/// POST /api/projects/{id}/indexing/cancel
 ///
 /// Cancel the current indexing job for a project.
 ///
@@ -353,14 +370,16 @@ pub async fn get_cost_estimate(
     // Calculate estimate
     let estimate = job_service.estimate_cost(file_count, &config);
 
-    Ok(HttpResponse::Ok().json(CostEstimateResponse {
-        project_id,
-        file_count,
-        estimated_entities: estimate.estimated_entities,
-        estimated_cost: estimate.estimated_cost,
-        estimated_time_seconds: estimate.estimated_time_seconds,
-        cost_per_1k_entities: estimate.cost_per_1k_entities,
-    }))
+    // Wrap response to match frontend's CostEstimateResponse: { estimate: CostEstimate }
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "estimate": CostEstimateApiResponse {
+            total_files: file_count,
+            total_lines: file_count * 100, // Rough estimate: 100 lines per file
+            estimated_entities: estimate.estimated_entities,
+            estimated_llm_cost: estimate.estimated_cost,
+            estimated_time_seconds: estimate.estimated_time_seconds,
+        }
+    })))
 }
 
 /// Query parameters for cost estimate
@@ -373,13 +392,18 @@ pub struct EstimateQuery {
 /// Configure indexing routes
 ///
 /// Note: These routes should be added to the /api/projects scope.
+/// Routes are mapped to match frontend API calls:
+/// - POST /projects/{id}/index - Start indexing
+/// - GET /projects/{id}/indexing/status - Get status (note: /indexing/ not /index/)
+/// - POST /projects/{id}/indexing/cancel - Cancel job (note: /indexing/ not /index/)
+/// - GET /projects/{id}/index/estimate - Get cost estimate
 pub fn configure_indexing(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/projects")
             .route("/{id}/index", web::post().to(start_indexing))
-            .route("/{id}/index/status", web::get().to(get_indexing_status))
-            .route("/{id}/index/job/{job_id}", web::get().to(get_indexing_job))
-            .route("/{id}/index/cancel", web::post().to(cancel_indexing))
+            .route("/{id}/indexing/status", web::get().to(get_indexing_status))
+            .route("/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
+            .route("/{id}/indexing/cancel", web::post().to(cancel_indexing))
             .route("/{id}/index/estimate", web::get().to(get_cost_estimate)),
     );
 }
