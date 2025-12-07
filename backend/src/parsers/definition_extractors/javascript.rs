@@ -359,6 +359,9 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
     // Determine if abstract (TypeScript only)
     let is_abstract = is_abstract_class(&node, source);
 
+    // Extract decorators (TypeScript/experimental JS)
+    let annotations = extract_decorators(node, source);
+
     Some(ClassDef {
         qualified_name: String::new(), // Will be built by processor
         simple_name,
@@ -370,7 +373,59 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         fields,
         is_abstract,
         docstring,
+        annotations,
     })
+}
+
+/// Extract decorators from a class (TypeScript/experimental JavaScript).
+///
+/// Example: `@Component class MyComponent` -> ["Component"]
+fn extract_decorators(node: Node, source: &[u8]) -> Vec<String> {
+    let mut decorators = Vec::new();
+
+    // In TypeScript, decorators are in the "decorator" child nodes
+    for child in node.children(&mut node.walk()) {
+        if child.kind() == "decorator" {
+            if let Some(name) = extract_decorator_name(&child, source) {
+                decorators.push(name);
+            }
+        }
+    }
+
+    // Also check parent for decorated class
+    if let Some(parent) = node.parent() {
+        for child in parent.children(&mut parent.walk()) {
+            if child.kind() == "decorator" {
+                if let Some(name) = extract_decorator_name(&child, source) {
+                    if !decorators.contains(&name) {
+                        decorators.push(name);
+                    }
+                }
+            }
+        }
+    }
+
+    decorators
+}
+
+/// Extract the name from a decorator node.
+fn extract_decorator_name(decorator_node: &Node, source: &[u8]) -> Option<String> {
+    for child in decorator_node.named_children(&mut decorator_node.walk()) {
+        match child.kind() {
+            "identifier" => {
+                return ast_utils::node_text(child, source).map(|s| s.to_string());
+            }
+            "call_expression" => {
+                if let Some(func) = child.child_by_field_name("function") {
+                    if let Some(name) = ast_utils::node_text(func, source) {
+                        return Some(name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Extract base class from extends clause.

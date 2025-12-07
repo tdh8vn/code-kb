@@ -299,21 +299,24 @@ fn traverse_methods_with_scope(
         }
     }
 
-    // If this is a function inside a class, it's a method
-    if node.kind() == "function_definition" {
-        let is_method = node.parent().map_or(false, |p| p.kind() == "class_definition");
-
-        if is_method && !parent_scope.is_empty() {
-            if let Some(mut method_def) = extract_function_def(node, source, file_path) {
-                // Store parent class scope in qualified_name field
-                method_def.qualified_name = parent_scope.join(".");
-                methods.push(method_def);
-            }
+    // If this is a function and we're inside a class scope, it's a method
+    // Note: We check parent_scope instead of node.parent().kind() because:
+    // - Regular methods have parent "block" (class body), not "class_definition"
+    // - Decorated methods have parent "decorated_definition"
+    if node.kind() == "function_definition" && !parent_scope.is_empty() {
+        if let Some(mut method_def) = extract_function_def(node, source, file_path) {
+            // Store parent class scope in qualified_name field
+            method_def.qualified_name = parent_scope.join(".");
+            methods.push(method_def);
         }
+        // Don't recurse into method body - we only want direct class methods,
+        // not nested functions inside methods
+        return;
     }
 
-    // Recurse into children
-    if node.kind() != "class_definition" {  // Don't re-traverse classes
+    // Recurse into children (but not class bodies - already handled above)
+    // Also skip function_definition to avoid extracting nested functions as methods
+    if node.kind() != "class_definition" {
         if cursor.goto_first_child() {
             loop {
                 let child = cursor.node();
@@ -416,6 +419,9 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
     // Check if abstract (has ABC or abstractmethod decorators)
     let is_abstract = is_abstract_class(node, source);
 
+    // Extract decorators as annotations (e.g., @dataclass, @singleton)
+    let annotations = extract_decorators(node, source);
+
     Some(ClassDef {
         qualified_name: String::new(), // Will be built by processor
         simple_name,
@@ -427,6 +433,7 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         fields,
         is_abstract,
         docstring,
+        annotations,
     })
 }
 

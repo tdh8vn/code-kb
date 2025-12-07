@@ -194,6 +194,9 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
     // Traits are abstract by definition
     let is_abstract = node.kind() == "trait_item";
 
+    // Extract attributes as annotations (e.g., #[derive(Debug)], #[serde(rename_all = "camelCase")])
+    let annotations = extract_attributes(&node, source);
+
     Some(ClassDef {
         qualified_name: String::new(),
         simple_name,
@@ -205,7 +208,61 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         fields,
         is_abstract,
         docstring,
+        annotations,
     })
+}
+
+/// Extract attributes from a struct/enum/trait definition.
+///
+/// Example:
+/// - `#[derive(Debug, Clone)]` -> ["derive"]
+/// - `#[serde(rename_all = "camelCase")]` -> ["serde"]
+fn extract_attributes(node: &Node, source: &[u8]) -> Vec<String> {
+    let mut attributes = Vec::new();
+
+    // Look for attribute_item siblings before the declaration
+    if let Some(parent) = node.parent() {
+        let mut cursor = parent.walk();
+        let children: Vec<_> = parent.children(&mut cursor).collect();
+
+        for child in &children {
+            if child.kind() == "attribute_item" {
+                if let Some(name) = extract_attribute_name(child, source) {
+                    if !attributes.contains(&name) {
+                        attributes.push(name);
+                    }
+                }
+            }
+        }
+    }
+
+    attributes
+}
+
+/// Extract the name from an attribute node.
+fn extract_attribute_name(attr_node: &Node, source: &[u8]) -> Option<String> {
+    // Find the attribute content (identifier or path)
+    for child in attr_node.named_children(&mut attr_node.walk()) {
+        if child.kind() == "attribute" {
+            // Get the attribute path/name
+            for grandchild in child.named_children(&mut child.walk()) {
+                match grandchild.kind() {
+                    "identifier" => {
+                        return ast_utils::node_text(grandchild, source).map(|s| s.to_string());
+                    }
+                    "scoped_identifier" | "crate" => {
+                        // For paths like serde::Serialize, get the first part
+                        if let Some(text) = ast_utils::node_text(grandchild, source) {
+                            let parts: Vec<&str> = text.split("::").collect();
+                            return Some(parts.first().unwrap_or(&text).to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Extract trait implementations from impl blocks.

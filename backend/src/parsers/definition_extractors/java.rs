@@ -56,9 +56,21 @@ fn traverse_functions(
     cursor: &mut tree_sitter::TreeCursor,
     functions: &mut Vec<FunctionDef>,
 ) {
+    // In Java, only extract functions that are NOT inside a class/interface/enum.
+    // Since Java requires all methods to be inside classes, this effectively means
+    // we only extract static methods at the top level (rare in standard Java).
+    //
+    // Methods inside classes are handled by extract_methods() and become Method nodes.
     if is_function_node(&node) {
-        if let Some(func_def) = extract_function_def(node, source, file_path) {
-            functions.push(func_def);
+        // Check if this is inside a class body - if so, it's a method, not a function
+        let is_inside_class = node.parent().map_or(false, |p| {
+            matches!(p.kind(), "class_body" | "interface_body" | "enum_body" | "enum_body_declarations")
+        });
+
+        if !is_inside_class {
+            if let Some(func_def) = extract_function_def(node, source, file_path) {
+                functions.push(func_def);
+            }
         }
     }
 
@@ -135,16 +147,54 @@ fn traverse_classes(
     cursor: &mut tree_sitter::TreeCursor,
     classes: &mut Vec<ClassDef>,
 ) {
+    traverse_classes_with_scope(node, source, file_path, cursor, classes, &Vec::new());
+}
+
+/// Recursively traverse AST with scope tracking for nested classes.
+fn traverse_classes_with_scope(
+    node: Node,
+    source: &[u8],
+    file_path: &PathBuf,
+    cursor: &mut tree_sitter::TreeCursor,
+    classes: &mut Vec<ClassDef>,
+    parent_scope: &Vec<String>,
+) {
     if is_class_node(&node) {
-        if let Some(class_def) = extract_class_def(node, source, file_path) {
+        if let Some(mut class_def) = extract_class_def(node, source, file_path) {
+            // Build qualified name with parent scope for nested classes
+            if !parent_scope.is_empty() {
+                class_def.qualified_name = parent_scope.join(".");
+            }
             classes.push(class_def);
+        }
+
+        // Build new scope for nested classes
+        if let Some(name_node) = node.child_by_field_name("name") {
+            if let Some(class_name) = ast_utils::node_text(name_node, source) {
+                let mut new_scope = parent_scope.clone();
+                new_scope.push(class_name.to_string());
+
+                // Recurse into class body to find nested classes
+                if cursor.goto_first_child() {
+                    loop {
+                        let child = cursor.node();
+                        traverse_classes_with_scope(child, source, file_path, cursor, classes, &new_scope);
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                    cursor.goto_parent();
+                }
+                return; // Already recursed
+            }
         }
     }
 
+    // Recurse into children
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
-            traverse_classes(child, source, file_path, cursor, classes);
+            traverse_classes_with_scope(child, source, file_path, cursor, classes, parent_scope);
 
             if !cursor.goto_next_sibling() {
                 break;
@@ -178,6 +228,9 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
     // Check if abstract
     let is_abstract = is_abstract_class(&node, source);
 
+    // Extract annotations (e.g., @Repository, @Service, @Entity)
+    let annotations = extract_annotations(node, source);
+
     Some(ClassDef {
         qualified_name: String::new(),
         simple_name,
@@ -189,7 +242,102 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         fields,
         is_abstract,
         docstring,
+        annotations,
     })
+}
+
+/// Extract annotations from a class/interface/enum declaration.
+///
+/// Example:
+/// - `@Repository public class ProductDao` -> ["Repository"]
+/// - `@Service @Transactional public class UserService` -> ["Service", "Transactional"]
+/// - `@Entity @Table(name="users") public class User` -> ["Entity", "Table"]
+fn extract_annotations(node: Node, source: &[u8]) -> Vec<String> {
+    let mut annotations = Vec::new();
+
+    // In Java AST, annotations are in the "modifiers" child node (not a named field)
+    // They can be "marker_annotation" (@Name) or "annotation" (@Name(args))
+    for child in node.children(&mut node.walk()) {
+        if child.kind() == "modifiers" {
+            // Found the modifiers node, now iterate its children for annotations
+            for mod_child in child.children(&mut child.walk()) {
+                match mod_child.kind() {
+                    "marker_annotation" | "annotation" => {
+                        if let Some(name) = extract_annotation_name(&mod_child, source) {
+                            annotations.push(name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    annotations
+}
+
+/// Extract the name from an annotation node.
+///
+/// Handles:
+/// - Marker annotations: `@Repository` -> "Repository"
+/// - Single-element annotations: `@Table("users")` -> "Table"
+/// - Normal annotations: `@Column(name="id", nullable=false)` -> "Column"
+fn extract_annotation_name(annotation_node: &Node, source: &[u8]) -> Option<String> {
+    // Use children() to get all children including the identifier
+    for child in annotation_node.children(&mut annotation_node.walk()) {
+        match child.kind() {
+            "identifier" => {
+                return ast_utils::node_text(child, source).map(|s| s.to_string());
+            }
+            "scoped_identifier" => {
+                // For fully qualified annotations like @javax.persistence.Entity
+                // Return just the simple name (last part)
+                if let Some(text) = ast_utils::node_text(child, source) {
+                    let parts: Vec<&str> = text.split('.').collect();
+                    return Some(parts.last().unwrap_or(&text).to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Fallback: try to parse the "@Name" part from full text
+    if let Some(text) = ast_utils::node_text(*annotation_node, source) {
+        // Remove @ and any arguments
+        let name = text.trim_start_matches('@');
+        if let Some(paren_idx) = name.find('(') {
+            return Some(name[..paren_idx].to_string());
+        }
+        return Some(name.to_string());
+    }
+
+    None
+}
+
+/// Extract the actual type name from a node that may wrap a type.
+///
+/// Handles nodes like "superclass" which contain the extends keyword and actual type,
+/// or nodes that are directly type identifiers.
+fn extract_type_from_node(node: &Node, source: &[u8]) -> Option<String> {
+    // Check if this node is directly a type
+    match node.kind() {
+        "type_identifier" | "generic_type" | "scoped_type_identifier" => {
+            return ast_utils::node_text(*node, source).map(|s| s.to_string());
+        }
+        _ => {}
+    }
+
+    // Search children for the actual type node
+    for child in node.named_children(&mut node.walk()) {
+        match child.kind() {
+            "type_identifier" | "generic_type" | "scoped_type_identifier" => {
+                return ast_utils::node_text(child, source).map(|s| s.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    None
 }
 
 /// Extract base classes from extends/implements clauses.
@@ -197,41 +345,83 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
 /// Example:
 /// - `class Dog extends Animal` -> ["Animal"]
 /// - `class Task implements Runnable, Serializable` -> ["Runnable", "Serializable"]
+/// - `class Task implements Comparable<Task>` -> ["Comparable<Task>"]
+/// - `interface Repo extends JpaRepository<User, Long>` -> ["JpaRepository<User, Long>"]
 fn extract_base_classes(node: Node, source: &[u8]) -> Vec<String> {
     let mut bases = Vec::new();
 
-    // Extract superclass (extends clause)
+    // Extract superclass (extends clause for classes)
+    // The superclass field contains a "superclass" node which wraps the type
+    // We need to extract the actual type identifier from inside it
     if let Some(superclass_node) = node.child_by_field_name("superclass") {
-        if let Some(super_name) = ast_utils::node_text(superclass_node, source) {
-            bases.push(super_name.to_string());
+        // Try to find the actual type inside the superclass node
+        // It could be type_identifier, generic_type, or scoped_type_identifier
+        let type_name = extract_type_from_node(&superclass_node, source);
+        if let Some(name) = type_name {
+            bases.push(name);
         }
     }
 
-    // Extract interfaces (implements clause)
+    // Extract interfaces (implements clause for classes)
     if let Some(interfaces_node) = node.child_by_field_name("interfaces") {
-        for child in interfaces_node.named_children(&mut interfaces_node.walk()) {
-            if child.kind() == "type_identifier" {
-                if let Some(interface_name) = ast_utils::node_text(child, source) {
-                    bases.push(interface_name.to_string());
-                }
-            }
-        }
+        extract_type_list(&interfaces_node, source, &mut bases);
     }
 
-    // For interfaces, extract super interfaces (extends clause for interfaces)
+    // For interfaces, extract super interfaces (extends clause)
+    // In tree-sitter Java, interface extends uses "extends_interfaces" node
     if node.kind() == "interface_declaration" {
-        if let Some(extends_node) = node.child_by_field_name("extends") {
-            for child in extends_node.named_children(&mut extends_node.walk()) {
-                if child.kind() == "type_identifier" {
-                    if let Some(super_interface) = ast_utils::node_text(child, source) {
-                        bases.push(super_interface.to_string());
-                    }
-                }
+        for child in node.children(&mut node.walk()) {
+            // extends_interfaces contains the extends keyword and type_list
+            if child.kind() == "extends_interfaces" {
+                extract_type_list(&child, source, &mut bases);
             }
         }
     }
 
     bases
+}
+
+/// Extract type names from a type list or super_interfaces node.
+///
+/// Handles:
+/// - Simple types: `Runnable` -> "Runnable"
+/// - Generic types: `Comparable<T>` -> "Comparable<T>"
+/// - Fully qualified: `java.io.Serializable` -> "java.io.Serializable"
+/// - Type lists: `type_list` containing multiple types
+/// - Super interfaces: `super_interfaces` containing `type_list`
+fn extract_type_list(list_node: &Node, source: &[u8], bases: &mut Vec<String>) {
+    for child in list_node.named_children(&mut list_node.walk()) {
+        match child.kind() {
+            // The type_list node contains the actual types - recurse into it
+            "type_list" => {
+                extract_type_list(&child, source, bases);
+            }
+            // Simple type identifier
+            "type_identifier" => {
+                if let Some(name) = ast_utils::node_text(child, source) {
+                    bases.push(name.to_string());
+                }
+            }
+            // Generic type like Comparable<T> or JpaRepository<User, Long>
+            "generic_type" => {
+                if let Some(name) = ast_utils::node_text(child, source) {
+                    bases.push(name.to_string());
+                }
+            }
+            // Scoped type like java.io.Serializable
+            "scoped_type_identifier" => {
+                if let Some(name) = ast_utils::node_text(child, source) {
+                    bases.push(name.to_string());
+                }
+            }
+            _ => {
+                // Fallback: try to get text of any other type
+                if let Some(name) = ast_utils::node_text(child, source) {
+                    bases.push(name.to_string());
+                }
+            }
+        }
+    }
 }
 
 /// Extract class fields (member variables).

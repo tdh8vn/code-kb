@@ -5,12 +5,17 @@
 //! - **Folders**: Regular directories without package indicators
 //! - **Files**: Individual files
 //!
+//! The `IngestingStructureProcessor` wraps this and actually creates the nodes
+//! and CONTAINS_* relationships in FalkorDB.
+//!
 //! Reference: `refer_python_source/codebase_rag/parsers/structure_processor.py`
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::parsers::error::ParserResult;
+use crate::parsers::factory::SharedIngestor;
 use crate::parsers::processor_traits::{ProcessingResult, StructureProcessor as StructureProcessorTrait};
 
 /// Default ignore patterns for directories
@@ -360,6 +365,260 @@ impl StructureProcessorTrait for StructureProcessor {
 
         Ok(ProcessingResult::new())
     }
+}
+
+// ============================================================================
+// IngestingStructureProcessor - Actually creates nodes in FalkorDB
+// ============================================================================
+
+/// Structure processor that ingests nodes to FalkorDB.
+///
+/// This wraps StructureProcessor and actually creates Package, Folder, File nodes
+/// and CONTAINS_PACKAGE, CONTAINS_FOLDER, CONTAINS_FILE relationships.
+pub struct IngestingStructureProcessor {
+    inner: StructureProcessor,
+    ingestor: SharedIngestor,
+}
+
+impl IngestingStructureProcessor {
+    /// Create a new IngestingStructureProcessor
+    pub fn new(repo_path: PathBuf, project_name: String, ingestor: SharedIngestor) -> Self {
+        Self {
+            inner: StructureProcessor::new(repo_path, project_name),
+            ingestor,
+        }
+    }
+
+    /// Add custom ignore patterns
+    pub fn add_ignore_patterns(&mut self, patterns: Vec<String>) {
+        self.inner.add_ignore_patterns(patterns);
+    }
+
+    /// Get the inner processor for structural_elements access
+    pub fn inner(&self) -> &StructureProcessor {
+        &self.inner
+    }
+
+    /// Get mutable access to the inner processor
+    pub fn inner_mut(&mut self) -> &mut StructureProcessor {
+        &mut self.inner
+    }
+
+    /// Convert ContainerType to qualified name string for graph
+    fn container_to_qn(&self, container: &ContainerType) -> String {
+        match container {
+            ContainerType::Project(name) => name.clone(),
+            ContainerType::Package(qn) => qn.clone(),
+            ContainerType::Folder(path) => {
+                // Create a qualified name for folders: project_name.folder1.folder2
+                let mut parts = vec![self.inner.project_name.clone()];
+                parts.extend(
+                    path.components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                );
+                parts.join(".")
+            }
+        }
+    }
+
+    /// Create a Package node in the graph
+    fn ingest_package(&self, pkg: &PackageNode) {
+        let mut props = HashMap::new();
+        props.insert("qualified_name".to_string(), pkg.qualified_name.clone());
+        props.insert("name".to_string(), pkg.name.clone());
+        props.insert("path".to_string(), pkg.path.display().to_string());
+        props.insert("indexed_at".to_string(), chrono::Utc::now().timestamp().to_string());
+
+        self.ingestor.add_node("Package", props);
+    }
+
+    /// Create a Folder node in the graph
+    fn ingest_folder(&self, folder: &FolderNode) {
+        let qn = {
+            let mut parts = vec![self.inner.project_name.clone()];
+            parts.extend(
+                folder.path.components()
+                    .map(|c| c.as_os_str().to_string_lossy().to_string())
+            );
+            parts.join(".")
+        };
+
+        let mut props = HashMap::new();
+        props.insert("qualified_name".to_string(), qn);
+        props.insert("name".to_string(), folder.name.clone());
+        props.insert("path".to_string(), folder.path.display().to_string());
+        props.insert("indexed_at".to_string(), chrono::Utc::now().timestamp().to_string());
+
+        self.ingestor.add_node("Folder", props);
+    }
+
+    /// Create a File node in the graph
+    fn ingest_file(&self, file: &FileNode) {
+        let qn = {
+            let mut parts = vec![self.inner.project_name.clone()];
+            parts.extend(
+                file.path.components()
+                    .map(|c| c.as_os_str().to_string_lossy().to_string())
+            );
+            parts.join(".")
+        };
+
+        let mut props = HashMap::new();
+        props.insert("qualified_name".to_string(), qn);
+        props.insert("name".to_string(), file.name.clone());
+        props.insert("path".to_string(), file.path.display().to_string());
+        props.insert("extension".to_string(), file.extension.clone());
+        props.insert("indexed_at".to_string(), chrono::Utc::now().timestamp().to_string());
+
+        self.ingestor.add_node("File", props);
+    }
+
+    /// Create a CONTAINS_* relationship
+    fn ingest_relationship(&self, rel: &ContainsRelationship) {
+        let parent_qn = self.container_to_qn(&rel.parent);
+        let child_qn = match &rel.child {
+            ContainerType::Project(name) => name.clone(),
+            ContainerType::Package(qn) => qn.clone(),
+            ContainerType::Folder(path) => {
+                let mut parts = vec![self.inner.project_name.clone()];
+                parts.extend(
+                    path.components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                );
+                parts.join(".")
+            }
+        };
+
+        // Determine relationship type
+        let rel_type = match rel.relationship_type {
+            RelationshipType::ContainsPackage => "CONTAINS_PACKAGE",
+            RelationshipType::ContainsFolder => "CONTAINS_FOLDER",
+            RelationshipType::ContainsFile => "CONTAINS_FILE",
+        };
+
+        // Pass just the qualified names - ingestor will match by qualified_name property
+        self.ingestor.add_relationship(&parent_qn, rel_type, &child_qn);
+    }
+
+    /// Get the node type for a parent container
+    fn get_parent_type(&self, container: &ContainerType) -> &str {
+        match container {
+            ContainerType::Project(_) => "Project",
+            ContainerType::Package(_) => "Package",
+            ContainerType::Folder(_) => "Folder",
+        }
+    }
+}
+
+impl StructureProcessorTrait for IngestingStructureProcessor {
+    /// Process project structure and create hierarchy nodes in FalkorDB.
+    fn process_structure(&self, repo_path: &Path) -> ParserResult<ProcessingResult> {
+        // Create a mutable processor to call identify_structure
+        let mut processor = StructureProcessor::new(
+            repo_path.to_path_buf(),
+            self.inner.project_name.clone(),
+        );
+
+        // Identify structure
+        let result = processor.identify_structure();
+
+        // Ingest packages
+        for pkg in &result.packages {
+            self.ingest_package(pkg);
+        }
+
+        // Ingest folders
+        for folder in &result.folders {
+            self.ingest_folder(folder);
+        }
+
+        // Ingest package relationships (CONTAINS_PACKAGE)
+        for rel in &result.package_relationships {
+            self.ingest_relationship(rel);
+        }
+
+        // Ingest folder relationships (CONTAINS_FOLDER)
+        for rel in &result.folder_relationships {
+            self.ingest_relationship(rel);
+        }
+
+        // Return counts
+        let packages_count = result.packages.len();
+        let folders_count = result.folders.len();
+        let relationships_count = result.package_relationships.len() + result.folder_relationships.len();
+
+        let mut processing_result = ProcessingResult::with_structure(packages_count, folders_count, 0);
+        processing_result.relationships_count = relationships_count;
+
+        log::info!(
+            "Structure ingested: {} packages, {} folders, {} relationships",
+            packages_count, folders_count, relationships_count
+        );
+
+        Ok(processing_result)
+    }
+
+    /// Process a single folder.
+    fn process_folder(&self, folder_path: &Path) -> ParserResult<ProcessingResult> {
+        self.inner.process_folder(folder_path)
+    }
+}
+
+/// Process files and create File nodes with CONTAINS_FILE relationships.
+///
+/// This should be called after structure identification to process individual files.
+pub fn process_and_ingest_files(
+    ingestor: &SharedIngestor,
+    processor: &mut StructureProcessor,
+    files: &[PathBuf],
+    project_name: &str,
+) -> (usize, usize) {
+    let mut files_count = 0;
+    let mut relationships_count = 0;
+
+    for file_path in files {
+        if let Some((file_node, rel)) = processor.process_file(file_path) {
+            // Create File node
+            let qn = {
+                let mut parts = vec![project_name.to_string()];
+                parts.extend(
+                    file_node.path.components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                );
+                parts.join(".")
+            };
+
+            let mut props = HashMap::new();
+            props.insert("qualified_name".to_string(), qn.clone());
+            props.insert("name".to_string(), file_node.name.clone());
+            props.insert("path".to_string(), file_node.path.display().to_string());
+            props.insert("extension".to_string(), file_node.extension.clone());
+            props.insert("indexed_at".to_string(), chrono::Utc::now().timestamp().to_string());
+
+            ingestor.add_node("File", props);
+            files_count += 1;
+
+            // Create CONTAINS_FILE relationship
+            let parent_qn = match &rel.parent {
+                ContainerType::Project(name) => name.clone(),
+                ContainerType::Package(qn) => qn.clone(),
+                ContainerType::Folder(path) => {
+                    let mut parts = vec![project_name.to_string()];
+                    parts.extend(
+                        path.components()
+                            .map(|c| c.as_os_str().to_string_lossy().to_string())
+                    );
+                    parts.join(".")
+                }
+            };
+
+            // Pass just the qualified names - ingestor will match by qualified_name property
+            ingestor.add_relationship(&parent_qn, "CONTAINS_FILE", &qn);
+            relationships_count += 1;
+        }
+    }
+
+    (files_count, relationships_count)
 }
 
 #[cfg(test)]
