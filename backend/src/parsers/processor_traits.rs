@@ -117,11 +117,35 @@ pub trait DefinitionProcessor: Send + Sync {
 
     /// Extract class definitions from an AST.
     fn extract_classes(&self, root: Node, source: &[u8], language: Language) -> Vec<ClassDef>;
+
+    /// Resolve external packages after all files have been processed.
+    ///
+    /// Creates ExternalPackage nodes for types that were referenced in
+    /// USES_TYPE, DEPENDS_ON, or INHERITS relationships but are not
+    /// defined in the codebase.
+    ///
+    /// Returns the number of external packages created.
+    fn resolve_external_packages(&self) -> usize;
+
+    /// Flush pending type relationships after all files have been processed.
+    ///
+    /// This creates all USES_TYPE and DEPENDS_ON relationships that were
+    /// collected during `process_file` calls. The relationships are deferred
+    /// to ensure SimpleNameLookup is fully populated, enabling proper
+    /// type resolution from simple names to fully qualified names.
+    ///
+    /// # Returns
+    ///
+    /// The number of relationships created.
+    fn flush_type_relationships(&self) -> usize;
 }
 
 /// Trait for import processors that resolve module dependencies.
 pub trait ImportProcessor: Send + Sync {
     /// Process import statements in a file.
+    ///
+    /// This method extracts imports, registers them in the ImportRegistry,
+    /// and creates IMPORTS/DEPENDS_ON_EXTERNAL relationships in the graph.
     fn process_imports(
         &self,
         file_path: &Path,
@@ -129,6 +153,23 @@ pub trait ImportProcessor: Send + Sync {
         source: &[u8],
         language: Language,
     ) -> ParserResult<ProcessingResult>;
+
+    /// Extract and register imports WITHOUT creating graph relationships.
+    ///
+    /// This is used in Pass 1.5 to populate the ImportRegistry before
+    /// DefinitionProcessor runs in Pass 2. This allows DefinitionProcessor
+    /// to resolve type names to fully qualified names when creating
+    /// USES_TYPE and DEPENDS_ON relationships.
+    ///
+    /// The actual IMPORTS relationships are created later in Pass 3
+    /// via `process_imports`.
+    fn extract_and_register_imports(
+        &self,
+        file_path: &Path,
+        tree: &tree_sitter::Tree,
+        source: &[u8],
+        language: Language,
+    ) -> ParserResult<()>;
 
     /// Resolve an import path to a qualified name.
     fn resolve_import(&self, import_path: &str, file_path: &Path) -> Option<String>;
@@ -196,6 +237,8 @@ pub struct ClassDef {
     pub fields: Vec<Field>,
     pub is_abstract: bool,
     pub docstring: Option<String>,
+    /// Annotations on the class (e.g., @Repository, @Service, @Entity)
+    pub annotations: Vec<String>,
 }
 
 /// Function parameter metadata.

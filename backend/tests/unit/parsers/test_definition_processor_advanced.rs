@@ -17,6 +17,7 @@ use code_graph_rag::parsers::{
     definition_processor::DefinitionProcessorImpl,
     factory::{GraphIngestor, SharedFunctionRegistry},
     function_registry::FunctionRegistryTrie,
+    import_processor::{ImportRegistry, SharedImportRegistry},
     language_config::Language,
     parser_pool::ParserPool,
     processor_traits::DefinitionProcessor,
@@ -82,6 +83,7 @@ fn create_test_processor(
     let function_registry = Arc::new(RwLock::new(FunctionRegistryTrie::new()));
     let simple_name_lookup = Arc::new(RwLock::new(HashMap::new()));
     let module_qn_to_file_path = Arc::new(RwLock::new(HashMap::new()));
+    let import_registry: SharedImportRegistry = Arc::new(RwLock::new(ImportRegistry::new()));
 
     let processor = DefinitionProcessorImpl::new(
         ingestor.clone(),
@@ -90,6 +92,7 @@ fn create_test_processor(
         function_registry.clone(),
         simple_name_lookup.clone(),
         module_qn_to_file_path.clone(),
+        import_registry,
     );
 
     (
@@ -560,9 +563,16 @@ fn test_java_package_structure() {
         .unwrap();
 
     // Verify module QN follows Java package convention
+    // Java module QN should NOT include filename (User.java)
+    // Module = package path, Class = module + classname
     let mapping = module_mapping.read().unwrap();
-    let module_qn = "test_project.src.com.example.User";
-    assert!(mapping.contains_key(module_qn));
+    let module_qn = "test_project.src.com.example"; // NOT "...example.User"
+    assert!(
+        mapping.contains_key(module_qn),
+        "Java module QN should be package path without filename. Expected: {}, Got keys: {:?}",
+        module_qn,
+        mapping.keys().collect::<Vec<_>>()
+    );
 }
 
 #[test]

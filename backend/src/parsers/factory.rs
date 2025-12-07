@@ -45,6 +45,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use super::ast_cache::SharedAstCache;
+use super::import_processor::{ImportRegistry, SharedImportRegistry};
 use super::processor_traits::*;
 
 /// Shared reference to graph ingestor.
@@ -88,6 +89,7 @@ pub struct ProcessorFactory {
     function_registry: SharedFunctionRegistry,
     simple_name_lookup: Arc<RwLock<HashMap<String, Vec<String>>>>,
     module_qn_to_file_path: Arc<RwLock<HashMap<String, PathBuf>>>,
+    shared_import_registry: SharedImportRegistry,
 
     // Lazily initialized processors
     structure_processor: RwLock<Option<Arc<dyn StructureProcessor + Send + Sync>>>,
@@ -120,6 +122,7 @@ impl ProcessorFactory {
             function_registry: Arc::new(RwLock::new(super::function_registry::FunctionRegistryTrie::new())),
             simple_name_lookup: Arc::new(RwLock::new(HashMap::new())),
             module_qn_to_file_path: Arc::new(RwLock::new(HashMap::new())),
+            shared_import_registry: Arc::new(RwLock::new(ImportRegistry::new())),
             structure_processor: RwLock::new(None),
             definition_processor: RwLock::new(None),
             import_processor: RwLock::new(None),
@@ -163,6 +166,11 @@ impl ProcessorFactory {
         Arc::clone(&self.ingestor)
     }
 
+    /// Get the shared import registry.
+    pub fn import_registry(&self) -> SharedImportRegistry {
+        Arc::clone(&self.shared_import_registry)
+    }
+
     // ========================================================================
     // Processor Accessors (Lazy Initialization)
     // ========================================================================
@@ -173,16 +181,18 @@ impl ProcessorFactory {
 
     /// Get or create the structure processor.
     ///
-    /// Creates project hierarchy (folders, packages, modules).
+    /// Creates project hierarchy (folders, packages, modules) and ingests them to FalkorDB.
+    /// Now uses IngestingStructureProcessor which actually creates nodes and relationships.
     /// Implemented in task P2-011.
     pub fn structure_processor(&self) -> Arc<dyn StructureProcessor + Send + Sync> {
         let mut guard = self.structure_processor.write().unwrap();
         if guard.is_none() {
-            use crate::parsers::structure_processor::StructureProcessor as StructureProcessorImpl;
+            use crate::parsers::structure_processor::IngestingStructureProcessor;
 
-            *guard = Some(Arc::new(StructureProcessorImpl::new(
+            *guard = Some(Arc::new(IngestingStructureProcessor::new(
                 self.repo_path.clone(),
                 self.project_name.clone(),
+                Arc::clone(&self.ingestor),
             )));
         }
         Arc::clone(guard.as_ref().unwrap())
@@ -204,6 +214,7 @@ impl ProcessorFactory {
                 Arc::clone(&self.function_registry),
                 Arc::clone(&self.simple_name_lookup),
                 Arc::clone(&self.module_qn_to_file_path),
+                Arc::clone(&self.shared_import_registry),
             )));
         }
         Arc::clone(guard.as_ref().unwrap())
@@ -218,10 +229,11 @@ impl ProcessorFactory {
         if guard.is_none() {
             use crate::parsers::import_processor::ImportProcessorImpl;
 
-            *guard = Some(Arc::new(ImportProcessorImpl::new(
+            *guard = Some(Arc::new(ImportProcessorImpl::with_registry(
                 Arc::clone(&self.ingestor),
                 self.repo_path.clone(),
                 self.project_name.clone(),
+                Arc::clone(&self.shared_import_registry),
             )));
         }
         Arc::clone(guard.as_ref().unwrap())

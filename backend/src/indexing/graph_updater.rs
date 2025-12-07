@@ -5,25 +5,31 @@
 //!
 //! # Architecture
 //!
-//! GraphUpdater orchestrates a 4-pass algorithm:
+//! GraphUpdater orchestrates a 5-pass algorithm:
 //!
 //! 1. **Pass 1: Structure Identification**
 //!    - Walks directory tree
 //!    - Creates Project, Package, Folder, File nodes
-//!    - Creates CONTAINS_* relationships
+//!    - Creates CONTAINS_PACKAGE, CONTAINS_FOLDER relationships
 //!
 //! 2. **Pass 2: Definition Extraction & AST Caching**
 //!    - Parses each source file with Tree-sitter
 //!    - Extracts functions, classes, methods
-//!    - Caches ASTs for use in Pass 3
+//!    - Creates Module nodes, DEFINES, DEFINES_METHOD, INHERITS relationships
+//!    - Caches ASTs for use in Pass 3/4
 //!    - Populates FunctionRegistryTrie
 //!
-//! 3. **Pass 3: Call Resolution**
+//! 3. **Pass 3: Import Resolution**
+//!    - Uses cached ASTs from Pass 2
+//!    - Resolves import statements
+//!    - Creates IMPORTS and DEPENDS_ON_EXTERNAL relationships
+//!
+//! 4. **Pass 4: Call Resolution**
 //!    - Uses cached ASTs from Pass 2
 //!    - Resolves function/method calls
 //!    - Creates CALLS relationships
 //!
-//! 4. **Flush & Finalize**
+//! 5. **Flush & Finalize**
 //!    - Flushes all buffered data to FalkorDB
 //!    - Reports statistics
 //!
@@ -369,6 +375,20 @@ impl GraphUpdater {
             stats.structure_time_ms
         );
 
+        // Pass 1.5: Pre-extract imports (for type resolution in Pass 2)
+        // This populates the SharedImportRegistry BEFORE definition extraction,
+        // allowing DefinitionProcessor to resolve type names to FQNs when creating
+        // USES_TYPE and DEPENDS_ON relationships.
+        info!("--- Pass 1.5: Pre-extract Imports ---");
+        let pass1_5_start = Instant::now();
+        let preextract_result = self.pass1_5_preextract_imports()?;
+        let pass1_5_time_ms = pass1_5_start.elapsed().as_millis() as u64;
+        info!(
+            "Pass 1.5 complete: {} files processed for imports in {}ms",
+            preextract_result.files_processed,
+            pass1_5_time_ms
+        );
+
         // Pass 2: Definition extraction with AST caching
         info!("--- Pass 2: Definition Extraction ---");
         let pass2_start = Instant::now();
@@ -383,17 +403,52 @@ impl GraphUpdater {
             stats.definitions_time_ms
         );
 
-        // Pass 3: Call resolution (using cached ASTs)
-        if self.config.process_calls {
-            info!("--- Pass 3: Call Resolution ---");
-            let pass3_start = Instant::now();
-            let call_result = self.pass3_calls()?;
-            stats.calls_time_ms = pass3_start.elapsed().as_millis() as u64;
-            stats.relationships_count = call_result.relationships_count;
+        // Pass 2.5: Flush pending type relationships
+        // Now that SimpleNameLookup is fully populated, we can resolve type names
+        // to FQNs and create USES_TYPE/DEPENDS_ON relationships correctly.
+        let definition_processor = self.factory.definition_processor();
+        let type_relationships_count = definition_processor.flush_type_relationships();
+        if type_relationships_count > 0 {
             info!(
-                "Pass 3 complete: {} call relationships in {}ms",
+                "Created {} USES_TYPE/DEPENDS_ON relationships with resolved types",
+                type_relationships_count
+            );
+        }
+
+        // Post-Pass 2: Resolve external packages
+        // Create ExternalPackage nodes for types referenced in USES_TYPE, DEPENDS_ON, INHERITS
+        // that are not defined in the codebase (e.g., SessionFactory, List, etc.)
+        let external_packages_count = definition_processor.resolve_external_packages();
+        if external_packages_count > 0 {
+            info!(
+                "Created {} ExternalPackage nodes for referenced external types",
+                external_packages_count
+            );
+        }
+
+        // Pass 3: Import resolution (creates IMPORTS and DEPENDS_ON_EXTERNAL edges)
+        info!("--- Pass 3: Import Resolution ---");
+        let pass3_start = Instant::now();
+        let import_result = self.pass3_imports()?;
+        let imports_time_ms = pass3_start.elapsed().as_millis() as u64;
+        info!(
+            "Pass 3 complete: {} import relationships in {}ms",
+            import_result.relationships_count, imports_time_ms
+        );
+
+        // Pass 4: Call resolution (using cached ASTs)
+        if self.config.process_calls {
+            info!("--- Pass 4: Call Resolution ---");
+            let pass4_start = Instant::now();
+            let call_result = self.pass4_calls()?;
+            stats.calls_time_ms = pass4_start.elapsed().as_millis() as u64;
+            stats.relationships_count = call_result.relationships_count + import_result.relationships_count;
+            info!(
+                "Pass 4 complete: {} call relationships in {}ms",
                 call_result.relationships_count, stats.calls_time_ms
             );
+        } else {
+            stats.relationships_count = import_result.relationships_count;
         }
 
         // Flush all buffered data
@@ -462,6 +517,66 @@ impl GraphUpdater {
                 Err(IndexingError::query_error(format!("Structure processing failed: {}", e)))
             }
         }
+    }
+
+    // ========================================================================
+    // Pass 1.5: Pre-extract Imports
+    // ========================================================================
+
+    /// Pass 1.5: Pre-extract imports for type resolution.
+    ///
+    /// This pass populates the SharedImportRegistry BEFORE definition extraction.
+    /// This allows DefinitionProcessor to resolve type names (e.g., "Cart", "cartDao")
+    /// to fully qualified names (e.g., "com.example.models.Cart") when creating
+    /// USES_TYPE and DEPENDS_ON relationships.
+    ///
+    /// Note: This does NOT create IMPORTS relationships - that's still done in Pass 3.
+    fn pass1_5_preextract_imports(&mut self) -> IndexingResult<PreextractResult> {
+        let source_files = self.collect_source_files();
+        let total_files = source_files.len();
+        let mut files_processed = 0;
+
+        let processor = self.factory.import_processor();
+
+        for file_path in &source_files {
+            // Read file
+            let source = match std::fs::read(file_path) {
+                Ok(s) => s,
+                Err(e) => {
+                    warn!("Failed to read file for import pre-extraction {:?}: {}", file_path, e);
+                    continue;
+                }
+            };
+
+            // Detect language
+            let language = match Language::from_path(file_path) {
+                Some(lang) => lang,
+                None => continue,
+            };
+
+            // Parse with Tree-sitter
+            let tree = match self.parser_pool.parse(language, &source) {
+                Ok(t) => t,
+                Err(e) => {
+                    warn!("Parse failed for import pre-extraction {:?}: {}", file_path, e);
+                    continue;
+                }
+            };
+
+            // Extract and register imports (no relationships created)
+            match processor.extract_and_register_imports(file_path, &tree, &source, language) {
+                Ok(()) => {
+                    files_processed += 1;
+                }
+                Err(e) => {
+                    warn!("Import pre-extraction failed for {:?}: {}", file_path, e);
+                    self.warnings.push(format!("Import pre-extraction failed for {:?}: {}", file_path, e));
+                }
+            }
+        }
+
+        debug!("Pre-extracted imports from {} of {} files", files_processed, total_files);
+        Ok(PreextractResult { files_processed })
     }
 
     // ========================================================================
@@ -635,11 +750,47 @@ impl GraphUpdater {
     }
 
     // ========================================================================
-    // Pass 3: Call Resolution
+    // Pass 3: Import Resolution
     // ========================================================================
 
-    /// Pass 3: Resolve function calls using cached ASTs.
-    fn pass3_calls(&mut self) -> IndexingResult<CallResult> {
+    /// Pass 3: Resolve imports and create IMPORTS/DEPENDS_ON_EXTERNAL relationships.
+    fn pass3_imports(&mut self) -> IndexingResult<ImportResult> {
+        let mut relationships_count = 0;
+
+        // Get all cached files
+        let cached_files = self.collect_source_files();
+
+        let processor = self.factory.import_processor();
+
+        for file_path in &cached_files {
+            // Get cached AST
+            if let Some((tree, language, source)) = self.ast_cache.get_tree_and_source(file_path) {
+                match processor.process_imports(file_path, &tree, &source, language) {
+                    Ok(result) => {
+                        relationships_count += result.relationships_count;
+
+                        // Collect warnings
+                        for warning in &result.warnings {
+                            self.warnings.push(warning.clone());
+                        }
+                    }
+                    Err(e) => {
+                        warn!("Import processing failed for {:?}: {}", file_path, e);
+                        self.warnings.push(format!("Import processing failed for {:?}: {}", file_path, e));
+                    }
+                }
+            }
+        }
+
+        Ok(ImportResult { relationships_count })
+    }
+
+    // ========================================================================
+    // Pass 4: Call Resolution
+    // ========================================================================
+
+    /// Pass 4: Resolve function calls using cached ASTs.
+    fn pass4_calls(&mut self) -> IndexingResult<CallResult> {
         let mut relationships_count = 0;
 
         // Get all cached files
@@ -864,7 +1015,7 @@ impl GraphUpdater {
                     // Recalculate CALLS relationships for the entire project
                     // This is the expensive part - O(N)
                     if self.config.process_calls {
-                        let call_result = self.pass3_calls()?;
+                        let call_result = self.pass4_calls()?;
                         relationships_updated = call_result.relationships_count;
                     }
                 }
@@ -1028,12 +1179,20 @@ struct StructureResult {
     files: usize,
 }
 
+struct PreextractResult {
+    files_processed: usize,
+}
+
 struct DefinitionResult {
     files_processed: usize,
     entities_count: usize,
 }
 
 struct CallResult {
+    relationships_count: usize,
+}
+
+struct ImportResult {
     relationships_count: usize,
 }
 

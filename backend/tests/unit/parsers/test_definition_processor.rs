@@ -15,6 +15,7 @@ use code_graph_rag::parsers::{
     definition_processor::DefinitionProcessorImpl,
     factory::{GraphIngestor, SharedFunctionRegistry},
     function_registry::FunctionRegistryTrie,
+    import_processor::{ImportRegistry, SharedImportRegistry},
     language_config::Language,
     parser_pool::ParserPool,
     processor_traits::DefinitionProcessor,
@@ -87,6 +88,7 @@ fn create_test_processor(
     let function_registry = Arc::new(RwLock::new(FunctionRegistryTrie::new()));
     let simple_name_lookup = Arc::new(RwLock::new(HashMap::new()));
     let module_qn_to_file_path = Arc::new(RwLock::new(HashMap::new()));
+    let import_registry: SharedImportRegistry = Arc::new(RwLock::new(ImportRegistry::new()));
 
     let processor = DefinitionProcessorImpl::new(
         ingestor.clone(),
@@ -95,6 +97,7 @@ fn create_test_processor(
         function_registry.clone(),
         simple_name_lookup.clone(),
         module_qn_to_file_path.clone(),
+        import_registry,
     );
 
     (
@@ -333,8 +336,10 @@ class User:
         .unwrap();
 
     // Verify counts
-    assert_eq!(result.entities_count, 2); // Module + Class
-    assert_eq!(result.relationships_count, 2); // DEFINES + CONTAINS_MODULE
+    // Module + Class + 2 Methods (__init__, get_name) = 4 entities
+    // 1 CONTAINS_MODULE + 1 DEFINES (Class) + 2 DEFINES_METHOD = 4 relationships
+    assert_eq!(result.entities_count, 4);
+    assert_eq!(result.relationships_count, 4);
 
     // Verify Class node
     let nodes = ingestor.get_nodes();
@@ -348,6 +353,10 @@ class User:
         .ends_with(".User"));
     assert_eq!(class_node.1.get("is_abstract").unwrap(), "false");
     assert!(class_node.1.contains_key("docstring"));
+
+    // Verify Method nodes
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+    assert_eq!(method_nodes.len(), 2, "Should have 2 methods: __init__ and get_name");
 
     // Verify simple name lookup
     let lookup = simple_lookup.read().unwrap();
@@ -376,7 +385,8 @@ class Dog(Animal):
         .unwrap();
 
     // Verify both classes extracted
-    assert_eq!(result.entities_count, 3); // Module + 2 Classes
+    // Module + 2 Classes + 1 Method (bark) = 4 entities
+    assert_eq!(result.entities_count, 4);
 
     let nodes = ingestor.get_nodes();
     let class_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Class").collect();
@@ -389,6 +399,10 @@ class Dog(Animal):
         .collect();
     assert!(names.contains(&"Animal"));
     assert!(names.contains(&"Dog"));
+
+    // Verify bark method extracted
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+    assert_eq!(method_nodes.len(), 1, "Should have 1 method: bark");
 }
 
 // ============================================================================
@@ -722,4 +736,1376 @@ fn test_multiple_files_same_processor() {
     let registry = func_registry.read().unwrap();
     assert!(registry.lookup("test_project.file1.func1").is_some());
     assert!(registry.lookup("test_project.file2.func2").is_some());
+}
+
+// ============================================================================
+// Java Module QN Tests - CRITICAL for Java parsing correctness
+// ============================================================================
+
+#[test]
+fn test_java_module_qn_excludes_filename() {
+    // Java convention: module QN is the package path, NOT including the filename
+    // Because in Java, filename = classname (one public class per file)
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, module_mapping) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.models;
+
+public class User {
+    private String name;
+
+    public String getName() {
+        return name;
+    }
+}
+"#;
+
+    // File path: src/com/example/models/User.java
+    let file_path = repo_path.join("src/com/example/models/User.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Verify Module QN does NOT include "User" (filename)
+    // Module should be: test_project.src.com.example.models (package path only)
+    let mapping = module_mapping.read().unwrap();
+
+    // Should have exactly one module
+    assert_eq!(mapping.len(), 1, "Should have exactly 1 module");
+
+    // The module QN should NOT end with ".User"
+    let module_qn = mapping.keys().next().unwrap();
+    assert!(
+        !module_qn.ends_with(".User"),
+        "Java module QN should NOT include filename. Got: {}",
+        module_qn
+    );
+    assert!(
+        module_qn.ends_with(".models"),
+        "Java module QN should end with package name. Got: {}",
+        module_qn
+    );
+
+    // Verify Class node has correct QN (includes class name)
+    let nodes = ingestor.get_nodes();
+    let class_node = nodes.iter().find(|n| n.0 == "Class").unwrap();
+    let class_qn = class_node.1.get("qualified_name").unwrap();
+
+    assert!(
+        class_qn.ends_with(".User"),
+        "Class QN should end with class name. Got: {}",
+        class_qn
+    );
+}
+
+#[test]
+fn test_java_module_qn_simple_package() {
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, module_mapping) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package utils;
+
+public class Helper {
+    public static void doSomething() {}
+}
+"#;
+
+    let file_path = repo_path.join("utils/Helper.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Module QN should be: test_project.utils (not test_project.utils.Helper)
+    let mapping = module_mapping.read().unwrap();
+    let module_qn = mapping.keys().next().unwrap();
+
+    assert_eq!(
+        module_qn, "test_project.utils",
+        "Simple Java module QN should be package only"
+    );
+
+    // Class QN should include class name
+    let nodes = ingestor.get_nodes();
+    let class_node = nodes.iter().find(|n| n.0 == "Class").unwrap();
+    let class_qn = class_node.1.get("qualified_name").unwrap();
+
+    assert_eq!(
+        class_qn, "test_project.utils.Helper",
+        "Java class QN should include class name"
+    );
+}
+
+#[test]
+fn test_java_vs_python_module_qn_difference() {
+    // This test demonstrates the key difference between Java and Python
+    // Python: module = file (can have multiple classes)
+    // Java: module = package (one public class per file, filename = classname)
+
+    let repo_path = PathBuf::from("/home/user/repo");
+
+    // Test Python first
+    let (py_processor, _, _, _, py_mapping) = create_test_processor(repo_path.clone());
+    let py_source = "class User: pass";
+    let py_file = repo_path.join("models/user.py");
+    let py_tree = parse_source(py_source, Language::Python);
+    py_processor.process_file(&py_file, &py_tree, py_source.as_bytes(), Language::Python).unwrap();
+
+    let py_module_qn = py_mapping.read().unwrap().keys().next().unwrap().clone();
+    assert!(
+        py_module_qn.ends_with(".user"),
+        "Python module should include filename. Got: {}",
+        py_module_qn
+    );
+
+    // Test Java
+    let (java_processor, _, _, _, java_mapping) = create_test_processor(repo_path.clone());
+    let java_source = "package models;\npublic class User {}";
+    let java_file = repo_path.join("models/User.java");
+    let java_tree = parse_source(java_source, Language::Java);
+    java_processor.process_file(&java_file, &java_tree, java_source.as_bytes(), Language::Java).unwrap();
+
+    let java_module_qn = java_mapping.read().unwrap().keys().next().unwrap().clone();
+    assert!(
+        !java_module_qn.ends_with(".User"),
+        "Java module should NOT include filename. Got: {}",
+        java_module_qn
+    );
+    assert!(
+        java_module_qn.ends_with(".models"),
+        "Java module should end with package name. Got: {}",
+        java_module_qn
+    );
+}
+
+// ============================================================================
+// Java Class DEFINES_METHOD Tests
+// ============================================================================
+
+#[test]
+fn test_java_class_defines_method_relationship() {
+    // In Java, methods are defined by Classes, NOT by Modules
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example;
+
+public class Calculator {
+    public int add(int a, int b) {
+        return a + b;
+    }
+
+    public int subtract(int a, int b) {
+        return a - b;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/com/example/Calculator.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Get all relationships
+    let rels = ingestor.get_relationships();
+
+    // Find DEFINES_METHOD relationships
+    let defines_method_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES_METHOD")
+        .collect();
+
+    // Should have 2 DEFINES_METHOD relationships (add, subtract)
+    assert_eq!(
+        defines_method_rels.len(), 2,
+        "Should have 2 DEFINES_METHOD relationships for 2 methods"
+    );
+
+    // Verify the source is Class (not Module)
+    for rel in &defines_method_rels {
+        let from_qn = &rel.0;
+        assert!(
+            from_qn.contains("Calculator"),
+            "DEFINES_METHOD should come from Class, not Module. Got from: {}",
+            from_qn
+        );
+    }
+
+    // Verify Module DEFINES Class (not DEFINES_METHOD)
+    let module_defines_class: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES" && r.2.contains("Calculator"))
+        .collect();
+
+    assert_eq!(
+        module_defines_class.len(), 1,
+        "Module should DEFINES Class (not DEFINES_METHOD)"
+    );
+}
+
+#[test]
+fn test_java_multiple_classes_with_methods() {
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package shapes;
+
+public class Rectangle {
+    public double area() { return 0; }
+}
+
+class Circle {
+    public double area() { return 0; }
+    public double circumference() { return 0; }
+}
+"#;
+
+    let file_path = repo_path.join("shapes/Shapes.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Find all DEFINES_METHOD relationships
+    let defines_method_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES_METHOD")
+        .collect();
+
+    // Should have 3 methods total: Rectangle.area, Circle.area, Circle.circumference
+    assert_eq!(
+        defines_method_rels.len(), 3,
+        "Should have 3 DEFINES_METHOD relationships. Got: {:?}",
+        defines_method_rels
+    );
+
+    // Verify each method is linked to its correct class
+    let rectangle_methods: Vec<_> = defines_method_rels.iter()
+        .filter(|r| r.0.contains("Rectangle"))
+        .collect();
+    assert_eq!(rectangle_methods.len(), 1, "Rectangle should have 1 method");
+
+    let circle_methods: Vec<_> = defines_method_rels.iter()
+        .filter(|r| r.0.contains("Circle"))
+        .collect();
+    assert_eq!(circle_methods.len(), 2, "Circle should have 2 methods");
+}
+
+#[test]
+fn test_python_class_defines_method_relationship() {
+    // Verify Python uses Class DEFINES_METHOD (not Module)
+    // Methods inside Python classes should be extracted with proper DEFINES_METHOD relationships
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+class User:
+    def get_name(self):
+        return self.name
+
+    def set_name(self, name):
+        self.name = name
+"#;
+
+    let file_path = repo_path.join("models.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Find DEFINES_METHOD relationships
+    let defines_method_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES_METHOD")
+        .collect();
+
+    // Should have exactly 2 DEFINES_METHOD relationships (get_name, set_name)
+    assert_eq!(
+        defines_method_rels.len(), 2,
+        "Expected 2 DEFINES_METHOD relationships for get_name and set_name. Got: {:?}",
+        defines_method_rels
+    );
+
+    // Verify DEFINES_METHOD come from Class User (not Module)
+    for rel in &defines_method_rels {
+        assert!(
+            rel.0.contains("User"),
+            "DEFINES_METHOD should come from Class User. Got: {}",
+            rel.0
+        );
+    }
+
+    // Verify Method nodes were created
+    let nodes = ingestor.get_nodes();
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+    assert_eq!(method_nodes.len(), 2, "Should have 2 Method nodes");
+}
+
+// ============================================================================
+// Java Interface and Abstract Class Tests
+// ============================================================================
+
+#[test]
+fn test_java_interface_methods() {
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package api;
+
+public interface UserService {
+    User findById(int id);
+    void save(User user);
+    void delete(int id);
+}
+"#;
+
+    let file_path = repo_path.join("api/UserService.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Verify interface was extracted
+    let nodes = ingestor.get_nodes();
+    let class_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Class").collect();
+    assert_eq!(class_nodes.len(), 1);
+
+    // Interface methods should also have DEFINES_METHOD
+    let rels = ingestor.get_relationships();
+    let defines_method_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES_METHOD")
+        .collect();
+
+    assert_eq!(
+        defines_method_rels.len(), 3,
+        "Interface should have 3 DEFINES_METHOD relationships"
+    );
+}
+
+// ============================================================================
+// Edge Cases for Java
+// ============================================================================
+
+#[test]
+fn test_java_static_methods() {
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package utils;
+
+public class StringUtils {
+    public static String trim(String s) {
+        return s.trim();
+    }
+
+    public static boolean isEmpty(String s) {
+        return s == null || s.isEmpty();
+    }
+}
+"#;
+
+    let file_path = repo_path.join("utils/StringUtils.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Verify static methods are extracted
+    let nodes = ingestor.get_nodes();
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+
+    assert_eq!(
+        method_nodes.len(), 2,
+        "Should extract 2 static methods"
+    );
+
+    // Verify DEFINES_METHOD from StringUtils class
+    let rels = ingestor.get_relationships();
+    let defines_method_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES_METHOD" && r.0.contains("StringUtils"))
+        .collect();
+
+    assert_eq!(defines_method_rels.len(), 2);
+}
+
+#[test]
+fn test_java_constructor() {
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package models;
+
+public class Product {
+    private String name;
+    private double price;
+
+    public Product(String name, double price) {
+        this.name = name;
+        this.price = price;
+    }
+
+    public String getName() {
+        return name;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("models/Product.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Should extract constructor as a method
+    let nodes = ingestor.get_nodes();
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+
+    // Constructor + getName = 2 methods
+    assert!(
+        method_nodes.len() >= 1,
+        "Should extract at least the getter method. Got: {}",
+        method_nodes.len()
+    );
+}
+
+#[test]
+fn test_java_nested_class() {
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package ui;
+
+public class Dialog {
+    public void show() {}
+
+    public static class Builder {
+        public Builder setTitle(String title) { return this; }
+        public Dialog build() { return new Dialog(); }
+    }
+}
+"#;
+
+    let file_path = repo_path.join("ui/Dialog.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Should extract both Dialog and Builder classes
+    let nodes = ingestor.get_nodes();
+    let class_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Class").collect();
+
+    // Should have exactly 2 classes: Dialog and Builder
+    assert_eq!(
+        class_nodes.len(), 2,
+        "Should extract both outer and nested class. Got: {:?}",
+        class_nodes.iter().map(|n| n.1.get("qualified_name")).collect::<Vec<_>>()
+    );
+
+    // Verify qualified names
+    let class_qns: Vec<_> = class_nodes.iter()
+        .map(|n| n.1.get("qualified_name").unwrap().as_str())
+        .collect();
+
+    // Dialog class should be extracted
+    assert!(
+        class_qns.iter().any(|qn| qn.ends_with(".Dialog")),
+        "Dialog class should be extracted. Got: {:?}",
+        class_qns
+    );
+
+    // Builder class should be extracted with parent scope (Dialog.Builder)
+    assert!(
+        class_qns.iter().any(|qn| qn.contains("Dialog.Builder")),
+        "Nested class 'Builder' should have QN containing 'Dialog.Builder'. Got: {:?}",
+        class_qns
+    );
+}
+
+// ============================================================================
+// Java Annotated Class Tests - CRITICAL for Spring/JPA classes
+// ============================================================================
+
+#[test]
+fn test_java_annotated_class_repository() {
+    // Test class with @Repository annotation (like productDao.java)
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.jtspringproject.JtSpringProject.dao;
+
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class productDao {
+    public void setSessionFactory(SessionFactory sf) {
+        this.sessionFactory = sf;
+    }
+
+    public List<Product> getProducts() {
+        return this.sessionFactory.getCurrentSession().createQuery("from PRODUCT").list();
+    }
+
+    public Product addProduct(Product product) {
+        this.sessionFactory.getCurrentSession().save(product);
+        return product;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/jtspringproject/JtSpringProject/dao/productDao.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Debug: Print all nodes
+    let nodes = ingestor.get_nodes();
+    eprintln!("=== All nodes ===");
+    for (node_type, props) in &nodes {
+        eprintln!("  {} -> {:?}", node_type, props.get("qualified_name"));
+    }
+
+    // Debug: Print all relationships
+    let rels = ingestor.get_relationships();
+    eprintln!("=== All relationships ===");
+    for (from, rel_type, to) in &rels {
+        eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+    }
+
+    // CRITICAL: Class should be extracted (not missed due to annotation)
+    let class_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Class").collect();
+    assert_eq!(
+        class_nodes.len(), 1,
+        "Should extract 1 Class (productDao). Got: {:?}",
+        class_nodes.iter().map(|n| n.1.get("qualified_name")).collect::<Vec<_>>()
+    );
+
+    // CRITICAL: Methods should be Method nodes, NOT Function nodes
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+    let function_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Function").collect();
+
+    assert_eq!(
+        function_nodes.len(), 0,
+        "Methods inside class should NOT be Function nodes. Got Function nodes: {:?}",
+        function_nodes.iter().map(|n| n.1.get("qualified_name")).collect::<Vec<_>>()
+    );
+
+    assert_eq!(
+        method_nodes.len(), 3,
+        "Should have 3 Method nodes (setSessionFactory, getProducts, addProduct). Got: {:?}",
+        method_nodes.iter().map(|n| n.1.get("qualified_name")).collect::<Vec<_>>()
+    );
+
+    // Verify DEFINES_METHOD relationships (Class -> Method)
+    let defines_method_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEFINES_METHOD")
+        .collect();
+
+    assert_eq!(
+        defines_method_rels.len(), 3,
+        "Should have 3 DEFINES_METHOD relationships. Got: {:?}",
+        defines_method_rels
+    );
+
+    // Verify relationships come from productDao class
+    for rel in &defines_method_rels {
+        assert!(
+            rel.0.contains("productDao"),
+            "DEFINES_METHOD should come from productDao class. Got: {}",
+            rel.0
+        );
+    }
+}
+
+// ============================================================================
+// External Library Inheritance/Implementation Tests
+// ============================================================================
+
+#[test]
+fn test_java_extends_external_class() {
+    // Test class that extends an external library class
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface UserRepository extends JpaRepository<User, Long> {
+    User findByUsername(String username);
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/UserRepository.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let rels = ingestor.get_relationships();
+
+    eprintln!("=== Nodes ===");
+    for (node_type, props) in &nodes {
+        eprintln!("  {} -> {:?}", node_type, props.get("qualified_name"));
+    }
+
+    eprintln!("=== Relationships ===");
+    for (from, rel_type, to) in &rels {
+        eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+    }
+
+    // Interface should be extracted
+    let class_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Class").collect();
+    assert_eq!(class_nodes.len(), 1, "Should extract UserRepository interface");
+
+    // Check INHERITS relationship to external JpaRepository
+    let inherits_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "INHERITS")
+        .collect();
+
+    eprintln!("INHERITS relationships: {:?}", inherits_rels);
+
+    // Currently: base class is just "JpaRepository<User, Long>" (simple name with generics)
+    // Should ideally be: qualified name or marked as external
+}
+
+#[test]
+fn test_java_implements_external_interface() {
+    // Test class that implements external interfaces
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+import java.io.Serializable;
+import java.lang.Comparable;
+
+public class User implements Serializable, Comparable<User> {
+    private String name;
+
+    public int compareTo(User other) {
+        return this.name.compareTo(other.name);
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/User.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let rels = ingestor.get_relationships();
+
+    eprintln!("=== Nodes ===");
+    for (node_type, props) in &nodes {
+        eprintln!("  {} -> {:?}", node_type, props.get("qualified_name"));
+    }
+
+    eprintln!("=== Relationships ===");
+    for (from, rel_type, to) in &rels {
+        eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+    }
+
+    // Check INHERITS relationships (currently both extends and implements use INHERITS)
+    let inherits_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "INHERITS")
+        .collect();
+
+    eprintln!("INHERITS relationships: {:?}", inherits_rels);
+
+    // Currently: Serializable and Comparable<User> are just simple names
+    // Issue 1: No distinction between extends vs implements
+    // Issue 2: External interfaces not marked as external
+}
+
+#[test]
+fn test_java_annotations_ast_debug() {
+    // Debug test to see Java AST structure for annotations
+    let source = r#"
+package test;
+
+@Service
+@Transactional
+public class UserService {
+    public void createUser() {}
+}
+"#;
+
+    let tree = parse_source(source, Language::Java);
+    let root = tree.root_node();
+
+    fn print_tree(node: tree_sitter::Node, source: &[u8], indent: usize) {
+        let spaces = " ".repeat(indent);
+        let text = if node.child_count() == 0 {
+            std::str::from_utf8(&source[node.byte_range()]).unwrap_or("")
+        } else {
+            ""
+        };
+        eprintln!("{}[{}] {}", spaces, node.kind(), text);
+        for i in 0..node.child_count() {
+            if let Some(child) = node.child(i) {
+                print_tree(child, source, indent + 2);
+            }
+        }
+    }
+
+    eprintln!("\n=== AST Structure for Annotated Class ===");
+    print_tree(root, source.as_bytes(), 0);
+}
+
+#[test]
+fn test_java_annotations_captured() {
+    // Test that annotations ARE now captured in Class node properties
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional
+public class UserService {
+    public void createUser() {}
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/UserService.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+
+    eprintln!("=== Nodes ===");
+    for (node_type, props) in &nodes {
+        eprintln!("  {} -> qn={:?}, annotations={:?}",
+            node_type,
+            props.get("qualified_name"),
+            props.get("annotations"));
+    }
+
+    // Find the Class node and check annotations
+    let class_nodes: Vec<_> = nodes.iter()
+        .filter(|n| n.0 == "Class")
+        .collect();
+
+    assert_eq!(class_nodes.len(), 1, "Should have 1 Class node");
+
+    let class_props = &class_nodes[0].1;
+    let annotations = class_props.get("annotations");
+
+    eprintln!("\nClass annotations: {:?}", annotations);
+
+    // Annotations should now be captured in the Class node
+    assert!(
+        annotations.is_some(),
+        "Class should have annotations property"
+    );
+
+    let annotations_str = annotations.unwrap();
+    assert!(
+        annotations_str.contains("Service"),
+        "Annotations should contain 'Service'. Got: {}",
+        annotations_str
+    );
+    assert!(
+        annotations_str.contains("Transactional"),
+        "Annotations should contain 'Transactional'. Got: {}",
+        annotations_str
+    );
+}
+
+#[test]
+fn test_java_extends_internal_simple() {
+    // Simple case: class Dog extends Animal (both in same file)
+    // This tests basic INHERITS relationship creation
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package animals;
+
+public class Animal {
+    public void eat() {}
+}
+
+class Dog extends Animal {
+    public void bark() {}
+}
+"#;
+
+    let file_path = repo_path.join("animals/Animal.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let rels = ingestor.get_relationships();
+
+    eprintln!("=== Nodes ===");
+    for (node_type, props) in &nodes {
+        eprintln!("  {} -> name={:?}, qn={:?}",
+            node_type,
+            props.get("name"),
+            props.get("qualified_name"));
+
+        // For classes, also show base_classes if present
+        if node_type == "Class" {
+            if let Some(base) = props.get("base_classes") {
+                eprintln!("      base_classes: {:?}", base);
+            }
+        }
+    }
+
+    eprintln!("\n=== Relationships ===");
+    for (from, rel_type, to) in &rels {
+        eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+    }
+
+    // Should have 2 classes: Animal and Dog
+    let class_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Class").collect();
+    assert_eq!(class_nodes.len(), 2, "Should extract Animal and Dog classes");
+
+    // CRITICAL: Check INHERITS relationship
+    let inherits_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "INHERITS")
+        .collect();
+
+    eprintln!("\nINHERITS relationships: {:?}", inherits_rels);
+
+    // Dog should INHERITS Animal
+    assert!(
+        inherits_rels.len() >= 1,
+        "Expected at least 1 INHERITS relationship (Dog -> Animal). Got: {:?}",
+        inherits_rels
+    );
+}
+
+// ============================================================================
+// USES_TYPE Relationship Tests - Parameter and Return Type Dependencies
+// ============================================================================
+
+#[test]
+fn test_java_method_uses_type_for_parameters() {
+    // Test that USES_TYPE relationships are created for non-primitive parameter types
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+public class ProductService {
+    public void updateProduct(Product product) {
+        // Update product
+    }
+
+    public Order createOrder(Customer customer, Product product) {
+        return new Order();
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/ProductService.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== USES_TYPE Relationships ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "USES_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    // Find USES_TYPE relationships
+    let uses_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "USES_TYPE")
+        .collect();
+
+    // Should have USES_TYPE relationships for: Product, Order, Customer
+    assert!(
+        uses_type_rels.len() >= 3,
+        "Expected at least 3 USES_TYPE relationships (Product x2, Customer, Order). Got: {:?}",
+        uses_type_rels
+    );
+
+    // Verify specific type relationships
+    let product_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Product")
+        .collect();
+    assert!(
+        product_uses.len() >= 1,
+        "Should have USES_TYPE for Product. Got: {:?}",
+        uses_type_rels
+    );
+
+    let customer_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Customer")
+        .collect();
+    assert!(
+        customer_uses.len() >= 1,
+        "Should have USES_TYPE for Customer. Got: {:?}",
+        uses_type_rels
+    );
+
+    let order_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Order")
+        .collect();
+    assert!(
+        order_uses.len() >= 1,
+        "Should have USES_TYPE for Order (return type). Got: {:?}",
+        uses_type_rels
+    );
+}
+
+#[test]
+fn test_java_method_no_uses_type_for_primitives() {
+    // Test that USES_TYPE is NOT created for primitive types
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.utils;
+
+public class Calculator {
+    public int add(int a, int b) {
+        return a + b;
+    }
+
+    public double multiply(double x, double y) {
+        return x * y;
+    }
+
+    public void process(String message) {
+        System.out.println(message);
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/utils/Calculator.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Find USES_TYPE relationships
+    let uses_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "USES_TYPE")
+        .collect();
+
+    // Should have NO USES_TYPE for primitives (int, double, String)
+    assert_eq!(
+        uses_type_rels.len(), 0,
+        "Should NOT have USES_TYPE for primitive types (int, double, String). Got: {:?}",
+        uses_type_rels
+    );
+}
+
+#[test]
+fn test_java_generic_type_uses_type() {
+    // Test that USES_TYPE extracts types from generics like List<Product>
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.dao;
+
+public class ProductDao {
+    public List<Product> getProducts() {
+        return null;
+    }
+
+    public Map<String, Order> getOrdersByCode() {
+        return null;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/dao/ProductDao.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== USES_TYPE for Generics ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "USES_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    let uses_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "USES_TYPE")
+        .collect();
+
+    // Should extract Product from List<Product>
+    let product_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Product")
+        .collect();
+    assert!(
+        product_uses.len() >= 1,
+        "Should extract Product from List<Product>. Got: {:?}",
+        uses_type_rels
+    );
+
+    // Should extract Order from Map<String, Order>
+    let order_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Order")
+        .collect();
+    assert!(
+        order_uses.len() >= 1,
+        "Should extract Order from Map<String, Order>. Got: {:?}",
+        uses_type_rels
+    );
+}
+
+// ============================================================================
+// DEPENDS_ON Relationship Tests - Class Field Type Dependencies
+// ============================================================================
+
+#[test]
+fn test_java_class_depends_on_for_fields() {
+    // Test that DEPENDS_ON relationships are created for non-primitive field types
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.dao;
+
+public class ProductDao {
+    private SessionFactory sessionFactory;
+    private ProductRepository productRepository;
+    private int maxResults;
+    private String tableName;
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/dao/ProductDao.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== DEPENDS_ON Relationships ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "DEPENDS_ON" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    // Find DEPENDS_ON relationships
+    let depends_on_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEPENDS_ON")
+        .collect();
+
+    // Should have DEPENDS_ON relationships for: SessionFactory, ProductRepository
+    // NOT for primitives: int, String
+    assert!(
+        depends_on_rels.len() >= 2,
+        "Expected at least 2 DEPENDS_ON relationships (SessionFactory, ProductRepository). Got: {:?}",
+        depends_on_rels
+    );
+
+    // Verify specific dependencies
+    let session_factory_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "SessionFactory")
+        .collect();
+    assert!(
+        session_factory_deps.len() >= 1,
+        "Should have DEPENDS_ON for SessionFactory. Got: {:?}",
+        depends_on_rels
+    );
+
+    let product_repo_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "ProductRepository")
+        .collect();
+    assert!(
+        product_repo_deps.len() >= 1,
+        "Should have DEPENDS_ON for ProductRepository. Got: {:?}",
+        depends_on_rels
+    );
+
+    // Should NOT have DEPENDS_ON for int or String (primitives)
+    let int_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "int")
+        .collect();
+    assert_eq!(
+        int_deps.len(), 0,
+        "Should NOT have DEPENDS_ON for primitive int. Got: {:?}",
+        depends_on_rels
+    );
+
+    let string_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "String")
+        .collect();
+    assert_eq!(
+        string_deps.len(), 0,
+        "Should NOT have DEPENDS_ON for String (treated as primitive). Got: {:?}",
+        depends_on_rels
+    );
+}
+
+#[test]
+fn test_java_class_depends_on_for_generic_fields() {
+    // Test that DEPENDS_ON extracts types from generic fields like List<Product>
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+public class OrderService {
+    private List<Product> products;
+    private Map<String, Customer> customerCache;
+    private UserRepository userRepository;
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/OrderService.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== DEPENDS_ON for Generic Fields ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "DEPENDS_ON" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    let depends_on_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "DEPENDS_ON")
+        .collect();
+
+    // Should extract Product from List<Product>
+    let product_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "Product")
+        .collect();
+    assert!(
+        product_deps.len() >= 1,
+        "Should extract Product from List<Product>. Got: {:?}",
+        depends_on_rels
+    );
+
+    // Should extract Customer from Map<String, Customer>
+    let customer_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "Customer")
+        .collect();
+    assert!(
+        customer_deps.len() >= 1,
+        "Should extract Customer from Map<String, Customer>. Got: {:?}",
+        depends_on_rels
+    );
+
+    // Should have UserRepository dependency
+    let user_repo_deps: Vec<_> = depends_on_rels.iter()
+        .filter(|r| r.2 == "UserRepository")
+        .collect();
+    assert!(
+        user_repo_deps.len() >= 1,
+        "Should have DEPENDS_ON for UserRepository. Got: {:?}",
+        depends_on_rels
+    );
+}
+
+// ============================================================================
+// External Package Detection Tests
+// ============================================================================
+
+#[test]
+fn test_external_package_detection() {
+    // Test that external packages are detected after processing
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, simple_name_lookup, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+public class ProductService {
+    private SessionFactory sessionFactory;
+    private ProductRepository productRepository;
+
+    public List<Product> getProducts() {
+        return null;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/ProductService.java");
+    let tree = parse_source(source, Language::Java);
+
+    // Process the file
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Add "Product" and "ProductRepository" to known types to simulate them being in the codebase
+    {
+        let mut lookup = simple_name_lookup.write().unwrap();
+        lookup.insert("Product".to_string(), vec!["com.example.model.Product".to_string()]);
+        lookup.insert("ProductRepository".to_string(), vec!["com.example.dao.ProductRepository".to_string()]);
+    }
+
+    // Resolve external packages
+    let external_count = processor.resolve_external_packages();
+
+    // Debug output
+    let nodes = ingestor.get_nodes();
+    eprintln!("\n=== ExternalPackage Nodes ===");
+    for (node_type, props) in &nodes {
+        if node_type == "ExternalPackage" {
+            eprintln!("  {} -> {:?}", node_type, props);
+        }
+    }
+
+    // Should have ExternalPackage nodes for types NOT in the codebase
+    // SessionFactory is external (Hibernate), List is external (java.util)
+    // Product and ProductRepository should NOT be external (we added them to lookup)
+    assert!(
+        external_count >= 1,
+        "Should have at least 1 ExternalPackage (SessionFactory). Got: {}",
+        external_count
+    );
+
+    // Verify SessionFactory has correct package inference
+    let external_nodes: Vec<_> = nodes.iter()
+        .filter(|n| n.0 == "ExternalPackage")
+        .collect();
+
+    let session_factory_node = external_nodes.iter()
+        .find(|n| n.1.get("name") == Some(&"SessionFactory".to_string()));
+
+    assert!(
+        session_factory_node.is_some(),
+        "SessionFactory should be detected as external. External nodes: {:?}",
+        external_nodes
+    );
+
+    if let Some(sf_node) = session_factory_node {
+        assert_eq!(
+            sf_node.1.get("package"),
+            Some(&"org.hibernate".to_string()),
+            "SessionFactory should have package org.hibernate"
+        );
+    }
+}
+
+#[test]
+fn test_external_package_not_created_for_internal_types() {
+    // Test that types defined in the codebase don't get ExternalPackage nodes
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, simple_name_lookup, _) = create_test_processor(repo_path.clone());
+
+    // First, process a file that defines Product class
+    let product_source = r#"
+package com.example.model;
+
+public class Product {
+    private String name;
+    private double price;
+}
+"#;
+
+    let product_file = repo_path.join("src/main/java/com/example/model/Product.java");
+    let product_tree = parse_source(product_source, Language::Java);
+
+    processor
+        .process_file(&product_file, &product_tree, product_source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Now process a file that uses Product
+    let service_source = r#"
+package com.example.service;
+
+public class ProductService {
+    public void saveProduct(Product product) {}
+}
+"#;
+
+    let service_file = repo_path.join("src/main/java/com/example/service/ProductService.java");
+    let service_tree = parse_source(service_source, Language::Java);
+
+    processor
+        .process_file(&service_file, &service_tree, service_source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Resolve external packages
+    let external_count = processor.resolve_external_packages();
+
+    // Debug output
+    let nodes = ingestor.get_nodes();
+    eprintln!("\n=== Nodes ===");
+    for (node_type, props) in &nodes {
+        if node_type == "ExternalPackage" || node_type == "Class" {
+            eprintln!("  {} -> name={:?}", node_type, props.get("name"));
+        }
+    }
+
+    // Product should NOT be external because it's defined in the codebase
+    let external_nodes: Vec<_> = nodes.iter()
+        .filter(|n| n.0 == "ExternalPackage" && n.1.get("name") == Some(&"Product".to_string()))
+        .collect();
+
+    assert!(
+        external_nodes.is_empty(),
+        "Product should NOT be an ExternalPackage (it's defined in codebase). Got: {:?}",
+        external_nodes
+    );
 }

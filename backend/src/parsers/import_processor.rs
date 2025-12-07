@@ -695,6 +695,8 @@ pub struct ImportProcessorImpl {
     java_extractor: JavaImportExtractor,
     javascript_extractor: import_extractors::JavaScriptImportExtractor,
     rust_extractor: import_extractors::RustImportExtractor,
+    c_extractor: import_extractors::CppImportExtractor,
+    cpp_extractor: import_extractors::CppImportExtractor,
 }
 
 impl ImportProcessorImpl {
@@ -716,6 +718,8 @@ impl ImportProcessorImpl {
             java_extractor: JavaImportExtractor::new(),
             javascript_extractor: import_extractors::JavaScriptImportExtractor::new(),
             rust_extractor: import_extractors::RustImportExtractor::new(),
+            c_extractor: import_extractors::CppImportExtractor::c(),
+            cpp_extractor: import_extractors::CppImportExtractor::cpp(),
         }
     }
 
@@ -738,6 +742,8 @@ impl ImportProcessorImpl {
             java_extractor: JavaImportExtractor::new(),
             javascript_extractor: import_extractors::JavaScriptImportExtractor::new(),
             rust_extractor: import_extractors::RustImportExtractor::new(),
+            c_extractor: import_extractors::CppImportExtractor::c(),
+            cpp_extractor: import_extractors::CppImportExtractor::cpp(),
         }
     }
 
@@ -764,7 +770,15 @@ impl ImportProcessorImpl {
                         .trim_end_matches(".ts")
                         .trim_end_matches(".jsx")
                         .trim_end_matches(".tsx")
-                        .trim_end_matches(".rs");
+                        .trim_end_matches(".rs")
+                        .trim_end_matches(".c")
+                        .trim_end_matches(".h")
+                        .trim_end_matches(".cpp")
+                        .trim_end_matches(".hpp")
+                        .trim_end_matches(".cc")
+                        .trim_end_matches(".hh")
+                        .trim_end_matches(".cxx")
+                        .trim_end_matches(".hxx");
 
                     // Skip __init__.py, mod.rs, index.js - use parent as module
                     if name == "__init__" || name == "mod" || name == "index" {
@@ -802,6 +816,12 @@ impl ImportProcessorImpl {
             }
             Language::Rust => {
                 self.rust_extractor.extract_imports(root, source, &path_buf, module_qn)
+            }
+            Language::C => {
+                self.c_extractor.extract_imports(root, source, &path_buf, module_qn)
+            }
+            Language::Cpp => {
+                self.cpp_extractor.extract_imports(root, source, &path_buf, module_qn)
             }
             _ => Vec::new(),
         }
@@ -874,6 +894,62 @@ impl ImportProcessor for ImportProcessorImpl {
                 format!("Cannot calculate module QN for: {:?}", file_path)
             ))?;
 
+        // Check if imports are already registered (from Pass 1.5)
+        let imports = {
+            let registry = self.import_registry.read().unwrap();
+            if let Some(mapping) = registry.get(&module_qn) {
+                // Imports already registered, reuse them
+                mapping.imports.clone()
+            } else {
+                // Not registered yet, extract now
+                drop(registry);
+                let extracted = self.extract_imports(
+                    tree.root_node(),
+                    source,
+                    file_path,
+                    &module_qn,
+                    language,
+                );
+
+                // Create import mapping and register
+                let mut mapping = ImportMapping::new(
+                    module_qn.clone(),
+                    file_path.to_path_buf(),
+                    language,
+                );
+                for import in &extracted {
+                    mapping.add_import(import.clone());
+                }
+
+                // Register in import registry
+                {
+                    let mut registry_mut = self.import_registry.write().unwrap();
+                    registry_mut.register(mapping);
+                }
+
+                extracted
+            }
+        };
+
+        // Process imports and create relationships
+        let result = self.process_imports_internal(&imports, &module_qn, language);
+
+        Ok(result)
+    }
+
+    fn extract_and_register_imports(
+        &self,
+        file_path: &Path,
+        tree: &tree_sitter::Tree,
+        source: &[u8],
+        language: Language,
+    ) -> ParserResult<()> {
+        // Calculate module QN
+        let module_qn = self.calculate_module_qn(file_path)
+            .ok_or_else(|| crate::parsers::error::ParserError::AstExtractionError(
+                format!("Cannot calculate module QN for: {:?}", file_path)
+            ))?;
+
         // Extract imports using language-specific extractor
         let imports = self.extract_imports(
             tree.root_node(),
@@ -883,26 +959,73 @@ impl ImportProcessor for ImportProcessorImpl {
             language,
         );
 
-        // Create import mapping and register
+        // Create import mapping with package context for Java
         let mut mapping = ImportMapping::new(
             module_qn.clone(),
             file_path.to_path_buf(),
             language,
         );
+
+        // Extract package context based on language
+        match language {
+            Language::Java => {
+                // For Java, extract package context from the package declaration
+                // The JavaImportExtractor stores package context internally
+                let mut java_extractor = import_extractors::JavaImportExtractor::new();
+                java_extractor.extract_imports(tree.root_node(), source, &file_path.to_path_buf(), &module_qn);
+                if let Some(pkg_ctx) = java_extractor.get_package_context() {
+                    mapping.package_context = Some(pkg_ctx.to_string());
+                }
+            }
+            Language::Python => {
+                // For Python, package context is the parent module
+                // e.g., "myproject.services.user" -> package_context = "myproject.services"
+                // This enables same-package type resolution without explicit imports
+                if let Some(last_dot) = module_qn.rfind('.') {
+                    mapping.package_context = Some(module_qn[..last_dot].to_string());
+                }
+            }
+            Language::JavaScript | Language::TypeScript => {
+                // For JS/TS, package context is the directory path
+                // e.g., "src.components.Button" -> package_context = "src.components"
+                // This enables relative import resolution within the same directory
+                if let Some(last_dot) = module_qn.rfind('.') {
+                    mapping.package_context = Some(module_qn[..last_dot].to_string());
+                }
+            }
+            Language::Rust => {
+                // For Rust, package context is the parent module
+                // e.g., "crate.services.auth" -> package_context = "crate.services"
+                if let Some(last_dot) = module_qn.rfind('.') {
+                    mapping.package_context = Some(module_qn[..last_dot].to_string());
+                }
+            }
+            Language::Cpp | Language::C => {
+                // For C/C++, package context is based on directory structure
+                // e.g., "src.utils.helpers" -> package_context = "src.utils"
+                if let Some(last_dot) = module_qn.rfind('.') {
+                    mapping.package_context = Some(module_qn[..last_dot].to_string());
+                }
+            }
+            _ => {
+                // For other languages, try to derive package context from module_qn
+                if let Some(last_dot) = module_qn.rfind('.') {
+                    mapping.package_context = Some(module_qn[..last_dot].to_string());
+                }
+            }
+        }
+
         for import in &imports {
             mapping.add_import(import.clone());
         }
 
-        // Register in import registry
+        // Register in import registry (no relationships created)
         {
             let mut registry = self.import_registry.write().unwrap();
             registry.register(mapping);
         }
 
-        // Process imports and create relationships
-        let result = self.process_imports_internal(&imports, &module_qn, language);
-
-        Ok(result)
+        Ok(())
     }
 
     fn resolve_import(&self, import_path: &str, file_path: &Path) -> Option<String> {
