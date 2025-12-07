@@ -15,29 +15,58 @@ use crate::utils::extract_bearer_token;
 #[derive(Debug, Serialize)]
 pub struct AuthResponse {
     pub user: crate::models::UserResponse,
-    pub token: String,
+    pub access_token: String,
+    pub refresh_token: String,
 }
 
 /// POST /api/auth/register
 /// Register a new user
 pub async fn register(
     auth_service: web::Data<AuthService>,
+    req: HttpRequest,
     request: web::Json<CreateUserRequest>,
 ) -> Result<impl Responder, AppError> {
-    let (user, token) = auth_service.register(request.into_inner()).await?;
+    let user_agent = req
+        .headers()
+        .get("User-Agent")
+        .and_then(|h| h.to_str().ok())
+        .map(|s| s.to_string());
 
-    Ok(HttpResponse::Created().json(AuthResponse { user, token }))
+    let ip_address = req
+        .connection_info()
+        .realip_remote_addr()
+        .map(|s| s.to_string());
+
+    let (user, access_token, refresh_token) = auth_service
+        .register(request.into_inner(), user_agent, ip_address)
+        .await?;
+
+    Ok(HttpResponse::Created().json(AuthResponse { user, access_token, refresh_token }))
 }
 
 /// POST /api/auth/login
 /// Login an existing user
 pub async fn login(
     auth_service: web::Data<AuthService>,
+    req: HttpRequest,
     request: web::Json<LoginRequest>,
 ) -> Result<impl Responder, AppError> {
-    let (user, token) = auth_service.login(request.into_inner()).await?;
+    let user_agent = req
+        .headers()
+        .get("User-Agent")
+        .and_then(|h| h.to_str().ok())
+        .map(|s| s.to_string());
 
-    Ok(HttpResponse::Ok().json(AuthResponse { user, token }))
+    let ip_address = req
+        .connection_info()
+        .realip_remote_addr()
+        .map(|s| s.to_string());
+
+    let (user, access_token, refresh_token) = auth_service
+        .login(request.into_inner(), user_agent, ip_address)
+        .await?;
+
+    Ok(HttpResponse::Ok().json(AuthResponse { user, access_token, refresh_token }))
 }
 
 /// GET /api/auth/me

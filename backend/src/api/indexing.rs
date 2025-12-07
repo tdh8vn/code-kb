@@ -391,21 +391,19 @@ pub struct EstimateQuery {
 
 /// Configure indexing routes
 ///
-/// Note: These routes should be added to the /api/projects scope.
+/// Note: These routes are added directly (not as a scope) to avoid conflicts
+/// with the /projects scope from configure_projects.
 /// Routes are mapped to match frontend API calls:
 /// - POST /projects/{id}/index - Start indexing
 /// - GET /projects/{id}/indexing/status - Get status (note: /indexing/ not /index/)
 /// - POST /projects/{id}/indexing/cancel - Cancel job (note: /indexing/ not /index/)
 /// - GET /projects/{id}/index/estimate - Get cost estimate
 pub fn configure_indexing(cfg: &mut web::ServiceConfig) {
-    cfg.service(
-        web::scope("/projects")
-            .route("/{id}/index", web::post().to(start_indexing))
-            .route("/{id}/indexing/status", web::get().to(get_indexing_status))
-            .route("/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
-            .route("/{id}/indexing/cancel", web::post().to(cancel_indexing))
-            .route("/{id}/index/estimate", web::get().to(get_cost_estimate)),
-    );
+    cfg.route("/projects/{id}/index", web::post().to(start_indexing))
+       .route("/projects/{id}/indexing/status", web::get().to(get_indexing_status))
+       .route("/projects/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
+       .route("/projects/{id}/indexing/cancel", web::post().to(cancel_indexing))
+       .route("/projects/{id}/index/estimate", web::get().to(get_cost_estimate));
 }
 
 #[cfg(test)]
@@ -455,17 +453,16 @@ mod tests {
 
     #[test]
     fn test_cost_estimate_response_serialization() {
-        let response = CostEstimateResponse {
-            project_id: "project-123".to_string(),
-            file_count: 1000,
+        let response = CostEstimateApiResponse {
+            total_files: 1000,
+            total_lines: 50000,
             estimated_entities: 5000,
-            estimated_cost: 0.10,
+            estimated_llm_cost: 0.10,
             estimated_time_seconds: 120,
-            cost_per_1k_entities: 0.02,
         };
 
         let json = serde_json::to_string(&response).unwrap();
-        assert!(json.contains("\"file_count\":1000"));
+        assert!(json.contains("\"total_files\":1000"));
         assert!(json.contains("\"estimated_entities\":5000"));
     }
 }

@@ -18,7 +18,7 @@ use crate::config::Config;
 use crate::db::{mysql, redis, falkordb};
 use crate::services::{
     AuthService, ProjectService, StorageService,
-    IndexingJobService, IndexingPubSubService,
+    IndexingJobService, IndexingPubSubService, IndexingWorker,
 };
 
 #[actix_web::main]
@@ -91,6 +91,23 @@ async fn main() -> std::io::Result<()> {
     let indexing_pubsub_service = IndexingPubSubService::new(redis_client.clone());
 
     log::info!("✅ All services initialized successfully");
+
+    // Create and start IndexingWorker as a background task
+    let worker = IndexingWorker::new(
+        indexing_job_service.clone(),
+        indexing_pubsub_service.clone(),
+        storage_service.clone(),
+        project_service.clone(),
+        falkordb_client.clone(),
+    );
+
+    log::info!("🔧 Starting indexing worker...");
+    tokio::spawn(async move {
+        if let Err(e) = worker.start().await {
+            log::error!("Indexing worker error: {}", e);
+        }
+    });
+
     log::info!("🚀 Server starting at http://{}:{}", config.server.host, config.server.port);
 
     // Clone config for use in closure
@@ -122,8 +139,7 @@ async fn main() -> std::io::Result<()> {
                         web::scope("")
                             .wrap(JwtAuth::new(config.jwt.secret.clone()))
                             .configure(api::projects::configure_projects)
-                            // Note: upload routes are now part of configure_projects
-                            .configure(api::indexing::configure_indexing)
+                            // Note: upload and indexing routes are now part of configure_projects
                     )
             )
             // WebSocket routes (outside /api scope)

@@ -235,8 +235,14 @@ pub async fn get_project_status(
 /// - GET /{id}/files - List files (from upload module)
 /// - DELETE /{id}/files - Delete files (from upload module)
 /// - GET /{id}/storage - Storage stats (from upload module)
+/// - POST /{id}/index - Start indexing (from indexing module)
+/// - GET /{id}/indexing/status - Get indexing status (from indexing module)
+/// - GET /{id}/indexing/job/{job_id} - Get specific job (from indexing module)
+/// - POST /{id}/indexing/cancel - Cancel indexing (from indexing module)
+/// - GET /{id}/index/estimate - Get cost estimate (from indexing module)
 pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
+    use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate};
 
     cfg.service(
         web::scope("/projects")
@@ -251,7 +257,13 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/upload/git", web::post().to(clone_git))
             .route("/{id}/files", web::get().to(list_files))
             .route("/{id}/files", web::delete().to(delete_files))
-            .route("/{id}/storage", web::get().to(get_storage_stats)),
+            .route("/{id}/storage", web::get().to(get_storage_stats))
+            // Indexing routes
+            .route("/{id}/index", web::post().to(start_indexing))
+            .route("/{id}/indexing/status", web::get().to(get_indexing_status))
+            .route("/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
+            .route("/{id}/indexing/cancel", web::post().to(cancel_indexing))
+            .route("/{id}/index/estimate", web::get().to(get_cost_estimate)),
     );
 }
 

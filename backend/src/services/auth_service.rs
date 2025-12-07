@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::models::{CreateUserRequest, LoginRequest, RefreshToken, RefreshTokenRequest, RefreshTokenResponse, User, UserResponse};
-use crate::utils::{generate_access_token, generate_refresh_token, generate_token, hash_password, verify_password};
+use crate::utils::{generate_access_token, generate_refresh_token, hash_password, verify_password};
 use crate::services::TokenBlacklistService;
 
 #[derive(Clone)]
@@ -45,7 +45,12 @@ impl AuthService {
     }
 
     /// Register a new user
-    pub async fn register(&self, request: CreateUserRequest) -> Result<(UserResponse, String), AppError> {
+    pub async fn register(
+        &self,
+        request: CreateUserRequest,
+        user_agent: Option<String>,
+        ip_address: Option<String>,
+    ) -> Result<(UserResponse, String, String), AppError> {
         // Validate email format
         if !Self::is_valid_email(&request.email) {
             return Err(AppError::BadRequest("Invalid email format".to_string()));
@@ -97,19 +102,22 @@ impl AuthService {
         .await
         .map_err(|e| AppError::Database(format!("Failed to fetch created user: {}", e)))?;
 
-        // Generate JWT token
-        let token = generate_token(
-            &user.id,
-            &user.email,
-            &self.jwt_secret,
-            self.jwt_expiration_hours,
-        )?;
+        // Generate access token (short-lived)
+        let access_token = generate_access_token(&user.id, &user.email, &self.jwt_secret)?;
 
-        Ok((UserResponse::from(user), token))
+        // Generate refresh token (long-lived)
+        let refresh_token = self.create_refresh_token(&user.id, user_agent, ip_address).await?;
+
+        Ok((UserResponse::from(user), access_token, refresh_token))
     }
 
     /// Login an existing user
-    pub async fn login(&self, request: LoginRequest) -> Result<(UserResponse, String), AppError> {
+    pub async fn login(
+        &self,
+        request: LoginRequest,
+        user_agent: Option<String>,
+        ip_address: Option<String>,
+    ) -> Result<(UserResponse, String, String), AppError> {
         // Fetch user by email
         let user = sqlx::query_as::<_, User>(
             "SELECT * FROM users WHERE email = ?"
@@ -132,15 +140,13 @@ impl AuthService {
             ));
         }
 
-        // Generate JWT token
-        let token = generate_token(
-            &user.id,
-            &user.email,
-            &self.jwt_secret,
-            self.jwt_expiration_hours,
-        )?;
+        // Generate access token (short-lived)
+        let access_token = generate_access_token(&user.id, &user.email, &self.jwt_secret)?;
 
-        Ok((UserResponse::from(user), token))
+        // Generate refresh token (long-lived)
+        let refresh_token = self.create_refresh_token(&user.id, user_agent, ip_address).await?;
+
+        Ok((UserResponse::from(user), access_token, refresh_token))
     }
 
     /// Get user by ID

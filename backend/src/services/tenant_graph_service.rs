@@ -366,12 +366,14 @@ impl TenantGraphService {
     fn count_nodes(&self, graph_name: &str) -> Result<u64, AppError> {
         let result = self
             .falkordb_client
-            .query(graph_name, "MATCH (n) RETURN count(n)")
+            .query_with_stats(graph_name, "MATCH (n) RETURN count(n)")
             .map_err(|e| AppError::Database(format!("Failed to count nodes: {}", e)))?;
 
-        // Parse result - FalkorDB returns array
+        // Parse result from query_with_stats - data is Vec<Vec<String>>
         let count = result
+            .data
             .first()
+            .and_then(|row| row.first())
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
 
@@ -382,11 +384,14 @@ impl TenantGraphService {
     fn count_relationships(&self, graph_name: &str) -> Result<u64, AppError> {
         let result = self
             .falkordb_client
-            .query(graph_name, "MATCH ()-[r]->() RETURN count(r)")
+            .query_with_stats(graph_name, "MATCH ()-[r]->() RETURN count(r)")
             .map_err(|e| AppError::Database(format!("Failed to count relationships: {}", e)))?;
 
+        // Parse result from query_with_stats - data is Vec<Vec<String>>
         let count = result
+            .data
             .first()
+            .and_then(|row| row.first())
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
 

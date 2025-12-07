@@ -8,6 +8,8 @@
 //! - Stage-based pipeline execution
 //! - Real-time progress updates via pub/sub
 //! - Graceful shutdown support
+//! - **Real parsing with Tree-sitter via GraphUpdater**
+//! - **Actual FalkorDB insertion**
 //!
 //! # Example
 //!
@@ -18,6 +20,7 @@
 //!     job_service,
 //!     pubsub_service,
 //!     storage_service,
+//!     falkordb_client,
 //! );
 //!
 //! // Start the worker (runs until shutdown)
@@ -29,11 +32,15 @@ use std::time::Duration;
 use tokio::sync::{broadcast, RwLock};
 use tokio::time::interval;
 
+use crate::db::falkordb::FalkorDBClient;
 use crate::error::AppError;
+use crate::indexing::{GraphUpdater, GraphUpdaterConfig};
+use crate::models::ProjectStatus;
 use super::indexing_job_service::{
     IndexingJobService, IndexingJob, IndexingStage, IndexingStats, StageProgress,
 };
 use super::indexing_pubsub_service::IndexingPubSubService;
+use super::project_service::ProjectService;
 use super::storage_service::StorageService;
 
 /// Worker configuration
@@ -78,6 +85,8 @@ pub struct IndexingWorker {
     job_service: IndexingJobService,
     pubsub_service: IndexingPubSubService,
     storage_service: StorageService,
+    project_service: ProjectService,
+    falkordb_client: FalkorDBClient,
     config: WorkerConfig,
     state: Arc<RwLock<WorkerState>>,
     shutdown_tx: broadcast::Sender<()>,
@@ -91,12 +100,16 @@ impl IndexingWorker {
         job_service: IndexingJobService,
         pubsub_service: IndexingPubSubService,
         storage_service: StorageService,
+        project_service: ProjectService,
+        falkordb_client: FalkorDBClient,
     ) -> Self {
         let (shutdown_tx, _) = broadcast::channel(1);
         Self {
             job_service,
             pubsub_service,
             storage_service,
+            project_service,
+            falkordb_client,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -109,6 +122,8 @@ impl IndexingWorker {
         job_service: IndexingJobService,
         pubsub_service: IndexingPubSubService,
         storage_service: StorageService,
+        project_service: ProjectService,
+        falkordb_client: FalkorDBClient,
         config: WorkerConfig,
     ) -> Self {
         let (shutdown_tx, _) = broadcast::channel(1);
@@ -116,6 +131,8 @@ impl IndexingWorker {
             job_service,
             pubsub_service,
             storage_service,
+            project_service,
+            falkordb_client,
             config,
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -243,6 +260,14 @@ impl IndexingWorker {
         // Complete the job
         self.job_service.complete_job(job_id).await?;
 
+        // Update project status to Indexed
+        if let Err(e) = self.project_service.update_status(project_id, ProjectStatus::Indexed).await {
+            log::error!("Failed to update project {} status to indexed: {}", project_id, e);
+            // Don't fail the job for this - the indexing itself succeeded
+        } else {
+            log::info!("Project {} status updated to indexed", project_id);
+        }
+
         // Get final stats
         let final_job = self.job_service.get_job(job_id).await?
             .unwrap_or(job.clone());
@@ -262,7 +287,13 @@ impl IndexingWorker {
         Ok(())
     }
 
-    /// Stage 1: AST Parsing
+    /// Stage 1: AST Parsing using GraphUpdater
+    ///
+    /// This runs the complete parsing pipeline:
+    /// - Pass 1: Structure identification (packages, folders, files)
+    /// - Pass 2: Definition extraction with AST caching
+    /// - Pass 3: Call resolution
+    /// - Flush: Batched write to FalkorDB
     async fn stage_parsing(&self, job: &IndexingJob) -> Result<(), AppError> {
         let job_id = &job.id;
         let project_id = &job.project_id;
@@ -276,42 +307,79 @@ impl IndexingWorker {
             IndexingStage::Parsing,
         ).await?;
 
-        // Get file list
+        // Get source directory path
+        let source_path = self.storage_service.source_path(project_id);
+
+        // Get file list for progress tracking
         let files = self.storage_service.list_source_files(project_id)?;
         let total_files = files.len();
 
-        log::info!("Parsing {} files for job {}", total_files, job_id);
+        log::info!("Parsing {} files for job {} using GraphUpdater", total_files, job_id);
 
-        // TODO: Actually parse files with Tree-sitter
-        // For now, simulate parsing progress
-        let mut stats = IndexingStats::default();
-        stats.files_scanned = total_files;
+        // Publish initial progress
+        let progress = StageProgress::new(0, total_files);
+        self.job_service.update_progress(job_id, 0, total_files, None).await?;
+        self.pubsub_service.publish_progress(
+            project_id,
+            job_id,
+            IndexingStage::Parsing,
+            &progress,
+        ).await?;
 
-        for (i, _file) in files.iter().enumerate() {
-            // Update progress every 10 files or at the end
-            if i % 10 == 0 || i == total_files - 1 {
-                let progress = StageProgress::new(i + 1, total_files);
-                self.job_service.update_progress(job_id, i + 1, total_files, None).await?;
-                self.pubsub_service.publish_progress(
-                    project_id,
-                    job_id,
-                    IndexingStage::Parsing,
-                    &progress,
-                ).await?;
-            }
+        // Create GraphUpdater and run the indexing pipeline
+        let config = GraphUpdaterConfig::default();
 
-            // TODO: Parse file and extract entities
-            // For now, simulate with small delay
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        // Use spawn_blocking since GraphUpdater::run() is synchronous
+        let falkordb_client = self.falkordb_client.clone();
+        let project_id_clone = project_id.clone();
+
+        let result = tokio::task::spawn_blocking(move || {
+            let mut updater = GraphUpdater::new(
+                falkordb_client,
+                &source_path,
+                &project_id_clone,  // Use project_id as graph name prefix
+                config,
+            ).map_err(|e| AppError::InternalError(format!("Failed to create GraphUpdater: {}", e)))?;
+
+            updater.run()
+                .map_err(|e| AppError::InternalError(format!("GraphUpdater run failed: {}", e)))
+        }).await
+        .map_err(|e| AppError::InternalError(format!("Task join error: {}", e)))??;
+
+        log::info!(
+            "GraphUpdater completed: {} files, {} entities, {} relationships in {}ms",
+            result.stats.files_processed,
+            result.stats.entities_count,
+            result.stats.relationships_count,
+            result.stats.total_time_ms
+        );
+
+        // Log any warnings
+        for warning in &result.warnings {
+            log::warn!("GraphUpdater warning: {}", warning);
         }
 
-        // Update final stats (simulated)
-        stats.classes_found = total_files / 5;
-        stats.functions_found = total_files * 2;
-        stats.methods_found = total_files * 3;
-        stats.relationships_created = total_files * 5;
+        // Update final stats
+        let stats = IndexingStats {
+            files_scanned: result.stats.files_processed,
+            classes_found: result.stats.entities_count / 4, // Approximate
+            functions_found: result.stats.entities_count / 2,
+            methods_found: result.stats.entities_count / 4,
+            relationships_created: result.stats.relationships_count,
+            ..Default::default()
+        };
 
-        self.job_service.update_stats(job_id, stats).await?;
+        self.job_service.update_stats(job_id, stats.clone()).await?;
+
+        // Publish final progress
+        let final_progress = StageProgress::new(total_files, total_files);
+        self.job_service.update_progress(job_id, total_files, total_files, None).await?;
+        self.pubsub_service.publish_progress(
+            project_id,
+            job_id,
+            IndexingStage::Parsing,
+            &final_progress,
+        ).await?;
 
         Ok(())
     }
@@ -443,6 +511,12 @@ impl IndexingWorker {
             .unwrap_or(job.clone());
 
         self.job_service.fail_job(&job.id, error).await?;
+
+        // Update project status to Error
+        if let Err(e) = self.project_service.update_status(&job.project_id, ProjectStatus::Error).await {
+            log::error!("Failed to update project {} status to error: {}", job.project_id, e);
+        }
+
         self.pubsub_service.publish_failed(
             &job.project_id,
             &job.id,
