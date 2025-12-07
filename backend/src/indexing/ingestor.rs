@@ -669,6 +669,8 @@ impl GraphIngestor for FalkorDBIngestor {
             "CONTAINS_FILE" => RelationshipType::ContainsFile,
             "CONTAINS_MODULE" => RelationshipType::ContainsModule,
             "OVERRIDES" => RelationshipType::Overrides,
+            "USES_TYPE" => RelationshipType::UsesType,
+            "DEPENDS_ON" => RelationshipType::DependsOn,
             _ => {
                 error!("Unknown relationship type: {}", rel_type);
                 return;

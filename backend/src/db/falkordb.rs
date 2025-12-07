@@ -44,10 +44,14 @@ impl FalkorDBClient {
     }
 
     /// Execute a Cypher query
-    pub fn query(&self, graph_name: &str, cypher: &str) -> Result<Vec<String>, RedisError> {
+    ///
+    /// Returns the raw Value response from FalkorDB. For mutations (CREATE, MERGE, DELETE),
+    /// this is typically used to verify success. For queries that return data,
+    /// use `query_with_stats` for structured result parsing.
+    pub fn query(&self, graph_name: &str, cypher: &str) -> Result<Value, RedisError> {
         let mut conn = self.get_connection()?;
         // FalkorDB uses GRAPH.QUERY command
-        let result: Vec<String> = redis::cmd("GRAPH.QUERY")
+        let result: Value = redis::cmd("GRAPH.QUERY")
             .arg(graph_name)
             .arg(cypher)
             .query(&mut conn)?;
@@ -57,7 +61,7 @@ impl FalkorDBClient {
     /// Create a graph if it doesn't exist
     pub fn create_graph(&self, graph_name: &str) -> Result<(), RedisError> {
         let cypher = "RETURN 1"; // Simple query to initialize the graph
-        self.query(graph_name, cypher)?;
+        let _ = self.query(graph_name, cypher)?;
         Ok(())
     }
 
@@ -98,9 +102,10 @@ impl FalkorDBClient {
     /// Execute a read-only Cypher query.
     ///
     /// Uses GRAPH.RO_QUERY for better performance on read operations.
-    pub fn ro_query(&self, graph_name: &str, cypher: &str) -> Result<Vec<String>, RedisError> {
+    /// Returns the raw Value response from FalkorDB.
+    pub fn ro_query(&self, graph_name: &str, cypher: &str) -> Result<Value, RedisError> {
         let mut conn = self.get_connection()?;
-        let result: Vec<String> = redis::cmd("GRAPH.RO_QUERY")
+        let result: Value = redis::cmd("GRAPH.RO_QUERY")
             .arg(graph_name)
             .arg(cypher)
             .query(&mut conn)?;

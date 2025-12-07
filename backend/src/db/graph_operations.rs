@@ -149,7 +149,7 @@ impl GraphOperations {
         &self,
         graph_name: &str,
         qualified_name: &str,
-    ) -> Result<Vec<String>, RedisError> {
+    ) -> Result<redis::Value, RedisError> {
         let query = format!(
             "MATCH (n {{qualified_name: '{}'}}) RETURN n",
             qualified_name
@@ -164,7 +164,7 @@ impl GraphOperations {
         node_type: &NodeType,
         embedding: &[f32],
         limit: usize,
-    ) -> Result<Vec<String>, RedisError> {
+    ) -> Result<redis::Value, RedisError> {
         let index_name = match node_type {
             NodeType::Function => "func_embeddings",
             NodeType::Method => "method_embeddings",
@@ -194,7 +194,7 @@ impl GraphOperations {
         graph_name: &str,
         node_type: &NodeType,
         limit: Option<usize>,
-    ) -> Result<Vec<String>, RedisError> {
+    ) -> Result<redis::Value, RedisError> {
         let limit_clause = limit.map(|l| format!(" LIMIT {}", l)).unwrap_or_default();
         let query = format!(
             "MATCH (n:{}) RETURN n{}",
@@ -210,7 +210,7 @@ impl GraphOperations {
         graph_name: &str,
         function_qname: &str,
         depth: usize,
-    ) -> Result<Vec<String>, RedisError> {
+    ) -> Result<redis::Value, RedisError> {
         let query = format!(
             "MATCH path = (f {{qualified_name: '{}'}})-[:CALLS*1..{}]->(called) RETURN path",
             function_qname, depth
@@ -223,7 +223,7 @@ impl GraphOperations {
         &self,
         graph_name: &str,
         function_qname: &str,
-    ) -> Result<Vec<String>, RedisError> {
+    ) -> Result<redis::Value, RedisError> {
         let query = format!(
             "MATCH (caller)-[:CALLS]->(f {{qualified_name: '{}'}}) RETURN caller",
             function_qname
@@ -236,7 +236,7 @@ impl GraphOperations {
         &self,
         graph_name: &str,
         class_qname: &str,
-    ) -> Result<Vec<String>, RedisError> {
+    ) -> Result<redis::Value, RedisError> {
         let query = format!(
             "MATCH path = (c {{qualified_name: '{}'}})-[:INHERITS|IMPLEMENTS*]->(parent) RETURN path",
             class_qname

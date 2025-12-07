@@ -108,6 +108,10 @@ pub enum RelationshipType {
 
     // Dependency
     DependsOnExternal,
+
+    // Type Dependencies
+    UsesType,      // Function/Method uses a type in parameters or return type
+    DependsOn,     // Class depends on a type (field types)
 }
 
 impl RelationshipType {
@@ -126,6 +130,8 @@ impl RelationshipType {
             RelationshipType::Imports => "IMPORTS",
             RelationshipType::Exports => "EXPORTS",
             RelationshipType::DependsOnExternal => "DEPENDS_ON_EXTERNAL",
+            RelationshipType::UsesType => "USES_TYPE",
+            RelationshipType::DependsOn => "DEPENDS_ON",
         }
     }
 }
