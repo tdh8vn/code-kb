@@ -27,6 +27,8 @@ backend/target/
 backend/**/*.rs.bk
 backend/*.pdb
 backend/Cargo.lock
+backend/true/*
+sample-source/*
 
 # React Frontend
 frontend/node_modules/

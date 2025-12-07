@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-05 (P3-015 complete: Indexing Job System)
+**Last Updated**: 2025-12-05 (Starting Phase 7 Frontend)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 2 Complete → Phase 3 In Progress (67%)
+**Status**: Phase 3 Complete → Phase 7 In Progress (Phase 4-6 PAUSED)
 
 ---
 
@@ -12,13 +12,13 @@
 |-------|--------|----------|------------------|
 | Phase 1: Foundation | ✅ Complete | 100% | 25/25 |
 | Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
-| Phase 3: Project Management | 🔄 In Progress | 67% | 10/15 |
-| Phase 4: Embedding & Vector | 🔴 Not Started | 0% | 0/14 |
-| Phase 5: LLM Integration | 🔴 Not Started | 0% | 0/16 |
-| Phase 6: Query & Search | 🔴 Not Started | 0% | 0/10 |
-| Phase 7: Frontend | 🔴 Not Started | 0% | 0/28 |
+| Phase 3: Project Management | ✅ Complete | 100% | 15/15 |
+| Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
+| Phase 5: LLM Integration | ⏸️ PAUSED | 0% | 0/16 |
+| Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
+| Phase 7: Frontend | 🔄 In Progress | 61% | 17/28 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **40%** | **57/144** |
+| **Total** | 🔄 In Progress | **55%** | **79/144** |
 
 ---
 
@@ -290,41 +290,41 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-001 | Layout: Header, Sidebar, Footer | 🔴 CRITICAL | ⬜ | P1-002 | Base layout |
-| P7-002 | UI primitives: Button, Input, Modal | 🔴 CRITICAL | ⬜ | P7-001 | Radix UI + Tailwind |
-| P7-003 | Form components (React Hook Form + Zod) | 🔴 CRITICAL | ⬜ | P7-002 | Validation |
-| P7-004 | Toast notifications | 🟡 HIGH | ⬜ | P7-002 | Success, error, info |
-| P7-005 | Loading skeletons | 🟡 HIGH | ⬜ | P7-002 | UX improvement |
+| P7-001 | Layout: Header, Sidebar, Footer | 🔴 CRITICAL | ✅ | P1-002 | Header.tsx, Sidebar.tsx, Layout.tsx |
+| P7-002 | UI primitives: Button, Input, Modal | 🔴 CRITICAL | ✅ | P7-001 | Radix UI + Tailwind |
+| P7-003 | Form components (React Hook Form + Zod) | 🔴 CRITICAL | ✅ | P7-002 | Validation with Zod |
+| P7-004 | Toast notifications | 🟡 HIGH | ✅ | P7-002 | Radix Toast + ToastContextProvider |
+| P7-005 | Loading skeletons | 🟡 HIGH | ✅ | P7-002 | Skeleton, SkeletonCard, SkeletonTable |
 
 ### 7.2 Authentication Pages
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-006 | LoginPage | 🔴 CRITICAL | ⬜ | P1-022 | /login route |
-| P7-007 | RegisterPage | 🔴 CRITICAL | ⬜ | P1-023 | /register route |
-| P7-008 | Password reset flow | 🟡 HIGH | ⬜ | P7-006 | Email verification |
+| P7-006 | LoginPage | 🔴 CRITICAL | ✅ | P1-022 | Already existed from P1 |
+| P7-007 | RegisterPage | 🔴 CRITICAL | ✅ | P1-023 | Already existed from P1 |
+| P7-008 | Password reset flow | 🟡 HIGH | ⬜ | P7-006 | Email verification (deferred) |
 
 ### 7.3 Project Management Pages
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-009 | DashboardPage | 🔴 CRITICAL | ⬜ | P1-024 | Project list |
-| P7-010 | ProjectCard component | 🔴 CRITICAL | ⬜ | P7-009 | Status, actions |
-| P7-011 | CreateProjectModal | 🔴 CRITICAL | ⬜ | P7-009 | Name, description |
-| P7-012 | ProjectDetailPage | 🔴 CRITICAL | ⬜ | P7-009 | Project overview |
-| P7-013 | ProjectConfigPage | 🟡 HIGH | ⬜ | P7-012 | System overview wizard |
-| P7-014 | SystemOverviewWizard | 🟡 HIGH | ⬜ | P7-013 | Multi-step form |
+| P7-009 | DashboardPage | 🔴 CRITICAL | ✅ | P1-024 | Project list with create modal |
+| P7-010 | ProjectCard component | 🔴 CRITICAL | ✅ | P7-009 | Status badge, time ago |
+| P7-011 | CreateProjectModal | 🔴 CRITICAL | ✅ | P7-009 | Name, description form |
+| P7-012 | ProjectDetailPage | 🔴 CRITICAL | ✅ | P7-009 | Project overview, stats, actions |
+| P7-013 | ProjectConfigPage | 🟡 HIGH | ⬜ | P7-012 | System overview wizard (deferred) |
+| P7-014 | SystemOverviewWizard | 🟡 HIGH | ⬜ | P7-013 | Multi-step form (deferred) |
 
 ### 7.4 Upload & Indexing Pages
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-015 | FileUploader (drag-and-drop) | 🔴 CRITICAL | ⬜ | P7-012 | ZIP upload |
-| P7-016 | GitCloneForm | 🟡 HIGH | ⬜ | P7-012 | Git URL input |
-| P7-017 | IndexingProgressPage | 🔴 CRITICAL | ⬜ | P3-013 | Real-time via WebSocket |
-| P7-018 | StageIndicator (8 stages) | 🔴 CRITICAL | ⬜ | P7-017 | Visual progress |
-| P7-019 | ActivityLog component | 🟡 HIGH | ⬜ | P7-017 | Streaming log |
-| P7-020 | CostEstimate component | 🟡 HIGH | ⬜ | P7-017 | LLM cost preview |
+| P7-015 | FileUploader (drag-and-drop) | 🔴 CRITICAL | ✅ | P7-012 | react-dropzone, ZIP/tar.gz upload |
+| P7-016 | GitCloneForm | 🟡 HIGH | ✅ | P7-012 | Git URL, branch, auth token |
+| P7-017 | IndexingProgressPage | 🔴 CRITICAL | ✅ | P3-013 | Progress tracking (mock WS) |
+| P7-018 | StageIndicator (8 stages) | 🔴 CRITICAL | ✅ | P7-017 | Visual + compact variant |
+| P7-019 | ActivityLog component | 🟡 HIGH | ✅ | P7-017 | Collapsible, auto-scroll |
+| P7-020 | CostEstimate component | 🟡 HIGH | ✅ | P7-017 | Files, entities, time, cost display |
 
 ### 7.5 Query & Search Pages
 
