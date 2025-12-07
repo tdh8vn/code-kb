@@ -1,12 +1,12 @@
-// Project status state machine
+// Project status state machine (matches backend ProjectStatus enum)
 export type ProjectStatus =
   | 'created'
-  | 'configuring'
   | 'uploading'
   | 'uploaded'
   | 'indexing'
-  | 'ready'
-  | 'failed'
+  | 'indexed'
+  | 'error'
+  | 'deleted'
 
 // Indexing job status
 export type IndexingJobStatus =

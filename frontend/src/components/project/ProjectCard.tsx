@@ -7,7 +7,6 @@ import {
   CheckCircle,
   AlertCircle,
   Loader2,
-  Settings,
   Upload,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
@@ -16,16 +15,11 @@ interface ProjectCardProps {
   project: Project
 }
 
-const statusConfig = {
+const statusConfig: Record<string, { label: string; color: string; icon: typeof FolderOpen }> = {
   created: {
     label: 'Created',
     color: 'bg-gray-100 text-gray-700',
     icon: FolderOpen,
-  },
-  configuring: {
-    label: 'Configuring',
-    color: 'bg-yellow-100 text-yellow-700',
-    icon: Settings,
   },
   uploading: {
     label: 'Uploading',
@@ -42,20 +36,31 @@ const statusConfig = {
     color: 'bg-purple-100 text-purple-700',
     icon: Loader2,
   },
-  ready: {
-    label: 'Ready',
+  indexed: {
+    label: 'Indexed',
     color: 'bg-green-100 text-green-700',
     icon: CheckCircle,
   },
-  failed: {
-    label: 'Failed',
+  error: {
+    label: 'Error',
     color: 'bg-red-100 text-red-700',
     icon: AlertCircle,
   },
+  deleted: {
+    label: 'Deleted',
+    color: 'bg-gray-100 text-gray-500',
+    icon: FolderOpen,
+  },
+}
+
+const defaultStatus = {
+  label: 'Unknown',
+  color: 'bg-gray-100 text-gray-500',
+  icon: FolderOpen,
 }
 
 export function ProjectCard({ project }: ProjectCardProps) {
-  const status = statusConfig[project.status]
+  const status = statusConfig[project.status] || defaultStatus
   const StatusIcon = status.icon
 
   return (
