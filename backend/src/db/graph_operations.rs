@@ -55,6 +55,27 @@ impl GraphOperations {
             let _ = self.client.query(graph_name, &query);
         }
 
+        // Create Feature-specific indexes (Feature uses 'code' instead of 'qualified_name')
+        let feature_code_index = format!(
+            "CREATE INDEX FOR (n:{}) ON (n.code)",
+            NodeType::Feature.as_str()
+        );
+        let _ = self.client.query(graph_name, &feature_code_index);
+
+        // Create composite index for tenant_id + code (unique constraint)
+        let feature_composite_index = format!(
+            "CREATE INDEX FOR (n:{}) ON (n.tenant_id, n.code)",
+            NodeType::Feature.as_str()
+        );
+        let _ = self.client.query(graph_name, &feature_composite_index);
+
+        // Create index on criticality for Feature nodes
+        let feature_criticality_index = format!(
+            "CREATE INDEX FOR (n:{}) ON (n.criticality)",
+            NodeType::Feature.as_str()
+        );
+        let _ = self.client.query(graph_name, &feature_criticality_index);
+
         Ok(())
     }
 

@@ -1,0 +1,832 @@
+//! Enrichment Template service (P5-029)
+//!
+//! This module provides CRUD operations for enrichment prompt templates.
+//!
+//! # Features
+//!
+//! - Create custom enrichment templates per project
+//! - Get active template for entity type (Class/Method/Module)
+//! - List default and project templates
+//! - Create templates from defaults
+//! - Template rendering with Handlebars
+//! - Output validation based on field definitions
+
+use sqlx::MySqlPool;
+use uuid::Uuid;
+
+use crate::error::AppError;
+use crate::models::{
+    CreateEnrichmentTemplateRequest, CreateFromDefaultRequest, DefaultEnrichmentTemplateResponse,
+    DefaultEnrichmentTemplateRow, EnrichmentEntityType, EnrichmentTemplateInfo,
+    EnrichmentTemplateResponse, EnrichmentTemplateRow, ListTemplatesQuery,
+    TemplateRenderContext, UpdateEnrichmentTemplateRequest,
+};
+
+/// Enrichment Template management service.
+///
+/// Provides CRUD operations for enrichment templates with MySQL persistence.
+#[derive(Clone)]
+pub struct EnrichmentTemplateService {
+    db_pool: MySqlPool,
+}
+
+impl EnrichmentTemplateService {
+    /// Create a new EnrichmentTemplateService.
+    pub fn new(db_pool: MySqlPool) -> Self {
+        Self { db_pool }
+    }
+
+    // =========================================================================
+    // DEFAULT TEMPLATES - System-wide templates
+    // =========================================================================
+
+    /// List all default enrichment templates.
+    pub async fn list_default_templates(
+        &self,
+    ) -> Result<Vec<DefaultEnrichmentTemplateResponse>, AppError> {
+        let rows = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
+            "SELECT * FROM default_enrichment_templates ORDER BY display_order",
+        )
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to list default templates: {}", e)))?;
+
+        rows.into_iter()
+            .map(|row| {
+                DefaultEnrichmentTemplateResponse::try_from(row)
+                    .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))
+            })
+            .collect()
+    }
+
+    /// Get a default template by ID.
+    pub async fn get_default_template(
+        &self,
+        template_id: &str,
+    ) -> Result<DefaultEnrichmentTemplateResponse, AppError> {
+        let row = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
+            "SELECT * FROM default_enrichment_templates WHERE id = ?",
+        )
+        .bind(template_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch default template: {}", e)))?;
+
+        match row {
+            Some(r) => DefaultEnrichmentTemplateResponse::try_from(r)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e))),
+            None => Err(AppError::NotFound(format!(
+                "Default template {} not found",
+                template_id
+            ))),
+        }
+    }
+
+    /// Get default template for entity type.
+    pub async fn get_default_template_for_entity(
+        &self,
+        entity_type: EnrichmentEntityType,
+    ) -> Result<DefaultEnrichmentTemplateResponse, AppError> {
+        let entity_type_str = entity_type.to_string();
+        let row = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
+            "SELECT * FROM default_enrichment_templates WHERE entity_type = ?",
+        )
+        .bind(&entity_type_str)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch default template: {}", e)))?;
+
+        match row {
+            Some(r) => DefaultEnrichmentTemplateResponse::try_from(r)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e))),
+            None => Err(AppError::NotFound(format!(
+                "Default template for {} not found",
+                entity_type
+            ))),
+        }
+    }
+
+    // =========================================================================
+    // PROJECT TEMPLATES - Per-project custom templates
+    // =========================================================================
+
+    /// Get active template for a project and entity type.
+    ///
+    /// Returns the project's custom template if one exists and is active,
+    /// otherwise falls back to the default template.
+    pub async fn get_active_template(
+        &self,
+        project_id: &str,
+        entity_type: EnrichmentEntityType,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        let entity_type_str = entity_type.to_string();
+
+        // Try to get project-specific active template
+        let row = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM enrichment_templates
+            WHERE project_id = ? AND entity_type = ? AND is_active = TRUE
+            ORDER BY updated_at DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(project_id)
+        .bind(&entity_type_str)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch template: {}", e)))?;
+
+        match row {
+            Some(r) => EnrichmentTemplateResponse::try_from(r)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e))),
+            None => {
+                // Fall back to default template
+                let default = self.get_default_template_for_entity(entity_type).await?;
+                Ok(self.convert_default_to_response(project_id, default))
+            }
+        }
+    }
+
+    /// Get a specific template by ID.
+    pub async fn get_template_by_id(
+        &self,
+        project_id: &str,
+        template_id: &str,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        let row = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            "SELECT * FROM enrichment_templates WHERE id = ? AND project_id = ?",
+        )
+        .bind(template_id)
+        .bind(project_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch template: {}", e)))?;
+
+        match row {
+            Some(r) => EnrichmentTemplateResponse::try_from(r)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e))),
+            None => Err(AppError::NotFound(format!(
+                "Template {} not found",
+                template_id
+            ))),
+        }
+    }
+
+    /// List all templates for a project.
+    pub async fn list_templates(
+        &self,
+        project_id: &str,
+        query: ListTemplatesQuery,
+    ) -> Result<Vec<EnrichmentTemplateInfo>, AppError> {
+        let mut sql = String::from(
+            "SELECT * FROM enrichment_templates WHERE project_id = ?",
+        );
+
+        if let Some(ref entity_type) = query.entity_type {
+            sql.push_str(&format!(" AND entity_type = '{}'", entity_type));
+        }
+
+        if let Some(is_active) = query.is_active {
+            sql.push_str(&format!(" AND is_active = {}", is_active));
+        }
+
+        sql.push_str(" ORDER BY entity_type, updated_at DESC");
+
+        let rows = sqlx::query_as::<_, EnrichmentTemplateRow>(&sql)
+            .bind(project_id)
+            .fetch_all(&self.db_pool)
+            .await
+            .map_err(|e| AppError::Database(format!("Failed to list templates: {}", e)))?;
+
+        rows.into_iter()
+            .map(|row| {
+                EnrichmentTemplateInfo::try_from(row)
+                    .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))
+            })
+            .collect()
+    }
+
+    /// Create a new enrichment template.
+    pub async fn create_template(
+        &self,
+        project_id: &str,
+        request: CreateEnrichmentTemplateRequest,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        // Validate request
+        self.validate_template_request(&request)?;
+
+        // If this template should be active, deactivate others of same type
+        if request.is_active {
+            self.deactivate_templates_for_entity(project_id, request.entity_type)
+                .await?;
+        }
+
+        // Generate template ID
+        let template_id = Uuid::new_v4().to_string();
+        let entity_type_str = request.entity_type.to_string();
+
+        // Serialize JSON fields
+        let required_fields_json = serde_json::to_value(&request.required_fields)
+            .map_err(|e| AppError::BadRequest(format!("Invalid required_fields: {}", e)))?;
+        let custom_fields_json = request
+            .custom_fields
+            .as_ref()
+            .map(|f| serde_json::to_value(f))
+            .transpose()
+            .map_err(|e| AppError::BadRequest(format!("Invalid custom_fields: {}", e)))?;
+        let validation_rules_json = request
+            .validation_rules
+            .as_ref()
+            .map(|r| serde_json::to_value(r))
+            .transpose()
+            .map_err(|e| AppError::BadRequest(format!("Invalid validation_rules: {}", e)))?;
+
+        // Insert template
+        sqlx::query(
+            r#"
+            INSERT INTO enrichment_templates
+            (id, project_id, entity_type, template_name, template_version,
+             system_prompt, prompt_template, required_fields, custom_fields,
+             validation_rules, is_active, is_system)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+            "#,
+        )
+        .bind(&template_id)
+        .bind(project_id)
+        .bind(&entity_type_str)
+        .bind(&request.template_name)
+        .bind(&request.template_version)
+        .bind(&request.system_prompt)
+        .bind(&request.prompt_template)
+        .bind(&required_fields_json)
+        .bind(&custom_fields_json)
+        .bind(&validation_rules_json)
+        .bind(request.is_active)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to create template: {}", e)))?;
+
+        // Return created template
+        self.get_template_by_id(project_id, &template_id).await
+    }
+
+    /// Update an existing template.
+    pub async fn update_template(
+        &self,
+        project_id: &str,
+        template_id: &str,
+        request: UpdateEnrichmentTemplateRequest,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        // Verify template exists
+        let existing = self.get_template_by_id(project_id, template_id).await?;
+
+        // Don't allow updating system templates
+        if existing.is_system {
+            return Err(AppError::BadRequest(
+                "Cannot modify system templates. Create a custom template instead.".to_string(),
+            ));
+        }
+
+        // Build UPDATE query dynamically based on provided fields
+        let mut updates = Vec::new();
+
+        if request.template_name.is_some() {
+            updates.push("template_name = ?");
+        }
+        if request.template_version.is_some() {
+            updates.push("template_version = ?");
+        }
+        if request.system_prompt.is_some() {
+            updates.push("system_prompt = ?");
+        }
+        if request.prompt_template.is_some() {
+            updates.push("prompt_template = ?");
+        }
+        if request.required_fields.is_some() {
+            updates.push("required_fields = ?");
+        }
+        if request.custom_fields.is_some() {
+            updates.push("custom_fields = ?");
+        }
+        if request.validation_rules.is_some() {
+            updates.push("validation_rules = ?");
+        }
+
+        if updates.is_empty() {
+            return Ok(existing);
+        }
+
+        updates.push("updated_at = NOW()");
+
+        let sql = format!(
+            "UPDATE enrichment_templates SET {} WHERE id = ? AND project_id = ?",
+            updates.join(", ")
+        );
+
+        // Build and execute query with dynamic bindings
+        let mut query = sqlx::query(&sql);
+
+        if let Some(ref name) = request.template_name {
+            query = query.bind(name);
+        }
+        if let Some(ref version) = request.template_version {
+            query = query.bind(version);
+        }
+        if let Some(ref prompt) = request.system_prompt {
+            query = query.bind(prompt);
+        }
+        if let Some(ref prompt) = request.prompt_template {
+            query = query.bind(prompt);
+        }
+        if let Some(ref fields) = request.required_fields {
+            let json = serde_json::to_value(fields)
+                .map_err(|e| AppError::BadRequest(format!("Invalid required_fields: {}", e)))?;
+            query = query.bind(json);
+        }
+        if let Some(ref fields) = request.custom_fields {
+            let json = serde_json::to_value(fields)
+                .map_err(|e| AppError::BadRequest(format!("Invalid custom_fields: {}", e)))?;
+            query = query.bind(json);
+        }
+        if let Some(ref rules) = request.validation_rules {
+            let json = serde_json::to_value(rules)
+                .map_err(|e| AppError::BadRequest(format!("Invalid validation_rules: {}", e)))?;
+            query = query.bind(json);
+        }
+
+        query = query.bind(template_id).bind(project_id);
+
+        query
+            .execute(&self.db_pool)
+            .await
+            .map_err(|e| AppError::Database(format!("Failed to update template: {}", e)))?;
+
+        self.get_template_by_id(project_id, template_id).await
+    }
+
+    /// Delete a template.
+    pub async fn delete_template(
+        &self,
+        project_id: &str,
+        template_id: &str,
+    ) -> Result<(), AppError> {
+        // Check template exists and is not a system template
+        let existing = self.get_template_by_id(project_id, template_id).await?;
+
+        if existing.is_system {
+            return Err(AppError::BadRequest(
+                "Cannot delete system templates.".to_string(),
+            ));
+        }
+
+        let result = sqlx::query(
+            "DELETE FROM enrichment_templates WHERE id = ? AND project_id = ?",
+        )
+        .bind(template_id)
+        .bind(project_id)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to delete template: {}", e)))?;
+
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!(
+                "Template {} not found",
+                template_id
+            )));
+        }
+
+        Ok(())
+    }
+
+    /// Activate a template (deactivates others of same entity type).
+    pub async fn activate_template(
+        &self,
+        project_id: &str,
+        template_id: &str,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        // Get template to find entity type
+        let template = self.get_template_by_id(project_id, template_id).await?;
+        let entity_type: EnrichmentEntityType = template
+            .entity_type
+            .parse()
+            .map_err(|e| AppError::InternalError(format!("Invalid entity type: {}", e)))?;
+
+        // Deactivate all templates of same entity type
+        self.deactivate_templates_for_entity(project_id, entity_type)
+            .await?;
+
+        // Activate this template
+        sqlx::query(
+            "UPDATE enrichment_templates SET is_active = TRUE, updated_at = NOW() WHERE id = ? AND project_id = ?",
+        )
+        .bind(template_id)
+        .bind(project_id)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to activate template: {}", e)))?;
+
+        self.get_template_by_id(project_id, template_id).await
+    }
+
+    /// Create a project template from a default template.
+    pub async fn create_from_default(
+        &self,
+        project_id: &str,
+        request: CreateFromDefaultRequest,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        // Get the default template
+        let default = self.get_default_template(&request.default_template_id).await?;
+
+        // Merge fields
+        let mut required_fields = default.required_fields;
+        if let Some(additional) = request.additional_fields {
+            required_fields.extend(additional);
+        }
+
+        // Create new template
+        let entity_type: EnrichmentEntityType = default
+            .entity_type
+            .parse()
+            .map_err(|e| AppError::InternalError(format!("Invalid entity type: {}", e)))?;
+
+        let create_request = CreateEnrichmentTemplateRequest {
+            entity_type,
+            template_name: request
+                .template_name
+                .unwrap_or(format!("Custom {}", default.template_name)),
+            template_version: "1.0".to_string(),
+            system_prompt: request.system_prompt,
+            prompt_template: default.prompt_template,
+            required_fields,
+            custom_fields: None,
+            validation_rules: None,
+            is_active: true,
+        };
+
+        self.create_template(project_id, create_request).await
+    }
+
+    // =========================================================================
+    // TEMPLATE RENDERING
+    // =========================================================================
+
+    /// Render a template with context.
+    ///
+    /// Uses Handlebars-style variable substitution.
+    pub fn render_template(
+        &self,
+        template: &EnrichmentTemplateResponse,
+        context: &TemplateRenderContext,
+    ) -> Result<String, AppError> {
+        let mut result = template.prompt_template.clone();
+
+        // Convert context to JSON for iteration
+        let context_json = serde_json::to_value(context)
+            .map_err(|e| AppError::InternalError(format!("Failed to serialize context: {}", e)))?;
+
+        // Process {{#each}} blocks first
+        result = self.process_each_blocks(&result, &context_json)?;
+
+        // Replace simple {{variable}} placeholders
+        result = self.replace_placeholders(&result, &context_json)?;
+
+        Ok(result)
+    }
+
+    /// Generate the expected JSON schema from field definitions.
+    pub fn generate_output_schema(
+        &self,
+        template: &EnrichmentTemplateResponse,
+    ) -> serde_json::Value {
+        let mut properties = serde_json::Map::new();
+        let mut required = Vec::new();
+
+        for field in &template.required_fields {
+            properties.insert(
+                field.field_name.clone(),
+                self.field_to_json_schema(&field.field_type),
+            );
+            if field.is_required {
+                required.push(serde_json::Value::String(field.field_name.clone()));
+            }
+        }
+
+        if let Some(ref custom_fields) = template.custom_fields {
+            for field in custom_fields {
+                properties.insert(
+                    field.field_name.clone(),
+                    self.field_to_json_schema(&field.field_type),
+                );
+                if field.is_required {
+                    required.push(serde_json::Value::String(field.field_name.clone()));
+                }
+            }
+        }
+
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": required
+        })
+    }
+
+    // =========================================================================
+    // PRIVATE HELPERS
+    // =========================================================================
+
+    /// Validate template request.
+    fn validate_template_request(
+        &self,
+        request: &CreateEnrichmentTemplateRequest,
+    ) -> Result<(), AppError> {
+        if request.template_name.trim().is_empty() {
+            return Err(AppError::BadRequest(
+                "Template name cannot be empty".to_string(),
+            ));
+        }
+
+        if request.prompt_template.trim().is_empty() {
+            return Err(AppError::BadRequest(
+                "Prompt template cannot be empty".to_string(),
+            ));
+        }
+
+        if request.required_fields.is_empty() {
+            return Err(AppError::BadRequest(
+                "At least one required field must be defined".to_string(),
+            ));
+        }
+
+        // Validate field definitions
+        for field in &request.required_fields {
+            if field.field_name.trim().is_empty() {
+                return Err(AppError::BadRequest(
+                    "Field name cannot be empty".to_string(),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Deactivate all templates for an entity type.
+    async fn deactivate_templates_for_entity(
+        &self,
+        project_id: &str,
+        entity_type: EnrichmentEntityType,
+    ) -> Result<(), AppError> {
+        let entity_type_str = entity_type.to_string();
+
+        sqlx::query(
+            "UPDATE enrichment_templates SET is_active = FALSE WHERE project_id = ? AND entity_type = ?",
+        )
+        .bind(project_id)
+        .bind(&entity_type_str)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to deactivate templates: {}", e)))?;
+
+        Ok(())
+    }
+
+    /// Convert default template to response format.
+    fn convert_default_to_response(
+        &self,
+        project_id: &str,
+        default: DefaultEnrichmentTemplateResponse,
+    ) -> EnrichmentTemplateResponse {
+        EnrichmentTemplateResponse {
+            id: default.id,
+            project_id: project_id.to_string(),
+            entity_type: default.entity_type,
+            template_name: default.template_name,
+            template_version: default.template_version,
+            system_prompt: None,
+            prompt_template: default.prompt_template,
+            required_fields: default.required_fields,
+            custom_fields: None,
+            validation_rules: None,
+            is_active: true,
+            is_system: true,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: chrono::Utc::now().to_rfc3339(),
+        }
+    }
+
+    /// Process {{#each}} blocks in templates.
+    fn process_each_blocks(
+        &self,
+        template: &str,
+        context: &serde_json::Value,
+    ) -> Result<String, AppError> {
+        let mut result = template.to_string();
+
+        loop {
+            let start_tag = "{{#each ";
+            let end_tag = "{{/each}}";
+
+            let start_pos = match result.rfind(start_tag) {
+                Some(pos) => pos,
+                None => break,
+            };
+
+            let after_start = &result[start_pos + start_tag.len()..];
+            let var_end = match after_start.find("}}") {
+                Some(pos) => pos,
+                None => break,
+            };
+            let var_name = after_start[..var_end].trim();
+
+            let content_start = start_pos + start_tag.len() + var_end + 2;
+            let content_end = match result[content_start..].find(end_tag) {
+                Some(pos) => content_start + pos,
+                None => break,
+            };
+
+            let block_content = &result[content_start..content_end];
+            let full_block_end = content_end + end_tag.len();
+
+            let rendered = if let Some(arr) = context.get(var_name).and_then(|v| v.as_array()) {
+                arr.iter()
+                    .map(|item| self.render_each_item(block_content, item))
+                    .collect::<Vec<_>>()
+                    .join("")
+            } else {
+                String::new()
+            };
+
+            result = format!(
+                "{}{}{}",
+                &result[..start_pos],
+                rendered,
+                &result[full_block_end..]
+            );
+        }
+
+        Ok(result)
+    }
+
+    /// Render a single item in an {{#each}} block.
+    fn render_each_item(&self, block: &str, item: &serde_json::Value) -> String {
+        let mut result = block.to_string();
+
+        match item {
+            serde_json::Value::Object(obj) => {
+                for (key, value) in obj {
+                    let placeholder = format!("{{{{this.{}}}}}", key);
+                    let replacement = match value {
+                        serde_json::Value::String(s) => s.clone(),
+                        serde_json::Value::Number(n) => n.to_string(),
+                        serde_json::Value::Bool(b) => b.to_string(),
+                        _ => value.to_string(),
+                    };
+                    result = result.replace(&placeholder, &replacement);
+                }
+            }
+            serde_json::Value::String(s) => {
+                result = result.replace("{{this}}", s);
+            }
+            _ => {
+                result = result.replace("{{this}}", &item.to_string());
+            }
+        }
+
+        result
+    }
+
+    /// Replace simple {{variable}} placeholders.
+    fn replace_placeholders(
+        &self,
+        template: &str,
+        context: &serde_json::Value,
+    ) -> Result<String, AppError> {
+        let mut result = template.to_string();
+
+        if let Some(obj) = context.as_object() {
+            for (key, value) in obj {
+                let placeholder = format!("{{{{{}}}}}", key);
+                let replacement = match value {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Array(arr) => arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    _ => continue,
+                };
+                result = result.replace(&placeholder, &replacement);
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Convert FieldType to JSON Schema.
+    fn field_to_json_schema(&self, field_type: &crate::models::FieldType) -> serde_json::Value {
+        use crate::models::FieldType;
+
+        match field_type {
+            FieldType::Simple(t) => match t.as_str() {
+                "String" => serde_json::json!({"type": "string"}),
+                "Integer" => serde_json::json!({"type": "integer"}),
+                "Float" => serde_json::json!({"type": "number"}),
+                "Boolean" => serde_json::json!({"type": "boolean"}),
+                _ => serde_json::json!({"type": "string"}),
+            },
+            FieldType::Enum { Enum: values } => serde_json::json!({
+                "type": "string",
+                "enum": values
+            }),
+            FieldType::Array { Array: inner } => serde_json::json!({
+                "type": "array",
+                "items": {"type": inner.to_lowercase()}
+            }),
+            FieldType::Object { Object: fields } => {
+                let mut properties = serde_json::Map::new();
+                for field in fields {
+                    properties.insert(
+                        field.field_name.clone(),
+                        self.field_to_json_schema(&field.field_type),
+                    );
+                }
+                serde_json::json!({
+                    "type": "object",
+                    "properties": properties
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_entity_type_conversion() {
+        let class_type = EnrichmentEntityType::Class;
+        assert_eq!(class_type.to_string(), "Class");
+
+        let parsed: EnrichmentEntityType = "Method".parse().unwrap();
+        assert_eq!(parsed, EnrichmentEntityType::Method);
+    }
+
+    #[test]
+    fn test_field_to_json_schema_simple() {
+        let service = EnrichmentTemplateService {
+            db_pool: sqlx::MySqlPool::connect_lazy("mysql://test").unwrap(),
+        };
+
+        use crate::models::FieldType;
+
+        let schema = service.field_to_json_schema(&FieldType::Simple("String".to_string()));
+        assert_eq!(schema, serde_json::json!({"type": "string"}));
+
+        let schema = service.field_to_json_schema(&FieldType::Simple("Integer".to_string()));
+        assert_eq!(schema, serde_json::json!({"type": "integer"}));
+    }
+
+    #[test]
+    fn test_field_to_json_schema_enum() {
+        let service = EnrichmentTemplateService {
+            db_pool: sqlx::MySqlPool::connect_lazy("mysql://test").unwrap(),
+        };
+
+        use crate::models::FieldType;
+
+        let schema = service.field_to_json_schema(&FieldType::Enum {
+            Enum: vec!["Low".to_string(), "Medium".to_string(), "High".to_string()],
+        });
+
+        assert_eq!(
+            schema,
+            serde_json::json!({
+                "type": "string",
+                "enum": ["Low", "Medium", "High"]
+            })
+        );
+    }
+
+    #[test]
+    fn test_field_to_json_schema_array() {
+        let service = EnrichmentTemplateService {
+            db_pool: sqlx::MySqlPool::connect_lazy("mysql://test").unwrap(),
+        };
+
+        use crate::models::FieldType;
+
+        let schema = service.field_to_json_schema(&FieldType::Array {
+            Array: "String".to_string(),
+        });
+
+        assert_eq!(
+            schema,
+            serde_json::json!({
+                "type": "array",
+                "items": {"type": "string"}
+            })
+        );
+    }
+}

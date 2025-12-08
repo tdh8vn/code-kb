@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-05 (Starting Phase 7 Frontend)
+**Last Updated**: 2025-12-08 (Completed P5-020, P5-010, P5-023 - Batch LLM + Prompt Generation)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 3 Complete → Phase 7 In Progress (Phase 4-6 PAUSED)
+**Status**: Phase 3 Complete → Phase 5 & 7 In Progress (Phase 4, 6 PAUSED)
 
 ---
 
@@ -14,11 +14,11 @@
 | Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
 | Phase 3: Project Management | ✅ Complete | 100% | 15/15 |
 | Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
-| Phase 5: LLM Integration | ⏸️ PAUSED | 0% | 0/16 |
+| Phase 5: LLM Integration | 🔄 In Progress | 53% | 18/34 |
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
-| Phase 7: Frontend | 🔄 In Progress | 61% | 17/28 |
+| Phase 7: Frontend | 🔄 In Progress | 50% | 17/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **55%** | **79/144** |
+| **Total** | 🔄 In Progress | **58%** | **97/168** |
 
 ---
 
@@ -38,10 +38,13 @@
 | REQ-10: Chunking for Long Functions | 🔧 MEDIUM | P4-011 | ⬜ |
 | REQ-11: Model Optimization | 🔧 MEDIUM | P8-009 | ⬜ |
 | REQ-12: FalkorDB Vector Integration | ⚡ CRITICAL | P4-006, P4-007 | ⬜ |
-| REQ-13: LLM-Based Data Enrichment | 📊 HIGH | P5-005 to P5-011 | ⬜ |
+| REQ-13: LLM-Based Data Enrichment | 📊 HIGH | P5-005 to P5-011 | 🔄 (P5-006/007/008/009 ✅) |
 | REQ-14: Generic Type Tracking | ⚡ CRITICAL | P2-013-A | ✅ Complete |
 | REQ-15: Method Reference Support | 📊 HIGH | P2-013-B | ✅ Complete |
 | REQ-16: Callback Body Call Tracking | ⚡ CRITICAL | P2-013-C | ✅ Complete |
+| REQ-17: Feature-based Code Clustering | ⚡ CRITICAL | P5-017, P5-018, P5-006/007/008, P5-026 to P5-028 | ✅ Complete |
+| REQ-18: Project System Prompt | ⚡ CRITICAL | P5-021 to P5-025 | ✅ Complete |
+| REQ-19: Custom Enrichment Templates | 📊 HIGH | P5-029 to P5-035 | ✅ Complete |
 
 ---
 
@@ -231,22 +234,56 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P5-001 | LLMProvider trait | 🔴 CRITICAL | ⬜ | P1-001 | Async trait |
-| P5-002 | Gemini API client | 🔴 CRITICAL | ⬜ | P5-001 | Default provider |
+| P5-001 | LLMProvider trait | 🔴 CRITICAL | ✅ | P1-001 | Async trait, object-safe with generate_json free function |
+| P5-002 | Gemini API client | 🔴 CRITICAL | ✅ | P5-001 | GeminiClient with async_trait |
 | P5-003 | OpenAI API client | 🟡 HIGH | ⬜ | P5-001 | Alternative |
-| P5-004 | Rate limiting & retry logic | 🔴 CRITICAL | ⬜ | P5-001 | Exponential backoff |
+| P5-004 | Rate limiting & retry logic | 🔴 CRITICAL | ✅ | P5-001 | RateLimitedProvider with token bucket + exponential backoff |
 
-### 5.2 Data Enrichment Pipeline (REQ-13)
+### 5.1.5 Feature Management (NEW - REQ-17)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-017 | Feature node schema in FalkorDB | 🔴 CRITICAL | ✅ | P1-012 | Create :Feature node, BELONGS_TO_FEATURE relationship |
+| P5-018 | Feature CRUD API endpoints | 🔴 CRITICAL | ✅ | P3-002, P5-017 | POST/GET/PUT/DELETE /api/projects/{id}/features |
+| P5-019 | ~~Pattern matching~~ → **LLM assigns in enrichment** | 🟢 LOW | ❌ REMOVED | - | Feature assignment done by LLM during enrichment (P5-006/007/008) |
+| P5-020 | Feature clustering report API | 🟡 HIGH | ✅ | P5-006 | GET /api/projects/{id}/features/analysis - Enhanced parsing |
+
+### 5.1.6 Project System Prompt (NEW - REQ-18)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-021 | ProjectSystemPrompt schema (MySQL) | 🔴 CRITICAL | ✅ | P1-006 | Table: project_system_prompts |
+| P5-022 | System prompt templates (5 types) | 🔴 CRITICAL | ✅ | P5-021 | Web app, Backend service, Library, Microservices, Monolith |
+| P5-023 | LLM-assisted prompt generation | 🟡 HIGH | ✅ | P5-002, P5-021 | PromptGenerator + POST .../generate endpoint |
+| P5-024 | System prompt CRUD API | 🔴 CRITICAL | ✅ | P5-021 | GET/PUT /api/projects/{id}/system-prompt |
+| P5-025 | Staleness detection for prompts | 🟢 MEDIUM | ✅ | P5-024 | StalenessService + GET .../staleness endpoint |
+
+### 5.2 Data Enrichment Pipeline (REQ-13) - **WITH FEATURE ASSIGNMENT**
+
+> **Key Change**: LLM assigns feature_code during enrichment. Each enrichment prompt includes:
+> 1. Project System Prompt (context)
+> 2. Feature List (USER_AUTH, PAYMENT, etc.)
+> 3. Entity code + surrounding context
+>
+> LLM outputs: enrichment fields + `feature_code` + `feature_confidence` + `feature_reasoning`
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
 | P5-005 | System overview extraction | 🟡 HIGH | ⬜ | P5-002 | Architecture, tech stack |
-| P5-006 | Class enrichment (30+ fields) | 🟡 HIGH | ⬜ | P5-002 | See DATA_ENRICHMENT_SPEC |
-| P5-007 | Method enrichment (35+ fields) | 🟡 HIGH | ⬜ | P5-002 | Logic steps, errors |
-| P5-008 | Module enrichment | 🟡 HIGH | ⬜ | P5-002 | Business capabilities |
-| P5-009 | Redis caching (1-week TTL) | 🔴 CRITICAL | ⬜ | P5-006, P1-003 | 90% cache hit target |
-| P5-010 | Batched LLM requests (5 entities/call) | 🟡 HIGH | ⬜ | P5-006 | Cost optimization |
+| P5-006 | Class enrichment (30+ fields + feature) | 🔴 CRITICAL | ✅ | P5-002, P5-018, P5-024 | EnrichmentService.enrich_class() with feature assignment |
+| P5-007 | Method enrichment (35+ fields + feature) | 🔴 CRITICAL | ✅ | P5-002, P5-018, P5-024 | EnrichmentService.enrich_method() with feature assignment |
+| P5-008 | Module enrichment (+ feature) | 🟡 HIGH | ✅ | P5-002, P5-018, P5-024 | EnrichmentService.enrich_module() with feature assignment |
+| P5-009 | Redis caching (1-week TTL) | 🔴 CRITICAL | ✅ | P5-006, P1-003 | EnrichmentCache with content-hash keys, CacheMetrics |
+| P5-010 | Batched LLM requests (5 entities/call) | 🟡 HIGH | ✅ | P5-006 | enrich_classes_batch, enrich_methods_batch |
 | P5-011 | Cost estimation tool | 🟡 HIGH | ⬜ | P5-010 | <$100 per 100K LOC |
+
+### 5.2.5 Enrichment Post-Processing (Feature + Validation)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-026 | Enrichment prompt templates (Class/Method/Module) | 🔴 CRITICAL | ✅ | P5-002 | Prompts in EnrichmentService with system_prompt + features |
+| P5-027 | Enrichment output validation | 🔴 CRITICAL | ✅ | P5-026 | Serde defaults + required field validation in models |
+| P5-028 | BELONGS_TO_FEATURE + node property update | 🔴 CRITICAL | ✅ | P5-027, P5-017 | create_feature_relationship() + update_*_properties() |
 
 ### 5.3 Cypher Generation & RAG
 
@@ -257,6 +294,18 @@
 | P5-014 | Query response formatting | 🔴 CRITICAL | ⬜ | P5-013 | Markdown output |
 | P5-015 | Tool definitions for agent | 🟡 HIGH | ⬜ | P5-013 | Ref: tools/*.py |
 | P5-016 | Prompt templates | 🟡 HIGH | ⬜ | P5-013 | Ref: prompts.py |
+
+### 5.4 Custom Enrichment Templates (NEW - REQ-19)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-029 | EnrichmentPromptTemplate schema (MySQL) | 🔴 CRITICAL | ✅ | P1-006 | Table: enrichment_templates with FieldDefinition JSON |
+| P5-030 | Default templates (Class/Method/Module) | 🔴 CRITICAL | ✅ | P5-029 | 3 default templates với required_fields |
+| P5-031 | Custom template CRUD API | 🔴 CRITICAL | ✅ | P5-029 | POST/GET/PUT/DELETE /api/projects/{id}/enrichment-templates |
+| P5-032 | Template validation service | 🔴 CRITICAL | ✅ | P5-030 | TemplateValidationService with Handlebars validation |
+| P5-033 | LLM output validation against schema | 🔴 CRITICAL | ✅ | P5-032, P5-006 | LLMOutputValidator with type/enum/rule validation |
+| P5-034 | Store custom fields in FalkorDB | 🟡 HIGH | ✅ | P5-033 | CustomEnrichmentProperties, CustomEnrichmentService, FalkorDB storage |
+| P5-035 | Custom fields in embedding input | 🟡 HIGH | ✅ | P5-034, P4-003 | EmbeddingInputBuilder with custom_enrichment_text support |
 
 ---
 
@@ -343,6 +392,26 @@
 | P7-026 | GraphViewer (Cytoscape) | 🟡 HIGH | ⬜ | P7-012 | Interactive graph |
 | P7-027 | NodeDetails panel | 🟡 HIGH | ⬜ | P7-026 | Node properties |
 | P7-028 | RelationshipExplorer | 🟡 HIGH | ⬜ | P7-026 | CALLS, DEFINES, etc. |
+
+### 7.7 Feature & System Prompt UI (NEW)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-029 | FeatureListPage | 🔴 CRITICAL | ⬜ | P5-018 | CRUD danh sách features |
+| P7-030 | FeatureForm (create/edit) | 🔴 CRITICAL | ⬜ | P7-029 | code, name, description, criticality, package_patterns |
+| P7-031 | FeatureClusteringView | 🟡 HIGH | ⬜ | P7-029 | Hiển thị classes grouped by feature |
+| P7-032 | SystemPromptEditor | 🔴 CRITICAL | ⬜ | P5-024 | Markdown editor with preview |
+| P7-033 | SystemPromptTemplateSelector | 🔴 CRITICAL | ⬜ | P7-032 | Select from 5 templates |
+| P7-034 | LLMGeneratePromptButton | 🟡 HIGH | ⬜ | P5-023, P7-032 | Generate with LLM + loading state |
+
+### 7.8 Custom Enrichment Template UI (NEW)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P7-035 | EnrichmentTemplateListPage | 🟡 HIGH | ⬜ | P5-031 | List templates per entity type |
+| P7-036 | TemplateEditor (JSON/Visual) | 🟡 HIGH | ⬜ | P7-035 | Edit required_fields, custom_fields |
+| P7-037 | FieldDefinitionBuilder | 🟡 HIGH | ⬜ | P7-036 | Visual builder for field schema |
+| P7-038 | TemplatePreviewPanel | 🟢 MEDIUM | ⬜ | P7-036 | Preview generated prompt |
 
 ---
 

@@ -1,7 +1,7 @@
 # Database Schema Specification
 
-**Version**: 2.0
-**Date**: 2025-12-02
+**Version**: 2.1
+**Date**: 2025-12-08
 **Database**: FalkorDB (RedisGraph fork)
 **Status**: Approved
 **Authors**: System Architecture Team
@@ -66,7 +66,13 @@ The database schema is designed to:
 (:ExternalPackage)      // External dependencies
 ```
 
-**Total Node Types**: 15
+#### 2.1.4 Business Context Nodes
+
+```cypher
+(:Feature)              // Business feature/module for clustering code entities
+```
+
+**Total Node Types**: 16
 
 ### 2.2 Core Properties (All Nodes)
 
@@ -154,6 +160,53 @@ Applies to: `Module`
     exports: [String],              // Exported symbols
     is_entry_point: Boolean
 }
+```
+
+### 2.7 Feature Properties
+
+Applies to: `Feature`
+
+**Purpose**: Represents a business feature/module for clustering code entities. Each project can define its own set of features to organize code by business functionality.
+
+```cypher
+{
+    // === IDENTIFICATION (Required) ===
+    tenant_id: String,              // UUID of tenant (for multi-tenancy)
+    code: String,                   // Unique code within project (e.g., "USER_AUTH", "PAYMENT")
+    name: String,                   // Display name (e.g., "User Authentication")
+
+    // === DESCRIPTION (Required) ===
+    description: String,            // Detailed description of the feature
+
+    // === BUSINESS CONTEXT (Optional) ===
+    criticality: String,            // "Critical"|"High"|"Medium"|"Low"
+    owner_team: String,             // Team responsible for this feature
+
+    // === CLUSTERING HINTS (Optional) ===
+    package_patterns: [String],     // Package patterns to auto-assign (e.g., ["com.example.auth.*"])
+    keywords: [String],             // Keywords for LLM-based assignment
+
+    // === TIMESTAMPS ===
+    created_at: Integer,            // Unix timestamp when created
+    modified_at: Integer            // Last modification time
+}
+```
+
+**Example Feature Node:**
+
+```cypher
+CREATE (f:Feature {
+    tenant_id: "550e8400-e29b-41d4-a716-446655440000",
+    code: "USER_AUTH",
+    name: "User Authentication",
+    description: "Handles user registration, login, logout, password reset, and session management",
+    criticality: "Critical",
+    owner_team: "Security Team",
+    package_patterns: ["com.example.auth.*", "com.example.security.*"],
+    keywords: ["login", "logout", "password", "session", "token", "jwt"],
+    created_at: 1701432000,
+    modified_at: 1701432000
+})
 ```
 
 ---
@@ -558,6 +611,74 @@ All language-specific data is stored in the `metadata` JSON field:
 
 ---
 
+### 4.9 Business Context Relationships
+
+#### BELONGS_TO_FEATURE
+
+```cypher
+(entity)-[:BELONGS_TO_FEATURE]->(feature:Feature)
+```
+
+**From**: `Class`, `Interface`, `Enum`, `Function`, `Method`, `Module`
+**To**: `Feature`
+**Properties**:
+```cypher
+{
+    confidence: Float,           // 0.0 - 1.0 (how confident is the assignment)
+    assignment_method: String,   // "manual"|"pattern"|"llm"|"inherited"
+    assigned_at: Integer,        // Unix timestamp
+    assigned_by: String          // "user"|"system"|"enrichment"
+}
+```
+**Semantics**: Code entity belongs to a business feature
+
+**Assignment Methods**:
+- `"manual"`: Explicitly assigned by user (100% confidence)
+- `"pattern"`: Auto-assigned via package pattern matching (90% confidence)
+- `"llm"`: Assigned by LLM during enrichment (70-95% confidence)
+- `"inherited"`: Inherited from parent class/module (85% confidence)
+
+**Example:**
+```cypher
+// Manual assignment
+MATCH (c:Class {qualified_name: "com.example.auth.UserService"})
+MATCH (f:Feature {code: "USER_AUTH"})
+MERGE (c)-[:BELONGS_TO_FEATURE {
+    confidence: 1.0,
+    assignment_method: "manual",
+    assigned_at: 1701432000,
+    assigned_by: "user"
+}]->(f)
+
+// LLM-based assignment
+MATCH (c:Class {qualified_name: "com.example.payment.StripeClient"})
+MATCH (f:Feature {code: "PAYMENT"})
+MERGE (c)-[:BELONGS_TO_FEATURE {
+    confidence: 0.92,
+    assignment_method: "llm",
+    assigned_at: 1701432000,
+    assigned_by: "enrichment"
+}]->(f)
+```
+
+#### HAS_FEATURE
+
+```cypher
+(project:Project)-[:HAS_FEATURE]->(feature:Feature)
+```
+
+**From**: `Project`
+**To**: `Feature`
+**Properties**:
+```cypher
+{
+    display_order: Integer       // For UI ordering
+}
+```
+**Semantics**: Project defines a business feature
+
+---
+
 ## 5. INDEXING STRATEGY
 
 ### 5.1 Primary Indexes
@@ -576,6 +697,7 @@ CREATE CONSTRAINT ON (n:Function) ASSERT n.qualified_name IS UNIQUE;
 CREATE CONSTRAINT ON (n:Method) ASSERT n.qualified_name IS UNIQUE;
 CREATE CONSTRAINT ON (n:Constructor) ASSERT n.qualified_name IS UNIQUE;
 CREATE CONSTRAINT ON (n:ExternalPackage) ASSERT n.name IS UNIQUE;
+CREATE CONSTRAINT ON (n:Feature) ASSERT (n.tenant_id, n.code) IS UNIQUE;
 ```
 
 ### 5.2 Secondary Indexes
@@ -594,6 +716,10 @@ CREATE INDEX FOR (n:Function) ON (n.file_path);
 CREATE INDEX FOR (n:Class) ON (n.name);
 CREATE INDEX FOR (n:Function) ON (n.name);
 CREATE INDEX FOR (n:Method) ON (n.name);
+
+// Feature indexes
+CREATE INDEX FOR (n:Feature) ON (n.tenant_id);
+CREATE INDEX FOR (n:Feature) ON (n.tenant_id, n.criticality);
 ```
 
 ### 5.3 Full-Text Indexes (Optional)
@@ -713,6 +839,53 @@ RETURN child, parent
 MATCH (project:Project)-[d:DEPENDS_ON_EXTERNAL]->(pkg:ExternalPackage)
 WHERE project.name = $project_name
 RETURN pkg.name, d.version, d.dependency_type
+```
+
+### 7.8 Find All Classes in a Feature
+
+```cypher
+MATCH (c:Class)-[r:BELONGS_TO_FEATURE]->(f:Feature)
+WHERE f.code = $feature_code
+  AND f.tenant_id = $tenant_id
+RETURN c, r.confidence, r.assignment_method
+ORDER BY r.confidence DESC
+```
+
+### 7.9 Find Feature Distribution (Code Clustering Analysis)
+
+```cypher
+MATCH (f:Feature)<-[r:BELONGS_TO_FEATURE]-(entity)
+WHERE f.tenant_id = $tenant_id
+RETURN f.code, f.name,
+       count(entity) AS entity_count,
+       avg(r.confidence) AS avg_confidence,
+       collect(DISTINCT labels(entity)) AS entity_types
+ORDER BY entity_count DESC
+```
+
+### 7.10 Find Unassigned Classes (No Feature)
+
+```cypher
+MATCH (c:Class)
+WHERE c.tenant_id = $tenant_id
+  AND NOT (c)-[:BELONGS_TO_FEATURE]->(:Feature)
+RETURN c.qualified_name, c.name, c.file_path
+ORDER BY c.file_path
+```
+
+### 7.11 Find Cross-Feature Dependencies
+
+```cypher
+MATCH (c1:Class)-[:BELONGS_TO_FEATURE]->(f1:Feature),
+      (c2:Class)-[:BELONGS_TO_FEATURE]->(f2:Feature),
+      (m1:Method)<-[:DEFINES_METHOD]-(c1),
+      (m2:Method)<-[:DEFINES_METHOD]-(c2),
+      (m1)-[:CALLS]->(m2)
+WHERE f1 <> f2
+  AND f1.tenant_id = $tenant_id
+RETURN f1.code AS from_feature, f2.code AS to_feature,
+       count(*) AS call_count
+ORDER BY call_count DESC
 ```
 
 ---

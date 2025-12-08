@@ -4,6 +4,9 @@ pub mod project_config;
 pub mod indexing_job;
 pub mod api_key;
 pub mod refresh_token;
+pub mod feature;
+pub mod project_system_prompt;
+pub mod enrichment_template;
 
 pub use user::*;
 pub use project::*;
@@ -11,3 +14,6 @@ pub use project_config::*;
 pub use indexing_job::*;
 pub use api_key::*;
 pub use refresh_token::*;
+pub use feature::*;
+pub use project_system_prompt::*;
+pub use enrichment_template::*;

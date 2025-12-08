@@ -30,6 +30,9 @@ pub enum NodeType {
     ModuleInterface,
     ModuleImplementation,
     ExternalPackage,
+
+    // Business Context Nodes
+    Feature,
 }
 
 impl NodeType {
@@ -50,6 +53,7 @@ impl NodeType {
             NodeType::ModuleInterface => "ModuleInterface",
             NodeType::ModuleImplementation => "ModuleImplementation",
             NodeType::ExternalPackage => "ExternalPackage",
+            NodeType::Feature => "Feature",
         }
     }
 
@@ -112,6 +116,10 @@ pub enum RelationshipType {
     // Type Dependencies
     UsesType,      // Function/Method uses a type in parameters or return type
     DependsOn,     // Class depends on a type (field types)
+
+    // Business Context (Feature clustering)
+    BelongsToFeature, // Class/Method/Module -> Feature
+    HasFeature,       // Project -> Feature
 }
 
 impl RelationshipType {
@@ -132,6 +140,8 @@ impl RelationshipType {
             RelationshipType::DependsOnExternal => "DEPENDS_ON_EXTERNAL",
             RelationshipType::UsesType => "USES_TYPE",
             RelationshipType::DependsOn => "DEPENDS_ON",
+            RelationshipType::BelongsToFeature => "BELONGS_TO_FEATURE",
+            RelationshipType::HasFeature => "HAS_FEATURE",
         }
     }
 }
@@ -194,6 +204,152 @@ pub struct ModuleProperties {
 }
 
 // ============================================================================
+// CUSTOM ENRICHMENT PROPERTIES (P5-034)
+// ============================================================================
+
+/// Custom enrichment data from templates
+///
+/// These properties store enrichment data generated from custom templates,
+/// allowing flexible enrichment beyond the standard schema.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CustomEnrichmentProperties {
+    /// JSON blob containing all custom field values
+    /// Structure follows the active enrichment template for the entity type
+    pub custom_enrichment_data: Option<String>,
+
+    /// Flattened text representation for embedding generation (P5-035)
+    /// Contains concatenated string values from custom fields,
+    /// suitable for vector embedding input
+    pub custom_enrichment_text: Option<String>,
+
+    /// Template ID used for this enrichment
+    pub enrichment_template_id: Option<String>,
+
+    /// Template version at time of enrichment
+    pub enrichment_template_version: Option<String>,
+
+    /// Timestamp when custom enrichment was performed
+    pub custom_enriched_at: Option<i64>,
+}
+
+impl CustomEnrichmentProperties {
+    /// Create new empty custom enrichment properties
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create from JSON data and template info
+    pub fn from_enrichment(
+        data: serde_json::Value,
+        template_id: &str,
+        template_version: &str,
+    ) -> Self {
+        let text = Self::extract_text_from_json(&data);
+        Self {
+            custom_enrichment_data: Some(serde_json::to_string(&data).unwrap_or_default()),
+            custom_enrichment_text: Some(text),
+            enrichment_template_id: Some(template_id.to_string()),
+            enrichment_template_version: Some(template_version.to_string()),
+            custom_enriched_at: Some(chrono::Utc::now().timestamp()),
+        }
+    }
+
+    /// Extract text from JSON for embedding (P5-035)
+    /// Recursively extracts all string values from the JSON structure
+    pub fn extract_text_from_json(value: &serde_json::Value) -> String {
+        let mut texts = Vec::new();
+        Self::extract_strings_recursive(value, &mut texts);
+        texts.join(" | ")
+    }
+
+    /// Recursively extract strings from JSON
+    fn extract_strings_recursive(value: &serde_json::Value, texts: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(s) => {
+                if !s.trim().is_empty() {
+                    texts.push(s.clone());
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                for item in arr {
+                    Self::extract_strings_recursive(item, texts);
+                }
+            }
+            serde_json::Value::Object(obj) => {
+                for (key, val) in obj {
+                    // Add field name for context
+                    if let serde_json::Value::String(s) = val {
+                        if !s.trim().is_empty() {
+                            texts.push(format!("{}: {}", key, s));
+                        }
+                    } else {
+                        Self::extract_strings_recursive(val, texts);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Feature criticality levels
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FeatureCriticality {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl FeatureCriticality {
+    pub fn as_str(&self) -> &str {
+        match self {
+            FeatureCriticality::Critical => "Critical",
+            FeatureCriticality::High => "High",
+            FeatureCriticality::Medium => "Medium",
+            FeatureCriticality::Low => "Low",
+        }
+    }
+}
+
+impl Default for FeatureCriticality {
+    fn default() -> Self {
+        FeatureCriticality::Medium
+    }
+}
+
+/// Feature-specific properties (Business Context Nodes)
+///
+/// Represents a business feature/module for clustering code entities.
+/// Each project can define its own set of features to organize code by business functionality.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureProperties {
+    /// UUID of tenant (for multi-tenancy)
+    pub tenant_id: String,
+    /// Unique code within project (e.g., "USER_AUTH", "PAYMENT")
+    pub code: String,
+    /// Display name (e.g., "User Authentication")
+    pub name: String,
+    /// Detailed description of the feature
+    pub description: String,
+    /// Business criticality level
+    pub criticality: FeatureCriticality,
+    /// Team responsible for this feature (optional)
+    pub owner_team: Option<String>,
+    /// Package patterns for auto-assignment (e.g., ["com.example.auth.*"])
+    pub package_patterns: Option<Vec<String>>,
+    /// Keywords for LLM-based assignment
+    pub keywords: Option<Vec<String>>,
+    /// Display order in UI
+    pub display_order: Option<i32>,
+    /// Unix timestamp when created
+    pub created_at: i64,
+    /// Last modification time
+    pub modified_at: i64,
+}
+
+// ============================================================================
 // RELATIONSHIP PROPERTIES
 // ============================================================================
 
@@ -221,6 +377,56 @@ pub struct ImportsProperties {
     pub import_type: Option<String>, // "named"|"default"|"wildcard"|"qualified"
     pub alias: Option<String>,
     pub imported_names: Option<Vec<String>>,
+}
+
+/// Assignment method for BELONGS_TO_FEATURE relationship
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FeatureAssignmentMethod {
+    Manual,    // Explicitly assigned by user (100% confidence)
+    Pattern,   // Auto-assigned via package pattern matching (90% confidence)
+    Llm,       // Assigned by LLM during enrichment (70-95% confidence)
+    Inherited, // Inherited from parent class/module (85% confidence)
+}
+
+impl FeatureAssignmentMethod {
+    pub fn as_str(&self) -> &str {
+        match self {
+            FeatureAssignmentMethod::Manual => "manual",
+            FeatureAssignmentMethod::Pattern => "pattern",
+            FeatureAssignmentMethod::Llm => "llm",
+            FeatureAssignmentMethod::Inherited => "inherited",
+        }
+    }
+
+    pub fn default_confidence(&self) -> f32 {
+        match self {
+            FeatureAssignmentMethod::Manual => 1.0,
+            FeatureAssignmentMethod::Pattern => 0.90,
+            FeatureAssignmentMethod::Llm => 0.85,
+            FeatureAssignmentMethod::Inherited => 0.85,
+        }
+    }
+}
+
+/// BELONGS_TO_FEATURE relationship properties
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BelongsToFeatureProperties {
+    /// Confidence score (0.0 - 1.0)
+    pub confidence: f32,
+    /// How was this assignment made
+    pub assignment_method: FeatureAssignmentMethod,
+    /// Unix timestamp when assigned
+    pub assigned_at: i64,
+    /// Who assigned ("user", "system", "enrichment")
+    pub assigned_by: String,
+}
+
+/// HAS_FEATURE relationship properties
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HasFeatureProperties {
+    /// Display order in UI
+    pub display_order: Option<i32>,
 }
 
 // ============================================================================
@@ -302,5 +508,55 @@ mod tests {
         assert!(query.contains("func_embeddings"));
         assert!(query.contains("Function"));
         assert!(query.contains("768"));
+    }
+
+    #[test]
+    fn test_custom_enrichment_extract_text() {
+        use serde_json::json;
+
+        // Test simple string extraction
+        let data = json!({
+            "business_purpose": "Handles user authentication",
+            "summary": "Login service"
+        });
+        let text = CustomEnrichmentProperties::extract_text_from_json(&data);
+        assert!(text.contains("business_purpose: Handles user authentication"));
+        assert!(text.contains("summary: Login service"));
+    }
+
+    #[test]
+    fn test_custom_enrichment_extract_text_nested() {
+        use serde_json::json;
+
+        // Test nested array extraction
+        let data = json!({
+            "design_patterns": ["Singleton", "Factory"],
+            "layer": "Service"
+        });
+        let text = CustomEnrichmentProperties::extract_text_from_json(&data);
+        assert!(text.contains("Singleton"));
+        assert!(text.contains("Factory"));
+        assert!(text.contains("layer: Service"));
+    }
+
+    #[test]
+    fn test_custom_enrichment_from_enrichment() {
+        use serde_json::json;
+
+        let data = json!({
+            "feature": "USER_AUTH",
+            "purpose": "Authentication"
+        });
+        let props = CustomEnrichmentProperties::from_enrichment(
+            data,
+            "template_123",
+            "1.0.0"
+        );
+
+        assert!(props.custom_enrichment_data.is_some());
+        assert!(props.custom_enrichment_text.is_some());
+        assert_eq!(props.enrichment_template_id, Some("template_123".to_string()));
+        assert_eq!(props.enrichment_template_version, Some("1.0.0".to_string()));
+        assert!(props.custom_enriched_at.is_some());
     }
 }

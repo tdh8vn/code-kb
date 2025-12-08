@@ -5,6 +5,9 @@ pub mod projects;
 pub mod upload;
 pub mod indexing;
 pub mod websocket;
+pub mod features;
+pub mod system_prompts;
+pub mod enrichment_templates;
 
 pub use auth::*;
 pub use graph::*;
@@ -13,3 +16,6 @@ pub use projects::*;
 pub use upload::*;
 pub use indexing::*;
 pub use websocket::*;
+pub use features::*;
+pub use system_prompts::*;
+pub use enrichment_templates::*;

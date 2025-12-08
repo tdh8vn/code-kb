@@ -1,0 +1,501 @@
+//! Enrichment Template models (P5-029)
+//!
+//! Stores customizable enrichment prompt templates for Class, Method, Module entities.
+//! These templates define what fields the LLM should extract during code enrichment.
+
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+
+// ============================================================================
+// ENTITY TYPE ENUM
+// ============================================================================
+
+/// Entity type for enrichment templates
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "ENUM", rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase")]
+pub enum EnrichmentEntityType {
+    Class,
+    Method,
+    Module,
+}
+
+impl std::fmt::Display for EnrichmentEntityType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EnrichmentEntityType::Class => write!(f, "Class"),
+            EnrichmentEntityType::Method => write!(f, "Method"),
+            EnrichmentEntityType::Module => write!(f, "Module"),
+        }
+    }
+}
+
+impl std::str::FromStr for EnrichmentEntityType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "class" => Ok(EnrichmentEntityType::Class),
+            "method" => Ok(EnrichmentEntityType::Method),
+            "module" => Ok(EnrichmentEntityType::Module),
+            _ => Err(format!("Invalid entity type: {}", s)),
+        }
+    }
+}
+
+// ============================================================================
+// FIELD DEFINITION - Defines what fields to extract
+// ============================================================================
+
+/// Field type enumeration for enrichment output fields
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum FieldType {
+    /// Simple types: String, Integer, Float, Boolean
+    Simple(String),
+    /// Enum type with allowed values
+    Enum { Enum: Vec<String> },
+    /// Array of a type
+    Array { Array: String },
+    /// Object with nested field definitions
+    Object { Object: Vec<FieldDefinition> },
+}
+
+impl Default for FieldType {
+    fn default() -> Self {
+        FieldType::Simple("String".to_string())
+    }
+}
+
+/// Defines a single field that the LLM should extract
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FieldDefinition {
+    /// Field name (e.g., "business_purpose", "feature_code")
+    pub field_name: String,
+    /// Field type
+    #[serde(default)]
+    pub field_type: FieldType,
+    /// Human-readable description for the LLM
+    pub description: String,
+    /// Is this field required in the output?
+    #[serde(default)]
+    pub is_required: bool,
+    /// Default value if not extracted
+    pub default_value: Option<serde_json::Value>,
+    /// Example value for the LLM
+    pub example: Option<serde_json::Value>,
+}
+
+// ============================================================================
+// VALIDATION RULES
+// ============================================================================
+
+/// Validation rule for enrichment output
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ValidationRule {
+    /// Field this rule applies to
+    pub field_name: String,
+    /// Validation type
+    pub rule_type: ValidationRuleType,
+    /// Error message if validation fails
+    pub error_message: Option<String>,
+}
+
+/// Types of validation rules
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "params")]
+pub enum ValidationRuleType {
+    /// Field must not be empty
+    NotEmpty,
+    /// Field must be from a list
+    OneOf(Vec<String>),
+    /// String length constraints
+    Length { min: Option<usize>, max: Option<usize> },
+    /// Numeric range
+    Range { min: Option<f64>, max: Option<f64> },
+    /// Regex pattern match
+    Pattern(String),
+    /// Array length constraints
+    ArrayLength { min: Option<usize>, max: Option<usize> },
+}
+
+// ============================================================================
+// DATABASE ROW MODELS
+// ============================================================================
+
+/// Database row for enrichment_templates table
+#[derive(Debug, Clone, FromRow)]
+pub struct EnrichmentTemplateRow {
+    pub id: String,
+    pub project_id: String,
+    pub entity_type: String,
+    pub template_name: String,
+    pub template_version: String,
+    pub system_prompt: Option<String>,
+    pub prompt_template: String,
+    pub required_fields: serde_json::Value,
+    pub custom_fields: Option<serde_json::Value>,
+    pub validation_rules: Option<serde_json::Value>,
+    pub is_active: bool,
+    pub is_system: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Database row for default_enrichment_templates table
+#[derive(Debug, Clone, FromRow)]
+pub struct DefaultEnrichmentTemplateRow {
+    pub id: String,
+    pub entity_type: String,
+    pub template_name: String,
+    pub template_version: String,
+    pub description: String,
+    pub prompt_template: String,
+    pub required_fields: serde_json::Value,
+    pub display_order: i32,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+// ============================================================================
+// API RESPONSE MODELS
+// ============================================================================
+
+/// Enrichment template response (API format)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrichmentTemplateResponse {
+    pub id: String,
+    pub project_id: String,
+    pub entity_type: String,
+    pub template_name: String,
+    pub template_version: String,
+    pub system_prompt: Option<String>,
+    pub prompt_template: String,
+    pub required_fields: Vec<FieldDefinition>,
+    pub custom_fields: Option<Vec<FieldDefinition>>,
+    pub validation_rules: Option<Vec<ValidationRule>>,
+    pub is_active: bool,
+    pub is_system: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
+    type Error = serde_json::Error;
+
+    fn try_from(row: EnrichmentTemplateRow) -> Result<Self, Self::Error> {
+        let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)?;
+        let custom_fields: Option<Vec<FieldDefinition>> = row
+            .custom_fields
+            .map(|v| serde_json::from_value(v))
+            .transpose()?;
+        let validation_rules: Option<Vec<ValidationRule>> = row
+            .validation_rules
+            .map(|v| serde_json::from_value(v))
+            .transpose()?;
+
+        Ok(EnrichmentTemplateResponse {
+            id: row.id,
+            project_id: row.project_id,
+            entity_type: row.entity_type,
+            template_name: row.template_name,
+            template_version: row.template_version,
+            system_prompt: row.system_prompt,
+            prompt_template: row.prompt_template,
+            required_fields,
+            custom_fields,
+            validation_rules,
+            is_active: row.is_active,
+            is_system: row.is_system,
+            created_at: row.created_at.to_rfc3339(),
+            updated_at: row.updated_at.to_rfc3339(),
+        })
+    }
+}
+
+/// Default enrichment template response (API format)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DefaultEnrichmentTemplateResponse {
+    pub id: String,
+    pub entity_type: String,
+    pub template_name: String,
+    pub template_version: String,
+    pub description: String,
+    pub prompt_template: String,
+    pub required_fields: Vec<FieldDefinition>,
+    pub display_order: i32,
+}
+
+impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse {
+    type Error = serde_json::Error;
+
+    fn try_from(row: DefaultEnrichmentTemplateRow) -> Result<Self, Self::Error> {
+        let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)?;
+
+        Ok(DefaultEnrichmentTemplateResponse {
+            id: row.id,
+            entity_type: row.entity_type,
+            template_name: row.template_name,
+            template_version: row.template_version,
+            description: row.description,
+            prompt_template: row.prompt_template,
+            required_fields,
+            display_order: row.display_order,
+        })
+    }
+}
+
+/// Simplified template info for listing
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrichmentTemplateInfo {
+    pub id: String,
+    pub entity_type: String,
+    pub template_name: String,
+    pub template_version: String,
+    pub is_active: bool,
+    pub is_system: bool,
+    pub field_count: usize,
+    pub created_at: String,
+}
+
+impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
+    type Error = serde_json::Error;
+
+    fn try_from(row: EnrichmentTemplateRow) -> Result<Self, Self::Error> {
+        let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)?;
+        let custom_fields: Option<Vec<FieldDefinition>> = row
+            .custom_fields
+            .map(|v| serde_json::from_value(v))
+            .transpose()?;
+
+        let field_count = required_fields.len() + custom_fields.map(|f| f.len()).unwrap_or(0);
+
+        Ok(EnrichmentTemplateInfo {
+            id: row.id,
+            entity_type: row.entity_type,
+            template_name: row.template_name,
+            template_version: row.template_version,
+            is_active: row.is_active,
+            is_system: row.is_system,
+            field_count,
+            created_at: row.created_at.to_rfc3339(),
+        })
+    }
+}
+
+// ============================================================================
+// API REQUEST MODELS
+// ============================================================================
+
+/// Request to create an enrichment template
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEnrichmentTemplateRequest {
+    /// Entity type this template applies to
+    pub entity_type: EnrichmentEntityType,
+    /// Template name
+    pub template_name: String,
+    /// Template version (default: "1.0")
+    #[serde(default = "default_version")]
+    pub template_version: String,
+    /// Optional custom system prompt (overrides project system prompt)
+    pub system_prompt: Option<String>,
+    /// Main prompt template (Handlebars format)
+    pub prompt_template: String,
+    /// Required output fields
+    pub required_fields: Vec<FieldDefinition>,
+    /// Custom additional fields
+    pub custom_fields: Option<Vec<FieldDefinition>>,
+    /// Validation rules
+    pub validation_rules: Option<Vec<ValidationRule>>,
+    /// Should this be the active template?
+    #[serde(default = "default_true")]
+    pub is_active: bool,
+}
+
+fn default_version() -> String {
+    "1.0".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Request to update an enrichment template
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateEnrichmentTemplateRequest {
+    /// Template name
+    pub template_name: Option<String>,
+    /// Template version
+    pub template_version: Option<String>,
+    /// Custom system prompt
+    pub system_prompt: Option<String>,
+    /// Main prompt template
+    pub prompt_template: Option<String>,
+    /// Required output fields
+    pub required_fields: Option<Vec<FieldDefinition>>,
+    /// Custom additional fields
+    pub custom_fields: Option<Vec<FieldDefinition>>,
+    /// Validation rules
+    pub validation_rules: Option<Vec<ValidationRule>>,
+}
+
+/// Request to create from default template
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateFromDefaultRequest {
+    /// Default template ID to use
+    pub default_template_id: String,
+    /// Optional custom template name
+    pub template_name: Option<String>,
+    /// Additional custom fields to add
+    pub additional_fields: Option<Vec<FieldDefinition>>,
+    /// Override system prompt
+    pub system_prompt: Option<String>,
+}
+
+/// Query parameters for listing templates
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListTemplatesQuery {
+    /// Filter by entity type
+    pub entity_type: Option<EnrichmentEntityType>,
+    /// Filter by active status
+    pub is_active: Option<bool>,
+    /// Include system templates
+    #[serde(default = "default_true")]
+    pub include_system: bool,
+}
+
+// ============================================================================
+// TEMPLATE RENDERING CONTEXT
+// ============================================================================
+
+/// Context for rendering a template (Handlebars variables)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateRenderContext {
+    /// System prompt (project context)
+    pub system_prompt: String,
+    /// Available features
+    pub features: Vec<FeatureContext>,
+    /// Entity-specific context (varies by type)
+    #[serde(flatten)]
+    pub entity_context: serde_json::Value,
+}
+
+/// Feature info for template rendering
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureContext {
+    pub code: String,
+    pub name: String,
+    pub description: String,
+}
+
+// ============================================================================
+// TESTS
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_entity_type_from_str() {
+        assert_eq!(
+            "Class".parse::<EnrichmentEntityType>().unwrap(),
+            EnrichmentEntityType::Class
+        );
+        assert_eq!(
+            "method".parse::<EnrichmentEntityType>().unwrap(),
+            EnrichmentEntityType::Method
+        );
+        assert_eq!(
+            "MODULE".parse::<EnrichmentEntityType>().unwrap(),
+            EnrichmentEntityType::Module
+        );
+    }
+
+    #[test]
+    fn test_entity_type_display() {
+        assert_eq!(format!("{}", EnrichmentEntityType::Class), "Class");
+        assert_eq!(format!("{}", EnrichmentEntityType::Method), "Method");
+        assert_eq!(format!("{}", EnrichmentEntityType::Module), "Module");
+    }
+
+    #[test]
+    fn test_field_definition_deserialize() {
+        let json = r#"{
+            "field_name": "business_purpose",
+            "field_type": "String",
+            "description": "Business purpose of the class",
+            "is_required": true
+        }"#;
+
+        let field: FieldDefinition = serde_json::from_str(json).unwrap();
+        assert_eq!(field.field_name, "business_purpose");
+        assert!(field.is_required);
+    }
+
+    #[test]
+    fn test_field_type_enum_deserialize() {
+        let json = r#"{
+            "field_name": "layer",
+            "field_type": {"Enum": ["Presentation", "Business", "DataAccess"]},
+            "description": "Architectural layer",
+            "is_required": true
+        }"#;
+
+        let field: FieldDefinition = serde_json::from_str(json).unwrap();
+        if let FieldType::Enum { Enum: values } = field.field_type {
+            assert_eq!(values.len(), 3);
+            assert!(values.contains(&"Business".to_string()));
+        } else {
+            panic!("Expected Enum field type");
+        }
+    }
+
+    #[test]
+    fn test_field_type_array_deserialize() {
+        let json = r#"{
+            "field_name": "design_patterns",
+            "field_type": {"Array": "String"},
+            "description": "Design patterns used",
+            "is_required": false
+        }"#;
+
+        let field: FieldDefinition = serde_json::from_str(json).unwrap();
+        if let FieldType::Array { Array: inner } = field.field_type {
+            assert_eq!(inner, "String");
+        } else {
+            panic!("Expected Array field type");
+        }
+    }
+
+    #[test]
+    fn test_validation_rule_deserialize() {
+        let json = r#"{
+            "field_name": "complexity_level",
+            "rule_type": {"type": "OneOf", "params": ["Low", "Medium", "High"]},
+            "error_message": "Must be one of Low, Medium, High"
+        }"#;
+
+        let rule: ValidationRule = serde_json::from_str(json).unwrap();
+        assert_eq!(rule.field_name, "complexity_level");
+        if let ValidationRuleType::OneOf(values) = rule.rule_type {
+            assert_eq!(values.len(), 3);
+        } else {
+            panic!("Expected OneOf rule type");
+        }
+    }
+
+    #[test]
+    fn test_create_request_defaults() {
+        let json = r#"{
+            "entity_type": "Class",
+            "template_name": "My Template",
+            "prompt_template": "Analyze this class...",
+            "required_fields": []
+        }"#;
+
+        let req: CreateEnrichmentTemplateRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(req.template_version, "1.0");
+        assert!(req.is_active);
+    }
+}
