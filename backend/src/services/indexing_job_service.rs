@@ -346,15 +346,77 @@ impl IndexingJobService {
 
     /// Get job status for a project (active or most recent)
     pub async fn get_project_job_status(&self, project_id: &str) -> Result<Option<IndexingJob>, AppError> {
-        // Check active jobs first
-        for job in self.active_jobs.read().await.values() {
+        // Check in-memory cache first (includes both active and recently completed jobs)
+        let jobs = self.active_jobs.read().await;
+
+        // First, try to find an active (non-terminal) job
+        for job in jobs.values() {
             if job.project_id == project_id && !job.stage.is_terminal() {
                 return Ok(Some(job.clone()));
             }
         }
 
-        // TODO: Query Redis for most recent job for this project
-        Ok(None)
+        // If no active job, return the most recent job (including completed/failed)
+        // This ensures frontend can see the final status
+        let mut most_recent: Option<&IndexingJob> = None;
+        for job in jobs.values() {
+            if job.project_id == project_id {
+                match most_recent {
+                    None => most_recent = Some(job),
+                    Some(current) => {
+                        if job.created_at > current.created_at {
+                            most_recent = Some(job);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(job) = most_recent {
+            return Ok(Some(job.clone()));
+        }
+
+        // Fall back to Redis for jobs that have been removed from memory cache
+        self.load_most_recent_job_for_project(project_id).await
+    }
+
+    /// Load the most recent job for a project from Redis
+    async fn load_most_recent_job_for_project(&self, project_id: &str) -> Result<Option<IndexingJob>, AppError> {
+        let mut conn = self.redis_client.get_multiplexed_async_connection().await
+            .map_err(|e| AppError::Database(format!("Redis connection failed: {}", e)))?;
+
+        // Get all job keys and find matching project
+        // Note: In production, you'd want a more efficient index structure
+        let pattern = format!("{}*", JOB_DATA_PREFIX);
+        let keys: Vec<String> = redis::cmd("KEYS")
+            .arg(&pattern)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| AppError::Database(format!("Redis KEYS failed: {}", e)))?;
+
+        let mut most_recent: Option<IndexingJob> = None;
+
+        for key in keys {
+            let data: Option<String> = conn.get(&key).await
+                .map_err(|e| AppError::Database(format!("Redis GET failed: {}", e)))?;
+
+            if let Some(json) = data {
+                if let Ok(job) = serde_json::from_str::<IndexingJob>(&json) {
+                    if job.project_id == project_id {
+                        match &most_recent {
+                            None => most_recent = Some(job),
+                            Some(current) => {
+                                if job.created_at > current.created_at {
+                                    most_recent = Some(job);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(most_recent)
     }
 
     /// Check if project has an active indexing job

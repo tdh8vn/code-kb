@@ -116,10 +116,19 @@ async fn main() -> std::io::Result<()> {
 
     // Start HTTP server
     HttpServer::new(move || {
-        let cors = Cors::permissive(); // TODO: Configure CORS properly for production
+        // Configure CORS - must be outermost middleware to handle errors properly
+        let cors = Cors::default()
+            .allow_any_origin()
+            .allow_any_method()
+            .allow_any_header()
+            .supports_credentials()
+            .max_age(3600);
 
         App::new()
+            // Logger is inner middleware (logs after CORS processes)
             .wrap(middleware::Logger::default())
+            // CORS must be the LAST wrap to be outermost middleware
+            // This ensures ALL responses (including 401, 500 errors) get CORS headers
             .wrap(cors)
             .app_data(web::Data::new(config.clone()))
             .app_data(web::Data::new(auth_service.clone()))
@@ -132,14 +141,16 @@ async fn main() -> std::io::Result<()> {
             // API routes
             .service(
                 web::scope("/api")
-                    // Public auth routes (no middleware)
-                    .configure(api::auth::configure_auth)
+                    // Public auth routes (no JWT required)
+                    .configure(api::auth::configure_auth_public)
                     // Protected routes with JWT auth
                     .service(
                         web::scope("")
                             .wrap(JwtAuth::new(config.jwt.secret.clone()))
+                            // Protected auth routes (me, logout)
+                            .configure(api::auth::configure_auth_protected)
+                            // Project routes
                             .configure(api::projects::configure_projects)
-                            // Note: upload and indexing routes are now part of configure_projects
                     )
             )
             // WebSocket routes (outside /api scope)

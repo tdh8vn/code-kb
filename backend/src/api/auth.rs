@@ -122,7 +122,29 @@ pub async fn logout(
     })))
 }
 
-/// Configure authentication routes
+/// Configure PUBLIC authentication routes (no JWT required)
+/// - POST /auth/register - User registration
+/// - POST /auth/login - User login
+/// - POST /auth/refresh - Refresh access token
+pub fn configure_auth_public(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/auth")
+            .route("/register", web::post().to(register))
+            .route("/login", web::post().to(login))
+            .route("/refresh", web::post().to(refresh_token)),
+    );
+}
+
+/// Configure PROTECTED authentication routes (JWT required)
+/// - GET /auth/me - Get current user
+/// - POST /auth/logout - Logout user
+pub fn configure_auth_protected(cfg: &mut web::ServiceConfig) {
+    cfg.route("/auth/me", web::get().to(get_current_user))
+        .route("/auth/logout", web::post().to(logout));
+}
+
+/// Configure authentication routes (legacy - use configure_auth_public and configure_auth_protected instead)
+#[deprecated(note = "Use configure_auth_public and configure_auth_protected instead")]
 pub fn configure_auth(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/auth")

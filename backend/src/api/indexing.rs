@@ -101,7 +101,21 @@ impl From<IndexingJob> for IndexingJobApiResponse {
             IndexingStage::Failed => "failed",
         }.to_string();
 
-        // Estimate total entities (rough estimate: 5 entities per file)
+        // Calculate progress based on stage
+        // During parsing: use progress.current/total for file progress
+        // After parsing: use stats for entity counts
+        let (total_files, processed_files) = if job.progress.total > 0 {
+            // Use live progress from StageProgress (updated during parsing)
+            (Some(job.progress.total), Some(job.progress.current))
+        } else if job.stats.files_scanned > 0 {
+            // Fallback to stats after parsing is done
+            (Some(job.stats.files_scanned), Some(job.stats.files_scanned))
+        } else {
+            // Use estimated entities / 5 as rough file count estimate before parsing starts
+            let estimated_files = job.cost_estimate.estimated_entities / 5;
+            (Some(estimated_files.max(1)), Some(0))
+        };
+
         let total_entities = Some(job.cost_estimate.estimated_entities);
         let processed_entities = Some(
             job.stats.classes_found + job.stats.functions_found + job.stats.methods_found
@@ -111,8 +125,8 @@ impl From<IndexingJob> for IndexingJobApiResponse {
             id: job.id,
             project_id: job.project_id,
             status,
-            total_files: Some(job.cost_estimate.estimated_entities / 5), // Rough estimate
-            processed_files: Some(job.stats.files_scanned),
+            total_files,
+            processed_files,
             total_entities,
             processed_entities,
             current_stage: Some(format!("{:?}", job.stage).to_lowercase()),

@@ -28,13 +28,14 @@
 //! ```
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{broadcast, RwLock};
 use tokio::time::interval;
 
 use crate::db::falkordb::FalkorDBClient;
 use crate::error::AppError;
-use crate::indexing::{GraphUpdater, GraphUpdaterConfig};
+use crate::indexing::{GraphUpdater, GraphUpdaterConfig, ProgressCallback};
 use crate::models::ProjectStatus;
 use super::indexing_job_service::{
     IndexingJobService, IndexingJob, IndexingStage, IndexingStats, StageProgress,
@@ -326,12 +327,54 @@ impl IndexingWorker {
             &progress,
         ).await?;
 
+        // Create atomic counter for real-time progress tracking
+        let progress_current = Arc::new(AtomicUsize::new(0));
+        let progress_total = Arc::new(AtomicUsize::new(total_files));
+
+        // Spawn a task to poll progress and update job service
+        let job_service = self.job_service.clone();
+        let pubsub_service = self.pubsub_service.clone();
+        let job_id_for_task = job_id.clone();
+        let project_id_for_task = project_id.clone();
+        let progress_current_for_task = progress_current.clone();
+        let progress_total_for_task = progress_total.clone();
+
+        let progress_task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(500));
+            let mut last_current = 0;
+
+            loop {
+                interval.tick().await;
+                let current = progress_current_for_task.load(Ordering::SeqCst);
+                let total = progress_total_for_task.load(Ordering::SeqCst);
+
+                // Only update if progress changed
+                if current != last_current {
+                    last_current = current;
+                    let _ = job_service.update_progress(&job_id_for_task, current, total, None).await;
+                    let progress = StageProgress::new(current, total);
+                    let _ = pubsub_service.publish_progress(
+                        &project_id_for_task,
+                        &job_id_for_task,
+                        IndexingStage::Parsing,
+                        &progress,
+                    ).await;
+                }
+
+                // Stop if we've reached the end
+                if current >= total && total > 0 {
+                    break;
+                }
+            }
+        });
+
         // Create GraphUpdater and run the indexing pipeline
         let config = GraphUpdaterConfig::default();
 
         // Use spawn_blocking since GraphUpdater::run() is synchronous
         let falkordb_client = self.falkordb_client.clone();
         let project_id_clone = project_id.clone();
+        let progress_current_for_callback = progress_current.clone();
 
         let result = tokio::task::spawn_blocking(move || {
             let mut updater = GraphUpdater::new(
@@ -341,10 +384,19 @@ impl IndexingWorker {
                 config,
             ).map_err(|e| AppError::InternalError(format!("Failed to create GraphUpdater: {}", e)))?;
 
+            // Set progress callback to update atomic counter
+            let callback: ProgressCallback = Box::new(move |current, _total, _path| {
+                progress_current_for_callback.store(current, Ordering::SeqCst);
+            });
+            updater.set_progress_callback(callback);
+
             updater.run()
                 .map_err(|e| AppError::InternalError(format!("GraphUpdater run failed: {}", e)))
         }).await
         .map_err(|e| AppError::InternalError(format!("Task join error: {}", e)))??;
+
+        // Abort the progress task now that parsing is complete
+        progress_task.abort();
 
         log::info!(
             "GraphUpdater completed: {} files, {} entities, {} relationships in {}ms",

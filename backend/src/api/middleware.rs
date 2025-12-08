@@ -3,9 +3,9 @@
 /// This module provides middleware for JWT authentication
 /// and other cross-cutting concerns.
 use actix_web::{
+    body::EitherBody,
     dev::{forward_ready, Service, ServiceRequest, ServiceResponse, Transform},
-    error::ErrorUnauthorized,
-    Error, HttpMessage,
+    Error, HttpMessage, HttpResponse,
 };
 use futures_util::future::LocalBoxFuture;
 use std::future::{ready, Ready};
@@ -30,7 +30,7 @@ where
     S::Future: 'static,
     B: 'static,
 {
-    type Response = ServiceResponse<B>;
+    type Response = ServiceResponse<EitherBody<B>>;
     type Error = Error;
     type InitError = ();
     type Transform = JwtAuthMiddleware<S>;
@@ -55,7 +55,7 @@ where
     S::Future: 'static,
     B: 'static,
 {
-    type Response = ServiceResponse<B>;
+    type Response = ServiceResponse<EitherBody<B>>;
     type Error = Error;
     type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
 
@@ -66,6 +66,11 @@ where
         let jwt_secret = self.jwt_secret.clone();
 
         Box::pin(async move {
+            // Skip JWT validation for OPTIONS preflight requests (CORS)
+            if req.method() == actix_web::http::Method::OPTIONS {
+                return service.call(req).await.map(|res| res.map_into_left_body());
+            }
+
             // Get Authorization header
             let auth_header = req
                 .headers()
@@ -81,15 +86,26 @@ where
                             Ok(claims) => {
                                 // Insert user_id into request extensions for use in handlers
                                 req.extensions_mut().insert(claims.sub.clone());
-                                service.call(req).await
+                                service.call(req).await.map(|res| res.map_into_left_body())
                             }
-                            Err(_) => Err(ErrorUnauthorized("Invalid token")),
+                            Err(_) => {
+                                // Return 401 as a proper response (goes through CORS middleware)
+                                let response = HttpResponse::Unauthorized()
+                                    .json(serde_json::json!({"error": "Invalid token"}));
+                                Ok(req.into_response(response).map_into_right_body())
+                            }
                         }
                     }
-                    Err(_) => Err(ErrorUnauthorized("Invalid authorization header")),
+                    Err(_) => {
+                        let response = HttpResponse::Unauthorized()
+                            .json(serde_json::json!({"error": "Invalid authorization header"}));
+                        Ok(req.into_response(response).map_into_right_body())
+                    }
                 }
             } else {
-                Err(ErrorUnauthorized("Missing authorization header"))
+                let response = HttpResponse::Unauthorized()
+                    .json(serde_json::json!({"error": "Missing authorization header"}));
+                Ok(req.into_response(response).map_into_right_body())
             }
         })
     }

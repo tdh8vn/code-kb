@@ -9,6 +9,7 @@ interface AuthState {
   isLoading: boolean
   error: string | null
   isAuthenticated: boolean
+  isInitialized: boolean  // Track if auth state has been loaded from storage
 
   // Actions
   login: (data: LoginRequest) => Promise<void>
@@ -25,6 +26,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: false,
   error: null,
   isAuthenticated: false,
+  isInitialized: false,
 
   /**
    * Login user
@@ -126,7 +128,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           accessToken,
           refreshToken,
           isAuthenticated: true,
+          isInitialized: true,
         })
+      } else {
+        set({ isInitialized: true })
       }
     } catch (error) {
       console.error('Failed to load user from storage:', error)
@@ -134,6 +139,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       localStorage.removeItem('user')
       localStorage.removeItem('access_token')
       localStorage.removeItem('refresh_token')
+      set({ isInitialized: true })
     }
   },
 

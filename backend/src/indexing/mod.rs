@@ -49,7 +49,7 @@ pub use affected_scope::{
 pub use error::{IndexingError, IndexingResult};
 pub use graph_updater::{
     GraphUpdater, GraphUpdaterConfig, IndexingProgress, IndexingRunResult, IndexingStats,
-    SmartUpdateResult,
+    ProgressCallback, SmartUpdateResult,
 };
 pub use ingestor::{
     BufferedNode, BufferedRelationship, FalkorDBIngestor, IngestorConfig, IngestorStats,

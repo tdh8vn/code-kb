@@ -69,6 +69,16 @@ use super::ingestor::{FalkorDBIngestor, IngestorConfig};
 use super::property_value::PropertyValue;
 
 // ============================================================================
+// Progress Callback
+// ============================================================================
+
+/// Progress callback type for real-time progress updates.
+///
+/// Called during file processing with (current_file_index, total_files, current_file_path).
+/// The callback should return quickly to avoid slowing down processing.
+pub type ProgressCallback = Box<dyn Fn(usize, usize, &Path) + Send + Sync>;
+
+// ============================================================================
 // Configuration
 // ============================================================================
 
@@ -273,6 +283,8 @@ pub struct GraphUpdater {
     incremental_parser: SharedIncrementalParser,
     /// Collected warnings
     warnings: Vec<String>,
+    /// Optional progress callback for real-time updates
+    progress_callback: Option<ProgressCallback>,
 }
 
 impl GraphUpdater {
@@ -340,7 +352,24 @@ impl GraphUpdater {
             scope_analyzer,
             incremental_parser,
             warnings: Vec::new(),
+            progress_callback: None,
         })
+    }
+
+    /// Set a progress callback for real-time updates during file processing.
+    ///
+    /// The callback receives (current_file_index, total_files, current_file_path)
+    /// and is called after each file is processed.
+    ///
+    /// # Example
+    ///
+    /// ```rust,ignore
+    /// updater.set_progress_callback(Box::new(|current, total, path| {
+    ///     println!("Processing {}/{}: {:?}", current, total, path);
+    /// }));
+    /// ```
+    pub fn set_progress_callback(&mut self, callback: ProgressCallback) {
+        self.progress_callback = Some(callback);
     }
 
     /// Run the complete indexing pipeline.
@@ -608,6 +637,11 @@ impl GraphUpdater {
         let mut entities_count = 0;
 
         for (idx, file_path) in source_files.iter().enumerate() {
+            // Call progress callback if set
+            if let Some(ref callback) = self.progress_callback {
+                callback(idx + 1, total_files, file_path);
+            }
+
             match self.process_file_definitions(file_path) {
                 Ok(count) => {
                     files_processed += 1;

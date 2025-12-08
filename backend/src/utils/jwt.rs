@@ -66,14 +66,31 @@ pub fn extract_bearer_token(auth_header: &str) -> Result<String, AppError> {
     Ok(auth_header[7..].to_string())
 }
 
+/// Access token expiration in minutes
+const ACCESS_TOKEN_EXPIRATION_MINUTES: i64 = 15;
+
 /// Generate an access token (short-lived, for API requests)
 pub fn generate_access_token(
     user_id: &str,
     email: &str,
     secret: &str,
 ) -> Result<String, AppError> {
-    generate_token(user_id, email, secret, 0)  // 15 minutes (0.25 hours)
-        .map_err(|e| AppError::Internal(format!("Failed to generate access token: {}", e)))
+    let now = Utc::now();
+    let expiration = now + Duration::minutes(ACCESS_TOKEN_EXPIRATION_MINUTES);
+
+    let claims = Claims {
+        sub: user_id.to_string(),
+        email: email.to_string(),
+        exp: expiration.timestamp(),
+        iat: now.timestamp(),
+    };
+
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .map_err(|e| AppError::Internal(format!("Failed to generate access token: {}", e)))
 }
 
 /// Generate a refresh token (long-lived, secure random string)

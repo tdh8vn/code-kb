@@ -19,6 +19,24 @@ export const api = axios.create({
   },
 })
 
+// Token refresh state - prevents multiple simultaneous refresh attempts
+let isRefreshing = false
+let failedQueue: Array<{
+  resolve: (token: string) => void
+  reject: (error: unknown) => void
+}> = []
+
+const processQueue = (error: unknown, token: string | null = null) => {
+  failedQueue.forEach((prom) => {
+    if (error) {
+      prom.reject(error)
+    } else {
+      prom.resolve(token!)
+    }
+  })
+  failedQueue = []
+}
+
 // Request interceptor - Add auth token to requests
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
@@ -39,26 +57,67 @@ api.interceptors.response.use(
       _retry?: boolean
     }
 
+    // Debug logging
+    console.log('[API] Response error:', {
+      status: error.response?.status,
+      url: originalRequest?.url,
+      hasConfig: !!originalRequest,
+      _retry: originalRequest?._retry,
+    })
+
+    // Skip if no config (shouldn't happen, but safety check)
+    if (!originalRequest) {
+      console.log('[API] No original request config, rejecting')
+      return Promise.reject(error)
+    }
+
+    // Skip refresh for auth endpoints to prevent infinite loops
+    const isAuthEndpoint = originalRequest.url?.includes('/auth/')
+
     // If 401 and haven't retried yet, try to refresh token
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
+      console.log('[API] 401 received, attempting token refresh...')
+
+      // If already refreshing, queue this request
+      if (isRefreshing) {
+        console.log('[API] Already refreshing, queueing request')
+        return new Promise((resolve, reject) => {
+          failedQueue.push({ resolve, reject })
+        })
+          .then((token) => {
+            if (originalRequest.headers) {
+              originalRequest.headers.Authorization = `Bearer ${token}`
+            }
+            return api(originalRequest)
+          })
+          .catch((err) => Promise.reject(err))
+      }
+
       originalRequest._retry = true
+      isRefreshing = true
 
       try {
         const refreshToken = localStorage.getItem('refresh_token')
         if (!refreshToken) {
+          console.log('[API] No refresh token found')
           throw new Error('No refresh token')
         }
 
+        console.log('[API] Calling refresh endpoint...')
         const response = await axios.post<RefreshTokenResponse>(
           `${API_URL}/auth/refresh`,
           { refresh_token: refreshToken }
         )
 
         const { access_token, refresh_token: newRefreshToken } = response.data
+        console.log('[API] Token refresh successful')
 
-        // Update tokens
+        // Update tokens in localStorage
         localStorage.setItem('access_token', access_token)
         localStorage.setItem('refresh_token', newRefreshToken)
+
+        // Process queued requests with new token
+        processQueue(null, access_token)
 
         // Retry original request with new token
         if (originalRequest.headers) {
@@ -66,12 +125,18 @@ api.interceptors.response.use(
         }
         return api(originalRequest)
       } catch (refreshError) {
-        // Refresh failed - clear tokens and redirect to login
+        console.error('[API] Token refresh failed:', refreshError)
+        // Refresh failed - reject all queued requests
+        processQueue(refreshError, null)
+
+        // Clear tokens and redirect to login
         localStorage.removeItem('access_token')
         localStorage.removeItem('refresh_token')
         localStorage.removeItem('user')
         window.location.href = '/login'
         return Promise.reject(refreshError)
+      } finally {
+        isRefreshing = false
       }
     }
 

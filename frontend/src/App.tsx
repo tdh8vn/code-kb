@@ -31,7 +31,7 @@ function PageLoader() {
 }
 
 function App() {
-  const { loadUserFromStorage, isAuthenticated } = useAuthStore()
+  const { loadUserFromStorage, isAuthenticated, isInitialized } = useAuthStore()
 
   // Load user from localStorage on app start
   useEffect(() => {
@@ -48,7 +48,9 @@ function App() {
               <Route
                 path="/"
                 element={
-                  isAuthenticated ? (
+                  !isInitialized ? (
+                    <PageLoader />
+                  ) : isAuthenticated ? (
                     <Navigate to="/dashboard" replace />
                   ) : (
                     <Navigate to="/login" replace />
