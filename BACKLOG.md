@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-08 (Completed P7-029 to P7-038 - Feature, System Prompt & Enrichment Template UI)
+**Last Updated**: 2025-12-08 (Completed P7-013, P7-014 - ProjectConfigPage & SystemOverviewWizard)
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Phase 3 Complete → Phase 5 & 7 In Progress (Phase 4, 6 PAUSED)
 
@@ -16,9 +16,9 @@
 | Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔄 In Progress | 53% | 18/34 |
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
-| Phase 7: Frontend | 🔄 In Progress | 79% | 27/34 |
+| Phase 7: Frontend | 🔄 In Progress | 85% | 29/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **64%** | **107/168** |
+| **Total** | 🔄 In Progress | **65%** | **109/168** |
 
 ---
 
@@ -361,8 +361,8 @@
 | P7-010 | ProjectCard component | 🔴 CRITICAL | ✅ | P7-009 | Status badge, time ago |
 | P7-011 | CreateProjectModal | 🔴 CRITICAL | ✅ | P7-009 | Name, description form |
 | P7-012 | ProjectDetailPage | 🔴 CRITICAL | ✅ | P7-009 | Project overview, stats, actions |
-| P7-013 | ProjectConfigPage | 🟡 HIGH | ⬜ | P7-012 | System overview wizard (deferred) |
-| P7-014 | SystemOverviewWizard | 🟡 HIGH | ⬜ | P7-013 | Multi-step form (deferred) |
+| P7-013 | ProjectConfigPage | 🟡 HIGH | ✅ | P7-012 | View/edit config, status indicator |
+| P7-014 | SystemOverviewWizard | 🟡 HIGH | ✅ | P7-013 | 5-step wizard: overview, tech, domains, components, review |
 
 ### 7.4 Upload & Indexing Pages
 
