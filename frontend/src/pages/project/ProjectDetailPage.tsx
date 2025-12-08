@@ -232,11 +232,11 @@ export function ProjectDetailPage() {
               <span className="text-sm font-medium text-gray-700">Templates</span>
             </Link>
             <Link
-              to={`/projects/${id}/settings`}
+              to={`/projects/${id}/config`}
               className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
             >
               <Settings className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Settings</span>
+              <span className="text-sm font-medium text-gray-700">Configuration</span>
             </Link>
           </div>
         </div>

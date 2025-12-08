@@ -16,6 +16,7 @@ const GraphBrowserPage = lazy(() => import('./pages/project/GraphBrowserPage').t
 const EnrichmentTemplatesPage = lazy(() => import('./pages/project/enrichment-templates/EnrichmentTemplatesPage').then(m => ({ default: m.EnrichmentTemplatesPage })))
 const FeaturesPage = lazy(() => import('./pages/project/features/FeaturesPage').then(m => ({ default: m.FeaturesPage })))
 const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/SystemPromptPage').then(m => ({ default: m.SystemPromptPage })))
+const ProjectConfigPage = lazy(() => import('./pages/project/config/ProjectConfigPage').then(m => ({ default: m.ProjectConfigPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -137,6 +138,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <SystemPromptPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/config"
+                element={
+                  <ProtectedRoute>
+                    <ProjectConfigPage />
                   </ProtectedRoute>
                 }
               />
