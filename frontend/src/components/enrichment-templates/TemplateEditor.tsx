@@ -1,0 +1,300 @@
+// P7-036: TemplateEditor - Edit enrichment templates (JSON/Visual mode)
+import { useState, useEffect } from 'react'
+import { Button } from '@/components/ui/Button'
+import { Input } from '@/components/ui/Input'
+import { FieldDefinitionBuilder } from './FieldDefinitionBuilder'
+import { TemplatePreviewPanel } from './TemplatePreviewPanel'
+import type {
+  EnrichmentTemplate,
+  FieldDefinition,
+  EnrichmentEntityType,
+} from '@/types/enrichment-template'
+
+interface TemplateEditorProps {
+  template?: EnrichmentTemplate
+  entityType?: EnrichmentEntityType
+  onSave: (data: TemplateFormData) => Promise<void>
+  onCancel: () => void
+  isLoading?: boolean
+}
+
+export interface TemplateFormData {
+  entity_type: EnrichmentEntityType
+  template_name: string
+  template_version: string
+  system_prompt?: string
+  prompt_template: string
+  required_fields: FieldDefinition[]
+  custom_fields?: FieldDefinition[]
+}
+
+type EditorMode = 'visual' | 'json' | 'preview'
+
+export function TemplateEditor({
+  template,
+  entityType = 'Class',
+  onSave,
+  onCancel,
+  isLoading = false,
+}: TemplateEditorProps) {
+  const [mode, setMode] = useState<EditorMode>('visual')
+  const [formData, setFormData] = useState<TemplateFormData>({
+    entity_type: template?.entity_type as EnrichmentEntityType || entityType,
+    template_name: template?.template_name || '',
+    template_version: template?.template_version || '1.0',
+    system_prompt: template?.system_prompt || '',
+    prompt_template: template?.prompt_template || getDefaultPromptTemplate(entityType),
+    required_fields: template?.required_fields || [],
+    custom_fields: template?.custom_fields || [],
+  })
+  const [jsonValue, setJsonValue] = useState('')
+  const [jsonError, setJsonError] = useState<string | null>(null)
+
+  // Sync JSON when switching modes
+  useEffect(() => {
+    if (mode === 'json') {
+      setJsonValue(JSON.stringify(formData, null, 2))
+      setJsonError(null)
+    }
+  }, [mode])
+
+  const handleJsonChange = (value: string) => {
+    setJsonValue(value)
+    try {
+      const parsed = JSON.parse(value) as TemplateFormData
+      setFormData(parsed)
+      setJsonError(null)
+    } catch (e) {
+      setJsonError('Invalid JSON format')
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await onSave(formData)
+  }
+
+  const isEditing = !!template
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6">
+      {/* Mode Tabs */}
+      <div className="border-b border-gray-200 dark:border-gray-700">
+        <nav className="flex -mb-px">
+          {(['visual', 'json', 'preview'] as EditorMode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+                mode === m
+                  ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                  : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
+              }`}
+            >
+              {m === 'visual' && 'Visual Editor'}
+              {m === 'json' && 'JSON Editor'}
+              {m === 'preview' && 'Preview'}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Visual Editor Mode */}
+      {mode === 'visual' && (
+        <div className="space-y-6">
+          {/* Basic Info */}
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Template Name *
+              </label>
+              <Input
+                value={formData.template_name}
+                onChange={(e) => setFormData({ ...formData, template_name: e.target.value })}
+                placeholder="My Custom Template"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Entity Type
+              </label>
+              <select
+                value={formData.entity_type}
+                onChange={(e) => setFormData({ ...formData, entity_type: e.target.value as EnrichmentEntityType })}
+                disabled={isEditing}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 disabled:opacity-50"
+              >
+                <option value="Class">Class</option>
+                <option value="Method">Method</option>
+                <option value="Module">Module</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Version
+              </label>
+              <Input
+                value={formData.template_version}
+                onChange={(e) => setFormData({ ...formData, template_version: e.target.value })}
+                placeholder="1.0"
+              />
+            </div>
+          </div>
+
+          {/* System Prompt */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              System Prompt (Optional)
+            </label>
+            <textarea
+              value={formData.system_prompt || ''}
+              onChange={(e) => setFormData({ ...formData, system_prompt: e.target.value })}
+              placeholder="Override the project system prompt for this template..."
+              rows={3}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 resize-y"
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              Leave empty to use the project's default system prompt.
+            </p>
+          </div>
+
+          {/* Prompt Template */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Prompt Template *
+            </label>
+            <textarea
+              value={formData.prompt_template}
+              onChange={(e) => setFormData({ ...formData, prompt_template: e.target.value })}
+              placeholder="Analyze the following {{entity_type}}..."
+              rows={8}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 font-mono text-sm resize-y"
+              required
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              Available placeholders: {'{{entity_name}}'}, {'{{entity_type}}'}, {'{{qualified_name}}'},
+              {'{{file_path}}'}, {'{{language}}'}, {'{{source_code}}'}, {'{{docstring}}'}
+            </p>
+          </div>
+
+          {/* Required Fields */}
+          <div>
+            <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+              Required Fields
+            </h3>
+            <FieldDefinitionBuilder
+              fields={formData.required_fields}
+              onChange={(fields) => setFormData({ ...formData, required_fields: fields })}
+            />
+          </div>
+
+          {/* Custom Fields */}
+          <div>
+            <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+              Custom Fields (Optional)
+            </h3>
+            <FieldDefinitionBuilder
+              fields={formData.custom_fields || []}
+              onChange={(fields) => setFormData({ ...formData, custom_fields: fields })}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* JSON Editor Mode */}
+      {mode === 'json' && (
+        <div className="space-y-4">
+          <textarea
+            value={jsonValue}
+            onChange={(e) => handleJsonChange(e.target.value)}
+            rows={30}
+            className={`w-full px-3 py-2 border rounded-md font-mono text-sm bg-gray-900 text-green-400 resize-y ${
+              jsonError ? 'border-red-500' : 'border-gray-600'
+            }`}
+            spellCheck={false}
+          />
+          {jsonError && (
+            <p className="text-sm text-red-500">{jsonError}</p>
+          )}
+        </div>
+      )}
+
+      {/* Preview Mode */}
+      {mode === 'preview' && (
+        <TemplatePreviewPanel template={formData} />
+      )}
+
+      {/* Actions */}
+      <div className="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={isLoading}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          disabled={isLoading || !formData.template_name || !formData.prompt_template}
+        >
+          {isLoading ? 'Saving...' : isEditing ? 'Update Template' : 'Create Template'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+// Default prompt template by entity type
+function getDefaultPromptTemplate(entityType: EnrichmentEntityType): string {
+  const templates: Record<EnrichmentEntityType, string> = {
+    Class: `Analyze the following {{entity_type}} and extract the requested information.
+
+**Class Name:** {{entity_name}}
+**Qualified Name:** {{qualified_name}}
+**File:** {{file_path}}
+**Language:** {{language}}
+
+**Source Code:**
+\`\`\`{{language}}
+{{source_code}}
+\`\`\`
+
+{{#if docstring}}
+**Documentation:**
+{{docstring}}
+{{/if}}
+
+Based on the code above, provide the following information:`,
+    Method: `Analyze the following {{entity_type}} and extract the requested information.
+
+**Method Name:** {{entity_name}}
+**Qualified Name:** {{qualified_name}}
+**File:** {{file_path}}
+**Language:** {{language}}
+
+**Source Code:**
+\`\`\`{{language}}
+{{source_code}}
+\`\`\`
+
+{{#if docstring}}
+**Documentation:**
+{{docstring}}
+{{/if}}
+
+Based on the code above, provide the following information:`,
+    Module: `Analyze the following {{entity_type}} and extract the requested information.
+
+**Module Name:** {{entity_name}}
+**Qualified Name:** {{qualified_name}}
+**File:** {{file_path}}
+**Language:** {{language}}
+
+**Exports and Definitions:**
+{{source_code}}
+
+Based on the module structure above, provide the following information:`,
+  }
+
+  return templates[entityType]
+}
+
+export default TemplateEditor

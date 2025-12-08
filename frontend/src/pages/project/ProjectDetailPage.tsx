@@ -14,6 +14,7 @@ import {
   Clock,
   FileCode,
   Network,
+  FileEdit,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -185,7 +186,7 @@ export function ProjectDetailPage() {
         {/* Quick Actions */}
         <div className="bg-white rounded-lg border border-gray-200 p-6">
           <h2 className="text-lg font-medium text-gray-900 mb-4">Quick Actions</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <Link
               to={`/projects/${id}/upload`}
               className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
@@ -206,6 +207,13 @@ export function ProjectDetailPage() {
             >
               <Network className="h-6 w-6 text-gray-600 mb-2" />
               <span className="text-sm font-medium text-gray-700">Search</span>
+            </Link>
+            <Link
+              to={`/projects/${id}/enrichment-templates`}
+              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+            >
+              <FileEdit className="h-6 w-6 text-gray-600 mb-2" />
+              <span className="text-sm font-medium text-gray-700">Templates</span>
             </Link>
             <Link
               to={`/projects/${id}/settings`}
