@@ -1,6 +1,6 @@
 import { useRef, useEffect } from 'react'
 import { Orb, OrbEventType } from '@memgraph/orb'
-import type { ForceGraphData, ForceGraphNode } from '@/types/graph'
+import type { ForceGraphData, ForceGraphNode, ForceGraphLink } from '@/types/graph'
 import { NODE_TYPE_COLORS, EDGE_TYPE_COLORS } from '@/types/graph'
 
 interface GraphViewerProps {
@@ -8,29 +8,6 @@ interface GraphViewerProps {
   onNodeClick?: (node: ForceGraphNode) => void
   onNodeHover?: (node: ForceGraphNode | null) => void
   selectedNodeId?: string | null
-}
-
-// Convert ForceGraphData to Orb format
-function toOrbData(data: ForceGraphData) {
-  const nodes = data.nodes.map((node) => ({
-    id: node.id,
-    label: node.name,
-    data: {
-      ...node,
-    },
-  }))
-
-  const edges = data.links.map((link, index) => ({
-    id: `edge-${index}`,
-    start: link.source,
-    end: link.target,
-    label: link.edgeType,
-    data: {
-      ...link,
-    },
-  }))
-
-  return { nodes, edges }
 }
 
 // Helper function to determine node size based on type
@@ -63,6 +40,52 @@ function getNodeSize(nodeType: string): number {
   }
 }
 
+// Convert ForceGraphData to Orb format with proper ID handling
+function toOrbData(data: ForceGraphData) {
+  // Create a set of valid node IDs for validation
+  const nodeIdSet = new Set(data.nodes.map(n => n.id))
+
+  // Convert nodes
+  const nodes = data.nodes.map((node) => ({
+    id: node.id,
+    label: node.name,
+    data: { ...node },
+  }))
+
+  // Convert edges - handle both string IDs and object references
+  const edges = data.links
+    .filter(link => {
+      // Get source and target IDs, handling both string and object forms
+      const sourceId = typeof link.source === 'string'
+        ? link.source
+        : (link.source as unknown as ForceGraphNode)?.id
+      const targetId = typeof link.target === 'string'
+        ? link.target
+        : (link.target as unknown as ForceGraphNode)?.id
+
+      // Only include edges where both source and target exist in nodes
+      return sourceId && targetId && nodeIdSet.has(sourceId) && nodeIdSet.has(targetId)
+    })
+    .map((link, index) => {
+      const sourceId = typeof link.source === 'string'
+        ? link.source
+        : (link.source as unknown as ForceGraphNode)?.id
+      const targetId = typeof link.target === 'string'
+        ? link.target
+        : (link.target as unknown as ForceGraphNode)?.id
+
+      return {
+        id: `edge-${index}`,
+        start: sourceId,
+        end: targetId,
+        label: link.edgeType,
+        data: { ...link },
+      }
+    })
+
+  return { nodes, edges }
+}
+
 export function GraphViewer({
   data,
   onNodeClick,
@@ -72,90 +95,119 @@ export function GraphViewer({
   const containerRef = useRef<HTMLDivElement>(null)
   const orbRef = useRef<Orb | null>(null)
   const selectedIdRef = useRef<string | null>(selectedNodeId || null)
+  const dataRef = useRef<ForceGraphData>(data)
 
-  // Keep selectedIdRef in sync
+  // Keep refs in sync
   useEffect(() => {
     selectedIdRef.current = selectedNodeId || null
   }, [selectedNodeId])
 
-  // Initialize Orb
+  useEffect(() => {
+    dataRef.current = data
+  }, [data])
+
+  // Initialize Orb once
   useEffect(() => {
     if (!containerRef.current) return
 
-    // Create Orb instance
-    const orb = new Orb(containerRef.current)
+    // Clean up any existing canvas
+    while (containerRef.current.firstChild) {
+      containerRef.current.removeChild(containerRef.current.firstChild)
+    }
 
-    // Set up default styles based on node/edge types
-    orb.data.setDefaultStyle({
-      getNodeStyle(node) {
-        const nodeData = node.data as ForceGraphNode
-        const nodeType = nodeData?.nodeType || 'Unknown'
-        const isSelected = selectedIdRef.current === node.id
-        const baseColor = NODE_TYPE_COLORS[nodeType] || '#64748b'
+    try {
+      // Create Orb instance
+      const orb = new Orb(containerRef.current)
 
-        return {
-          size: getNodeSize(nodeType),
-          color: baseColor,
-          borderWidth: isSelected ? 3 : 1,
-          borderColor: isSelected ? '#1d4ed8' : baseColor,
-          fontSize: 12,
-          fontColor: '#374151',
-          label: node.data?.name || '',
-        }
-      },
-      getEdgeStyle(edge) {
-        const edgeType = edge.data?.edgeType || 'CALLS'
-        return {
-          color: EDGE_TYPE_COLORS[edgeType] || '#94a3b8',
-          width: 1.5,
-          fontSize: 10,
-          fontColor: '#6b7280',
-          label: '',
-        }
-      },
-    })
+      // Set up default styles based on node/edge types
+      orb.data.setDefaultStyle({
+        getNodeStyle(node) {
+          const nodeData = node.data as ForceGraphNode
+          const nodeType = nodeData?.nodeType || 'Unknown'
+          const isSelected = selectedIdRef.current === node.id
+          const baseColor = NODE_TYPE_COLORS[nodeType] || '#64748b'
 
-    // Event handlers
-    orb.events.on(OrbEventType.NODE_CLICK, (event) => {
-      if (event.node && onNodeClick) {
-        const nodeData = event.node.data as ForceGraphNode
-        onNodeClick(nodeData)
-      }
-    })
+          return {
+            size: getNodeSize(nodeType),
+            color: baseColor,
+            borderWidth: isSelected ? 4 : 1,
+            borderColor: isSelected ? '#2563eb' : baseColor,
+            fontSize: 11,
+            fontColor: '#374151',
+            label: nodeData?.name || '',
+          }
+        },
+        getEdgeStyle(edge) {
+          const edgeData = edge.data as ForceGraphLink
+          const edgeType = edgeData?.edgeType || 'CALLS'
+          return {
+            color: EDGE_TYPE_COLORS[edgeType] || '#94a3b8',
+            width: 1.5,
+            fontSize: 9,
+            fontColor: '#6b7280',
+            label: '',
+          }
+        },
+      })
 
-    orb.events.on(OrbEventType.NODE_HOVER, (event) => {
-      if (onNodeHover) {
-        if (event.node) {
+      // Event handlers
+      orb.events.on(OrbEventType.NODE_CLICK, (event) => {
+        if (event.node && onNodeClick) {
           const nodeData = event.node.data as ForceGraphNode
-          onNodeHover(nodeData)
-        } else {
-          onNodeHover(null)
+          if (nodeData) {
+            onNodeClick(nodeData)
+          }
         }
-      }
-    })
+      })
 
-    orbRef.current = orb
+      orb.events.on(OrbEventType.NODE_HOVER, (event) => {
+        if (onNodeHover) {
+          if (event.node) {
+            const nodeData = event.node.data as ForceGraphNode
+            onNodeHover(nodeData || null)
+          } else {
+            onNodeHover(null)
+          }
+        }
+      })
+
+      orbRef.current = orb
+
+      // Load initial data if available
+      if (dataRef.current.nodes.length > 0) {
+        const orbData = toOrbData(dataRef.current)
+        orb.data.setup(orbData)
+        orb.view.render(() => {
+          setTimeout(() => {
+            orb.view.recenter()
+          }, 100)
+        })
+      }
+    } catch (error) {
+      console.error('Failed to initialize Orb:', error)
+    }
 
     return () => {
-      // Cleanup
       orbRef.current = null
     }
   }, [onNodeClick, onNodeHover])
 
   // Update data when it changes
   useEffect(() => {
-    if (!orbRef.current || !data.nodes.length) return
+    if (!orbRef.current) return
+    if (!data.nodes.length) return
 
     const orbData = toOrbData(data)
 
     try {
       orbRef.current.data.setup(orbData)
       orbRef.current.view.render(() => {
-        // Fit view after render
-        orbRef.current?.view.recenter()
+        setTimeout(() => {
+          orbRef.current?.view.recenter()
+        }, 100)
       })
     } catch (error) {
-      console.error('Error setting up Orb data:', error)
+      console.error('Error updating Orb data:', error)
     }
   }, [data])
 
@@ -163,14 +215,32 @@ export function GraphViewer({
   useEffect(() => {
     if (!orbRef.current) return
 
-    // Re-render to apply new selection styles
-    orbRef.current.view.render()
+    try {
+      orbRef.current.view.render()
+    } catch (error) {
+      console.error('Error updating Orb selection:', error)
+    }
   }, [selectedNodeId])
+
+  // Empty state
+  if (!data.nodes.length) {
+    return (
+      <div className="w-full h-full bg-gray-50 dark:bg-gray-900 rounded-lg flex items-center justify-center" style={{ minHeight: '400px' }}>
+        <div className="text-center text-gray-500 dark:text-gray-400">
+          <svg className="w-16 h-16 mx-auto mb-4 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          <p className="text-lg font-medium">No graph data</p>
+          <p className="text-sm">Index your project to see the code graph</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
       ref={containerRef}
-      className="w-full h-full bg-gray-50 rounded-lg overflow-hidden"
+      className="w-full h-full bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden"
       style={{ minHeight: '400px' }}
     />
   )
