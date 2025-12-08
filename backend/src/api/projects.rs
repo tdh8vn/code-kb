@@ -240,9 +240,16 @@ pub async fn get_project_status(
 /// - GET /{id}/indexing/job/{job_id} - Get specific job (from indexing module)
 /// - POST /{id}/indexing/cancel - Cancel indexing (from indexing module)
 /// - GET /{id}/index/estimate - Get cost estimate (from indexing module)
+/// - GET /{id}/graph/nodes - Get graph nodes (from graph module)
+/// - GET /{id}/graph/node/{qname} - Get single node (from graph module)
+/// - GET /{id}/graph/edges - Get graph edges (from graph module)
+/// - GET /{id}/graph/call-graph/{qname} - Get call graph (from graph module)
+/// - GET /{id}/graph/stats - Get graph stats (from graph module)
+/// - POST /{id}/graph/query - Execute Cypher query (from graph module)
 pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
     use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate};
+    use crate::api::graph::{get_nodes, get_node, get_edges, get_call_graph, get_stats, execute_query};
 
     cfg.service(
         web::scope("/projects")
@@ -263,7 +270,14 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/indexing/status", web::get().to(get_indexing_status))
             .route("/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
             .route("/{id}/indexing/cancel", web::post().to(cancel_indexing))
-            .route("/{id}/index/estimate", web::get().to(get_cost_estimate)),
+            .route("/{id}/index/estimate", web::get().to(get_cost_estimate))
+            // Graph routes
+            .route("/{id}/graph/nodes", web::get().to(get_nodes))
+            .route("/{id}/graph/node/{qname:.*}", web::get().to(get_node))
+            .route("/{id}/graph/edges", web::get().to(get_edges))
+            .route("/{id}/graph/call-graph/{qname:.*}", web::get().to(get_call_graph))
+            .route("/{id}/graph/stats", web::get().to(get_stats))
+            .route("/{id}/graph/query", web::post().to(execute_query)),
     );
 }
 

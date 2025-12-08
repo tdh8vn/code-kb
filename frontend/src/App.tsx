@@ -11,6 +11,8 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ de
 const ProjectDetailPage = lazy(() => import('./pages/project/ProjectDetailPage').then(m => ({ default: m.ProjectDetailPage })))
 const ProjectUploadPage = lazy(() => import('./pages/project/ProjectUploadPage').then(m => ({ default: m.ProjectUploadPage })))
 const IndexingProgressPage = lazy(() => import('./pages/project/IndexingProgressPage').then(m => ({ default: m.IndexingProgressPage })))
+const GraphPage = lazy(() => import('./pages/project/GraphPage').then(m => ({ default: m.GraphPage })))
+const GraphBrowserPage = lazy(() => import('./pages/project/GraphBrowserPage').then(m => ({ default: m.GraphBrowserPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -92,6 +94,22 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <IndexingProgressPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/graph"
+                element={
+                  <ProtectedRoute>
+                    <GraphPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/graph-browser"
+                element={
+                  <ProtectedRoute>
+                    <GraphBrowserPage />
                   </ProtectedRoute>
                 }
               />

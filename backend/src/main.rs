@@ -136,6 +136,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(storage_service.clone()))
             .app_data(web::Data::new(indexing_job_service.clone()))
             .app_data(web::Data::new(indexing_pubsub_service.clone()))
+            .app_data(web::Data::new(falkordb_client.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             // API routes

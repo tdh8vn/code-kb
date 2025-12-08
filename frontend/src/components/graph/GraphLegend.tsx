@@ -1,0 +1,66 @@
+import { NODE_TYPE_COLORS, EDGE_TYPE_COLORS } from '@/types/graph'
+
+interface GraphLegendProps {
+  showEdgeTypes?: boolean
+}
+
+const DISPLAY_NODE_TYPES = [
+  'Function',
+  'Class',
+  'Method',
+  'Module',
+  'File',
+  'Package',
+  'Interface',
+  'Enum',
+  'Constructor',
+  'ExternalPackage',
+]
+
+const DISPLAY_EDGE_TYPES = [
+  'CALLS',
+  'DEFINES',
+  'INHERITS',
+  'IMPLEMENTS',
+  'IMPORTS',
+]
+
+export function GraphLegend({ showEdgeTypes = false }: GraphLegendProps) {
+  return (
+    <div className="bg-white/90 backdrop-blur-sm rounded-lg shadow-sm border border-gray-200 p-3 text-xs">
+      <div className="mb-2">
+        <span className="font-medium text-gray-700">Node Types</span>
+      </div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+        {DISPLAY_NODE_TYPES.map((nodeType) => (
+          <div key={nodeType} className="flex items-center gap-1.5">
+            <span
+              className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: NODE_TYPE_COLORS[nodeType] || '#64748b' }}
+            />
+            <span className="text-gray-600 truncate">{nodeType}</span>
+          </div>
+        ))}
+      </div>
+
+      {showEdgeTypes && (
+        <>
+          <div className="mt-3 pt-2 border-t border-gray-200 mb-2">
+            <span className="font-medium text-gray-700">Relationships</span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+            {DISPLAY_EDGE_TYPES.map((edgeType) => (
+              <div key={edgeType} className="flex items-center gap-1.5">
+                <span
+                  className="w-4 h-0.5 flex-shrink-0"
+                  style={{ backgroundColor: EDGE_TYPE_COLORS[edgeType] || '#94a3b8' }}
+                />
+                <span className="text-gray-600 truncate">{edgeType}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
