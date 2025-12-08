@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-08 (Completed P5-020, P5-010, P5-023 - Batch LLM + Prompt Generation)
+**Last Updated**: 2025-12-08 (Completed P7-029 to P7-038 - Feature, System Prompt & Enrichment Template UI)
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Phase 3 Complete → Phase 5 & 7 In Progress (Phase 4, 6 PAUSED)
 
@@ -16,9 +16,9 @@
 | Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔄 In Progress | 53% | 18/34 |
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
-| Phase 7: Frontend | 🔄 In Progress | 50% | 17/34 |
+| Phase 7: Frontend | 🔄 In Progress | 79% | 27/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **58%** | **97/168** |
+| **Total** | 🔄 In Progress | **64%** | **107/168** |
 
 ---
 
@@ -397,21 +397,21 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-029 | FeatureListPage | 🔴 CRITICAL | ⬜ | P5-018 | CRUD danh sách features |
-| P7-030 | FeatureForm (create/edit) | 🔴 CRITICAL | ⬜ | P7-029 | code, name, description, criticality, package_patterns |
-| P7-031 | FeatureClusteringView | 🟡 HIGH | ⬜ | P7-029 | Hiển thị classes grouped by feature |
-| P7-032 | SystemPromptEditor | 🔴 CRITICAL | ⬜ | P5-024 | Markdown editor with preview |
-| P7-033 | SystemPromptTemplateSelector | 🔴 CRITICAL | ⬜ | P7-032 | Select from 5 templates |
-| P7-034 | LLMGeneratePromptButton | 🟡 HIGH | ⬜ | P5-023, P7-032 | Generate with LLM + loading state |
+| P7-029 | FeatureListPage | 🔴 CRITICAL | ✅ | P5-018 | CRUD danh sách features |
+| P7-030 | FeatureForm (create/edit) | 🔴 CRITICAL | ✅ | P7-029 | code, name, description, criticality, package_patterns |
+| P7-031 | FeatureClusteringView | 🟡 HIGH | ✅ | P7-029 | Hiển thị classes grouped by feature |
+| P7-032 | SystemPromptEditor | 🔴 CRITICAL | ✅ | P5-024 | Markdown editor with preview |
+| P7-033 | SystemPromptTemplateSelector | 🔴 CRITICAL | ✅ | P7-032 | Select from 5 templates |
+| P7-034 | LLMGeneratePromptButton | 🟡 HIGH | ✅ | P5-023, P7-032 | Generate with LLM + loading state |
 
 ### 7.8 Custom Enrichment Template UI (NEW)
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-035 | EnrichmentTemplateListPage | 🟡 HIGH | ⬜ | P5-031 | List templates per entity type |
-| P7-036 | TemplateEditor (JSON/Visual) | 🟡 HIGH | ⬜ | P7-035 | Edit required_fields, custom_fields |
-| P7-037 | FieldDefinitionBuilder | 🟡 HIGH | ⬜ | P7-036 | Visual builder for field schema |
-| P7-038 | TemplatePreviewPanel | 🟢 MEDIUM | ⬜ | P7-036 | Preview generated prompt |
+| P7-035 | EnrichmentTemplateListPage | 🟡 HIGH | ✅ | P5-031 | List templates per entity type |
+| P7-036 | TemplateEditor (JSON/Visual) | 🟡 HIGH | ✅ | P7-035 | Edit required_fields, custom_fields |
+| P7-037 | FieldDefinitionBuilder | 🟡 HIGH | ✅ | P7-036 | Visual builder for field schema |
+| P7-038 | TemplatePreviewPanel | 🟢 MEDIUM | ✅ | P7-036 | Preview generated prompt |
 
 ---
 
