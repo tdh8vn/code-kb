@@ -34,15 +34,17 @@ use tokio::sync::{broadcast, RwLock};
 use tokio::time::interval;
 
 use crate::db::falkordb::FalkorDBClient;
+use crate::db::graph_schema::get_graph_name;
 use crate::error::AppError;
 use crate::indexing::{GraphUpdater, GraphUpdaterConfig, ProgressCallback};
-use crate::models::ProjectStatus;
+use crate::models::{ProjectStatus, EnrichmentEntityType};
 use super::indexing_job_service::{
     IndexingJobService, IndexingJob, IndexingStage, IndexingStats, StageProgress,
 };
 use super::indexing_pubsub_service::IndexingPubSubService;
 use super::project_service::ProjectService;
 use super::storage_service::StorageService;
+use super::custom_enrichment_service::{CustomEnrichmentService, CustomEnrichmentInput};
 
 /// Worker configuration
 #[derive(Debug, Clone)]
@@ -88,6 +90,8 @@ pub struct IndexingWorker {
     storage_service: StorageService,
     project_service: ProjectService,
     falkordb_client: FalkorDBClient,
+    /// Optional CustomEnrichmentService for LLM enrichment
+    custom_enrichment_service: Option<CustomEnrichmentService>,
     config: WorkerConfig,
     state: Arc<RwLock<WorkerState>>,
     shutdown_tx: broadcast::Sender<()>,
@@ -111,6 +115,7 @@ impl IndexingWorker {
             storage_service,
             project_service,
             falkordb_client,
+            custom_enrichment_service: None,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -134,7 +139,32 @@ impl IndexingWorker {
             storage_service,
             project_service,
             falkordb_client,
+            custom_enrichment_service: None,
             config,
+            state: Arc::new(RwLock::new(WorkerState::Idle)),
+            shutdown_tx,
+            active_jobs: Arc::new(RwLock::new(Vec::new())),
+        }
+    }
+
+    /// Create with CustomEnrichmentService for LLM-based enrichment
+    pub fn with_enrichment_service(
+        job_service: IndexingJobService,
+        pubsub_service: IndexingPubSubService,
+        storage_service: StorageService,
+        project_service: ProjectService,
+        falkordb_client: FalkorDBClient,
+        custom_enrichment_service: Option<CustomEnrichmentService>,
+    ) -> Self {
+        let (shutdown_tx, _) = broadcast::channel(1);
+        Self {
+            job_service,
+            pubsub_service,
+            storage_service,
+            project_service,
+            falkordb_client,
+            custom_enrichment_service,
+            config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
             active_jobs: Arc::new(RwLock::new(Vec::new())),
@@ -437,6 +467,9 @@ impl IndexingWorker {
     }
 
     /// Stage 2: LLM Enrichment
+    ///
+    /// If CustomEnrichmentService is available, queries entities from FalkorDB
+    /// and enriches them using LLM with custom templates.
     async fn stage_enriching(&self, job: &IndexingJob) -> Result<(), AppError> {
         let job_id = &job.id;
         let project_id = &job.project_id;
@@ -450,15 +483,196 @@ impl IndexingWorker {
             IndexingStage::Enriching,
         ).await?;
 
+        // Check if CustomEnrichmentService is available
+        if let Some(ref enrichment_service) = self.custom_enrichment_service {
+            // Real LLM enrichment with custom templates
+            self.run_llm_enrichment(job, enrichment_service).await
+        } else {
+            // Simulate enrichment when LLM is not available
+            log::warn!("CustomEnrichmentService not available, running simulated enrichment for job {}", job_id);
+            self.run_simulated_enrichment(job).await
+        }
+    }
+
+    /// Run actual LLM enrichment using CustomEnrichmentService
+    async fn run_llm_enrichment(
+        &self,
+        job: &IndexingJob,
+        enrichment_service: &CustomEnrichmentService,
+    ) -> Result<(), AppError> {
+        let job_id = &job.id;
+        let project_id = &job.project_id;
+        let graph_name = get_graph_name(project_id);
+        let batch_size = job.config.enrichment_batch_size;
+
+        log::info!("Starting LLM enrichment for job {} with batch size {}", job_id, batch_size);
+
+        // Query entities from FalkorDB that need enrichment
+        // Get Classes, Methods, and Modules
+        let entities = self.query_entities_for_enrichment(project_id, &graph_name).await?;
+        let total_entities = entities.len();
+
+        if total_entities == 0 {
+            log::info!("No entities to enrich for job {}", job_id);
+            return Ok(());
+        }
+
+        log::info!("Found {} entities to enrich for job {}", total_entities, job_id);
+
+        let mut entities_done = 0;
+        let mut cost_spent = 0.0;
+
+        // Process entities in batches
+        for batch in entities.chunks(batch_size) {
+            // Check cost limit
+            if let Some(max_cost) = job.config.max_enrichment_cost {
+                if cost_spent > max_cost {
+                    log::warn!("Cost limit reached for job {}: ${:.2}", job_id, cost_spent);
+                    break;
+                }
+            }
+
+            // Enrich batch
+            let inputs: Vec<CustomEnrichmentInput> = batch.to_vec();
+            match enrichment_service.enrich_entities_batch(project_id, inputs).await {
+                Ok(result) => {
+                    entities_done += result.success_count + result.failed_count;
+                    cost_spent += (result.success_count as f64) * 0.00002; // $0.02 per 1K
+
+                    if result.failed_count > 0 {
+                        log::warn!(
+                            "Enrichment batch had {} failures out of {} for job {}",
+                            result.failed_count,
+                            result.results.len(),
+                            job_id
+                        );
+                    }
+                }
+                Err(e) => {
+                    log::error!("Enrichment batch failed for job {}: {}", job_id, e);
+                    entities_done += batch.len();
+                }
+            }
+
+            // Update progress
+            self.job_service.update_progress(job_id, entities_done, total_entities, None).await?;
+            self.pubsub_service.publish_enrichment_progress(
+                project_id,
+                job_id,
+                entities_done,
+                total_entities,
+                cost_spent,
+            ).await?;
+        }
+
+        log::info!(
+            "LLM enrichment completed for job {}: {} entities, ${:.4} cost",
+            job_id, entities_done, cost_spent
+        );
+
+        Ok(())
+    }
+
+    /// Query entities from FalkorDB for enrichment
+    async fn query_entities_for_enrichment(
+        &self,
+        project_id: &str,
+        graph_name: &str,
+    ) -> Result<Vec<CustomEnrichmentInput>, AppError> {
+        let mut entities = Vec::new();
+
+        // Query Classes
+        let class_query = format!(
+            r#"MATCH (c:Class {{tenant_id: '{}'}})
+            WHERE c.custom_enriched IS NULL OR c.custom_enriched = false
+            RETURN c.qualified_name as qn, c.name as name, c.file_path as file_path,
+                   c.language as language, c.source_code as source_code, c.docstring as docstring
+            LIMIT 1000"#,
+            project_id
+        );
+
+        if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &class_query) {
+            for row in result.data.iter().skip(1) { // Skip header
+                if row.len() >= 5 {
+                    entities.push(CustomEnrichmentInput {
+                        qualified_name: row.get(0).cloned().unwrap_or_default(),
+                        entity_type: EnrichmentEntityType::Class,
+                        name: row.get(1).cloned().unwrap_or_default(),
+                        file_path: row.get(2).cloned().unwrap_or_default(),
+                        language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                        source_code: row.get(4).cloned().unwrap_or_default(),
+                        context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                    });
+                }
+            }
+        }
+
+        // Query Methods
+        let method_query = format!(
+            r#"MATCH (m:Method {{tenant_id: '{}'}})
+            WHERE m.custom_enriched IS NULL OR m.custom_enriched = false
+            RETURN m.qualified_name as qn, m.name as name, m.file_path as file_path,
+                   m.language as language, m.source_code as source_code, m.docstring as docstring
+            LIMIT 1000"#,
+            project_id
+        );
+
+        if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &method_query) {
+            for row in result.data.iter().skip(1) {
+                if row.len() >= 5 {
+                    entities.push(CustomEnrichmentInput {
+                        qualified_name: row.get(0).cloned().unwrap_or_default(),
+                        entity_type: EnrichmentEntityType::Method,
+                        name: row.get(1).cloned().unwrap_or_default(),
+                        file_path: row.get(2).cloned().unwrap_or_default(),
+                        language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                        source_code: row.get(4).cloned().unwrap_or_default(),
+                        context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                    });
+                }
+            }
+        }
+
+        // Query Modules
+        let module_query = format!(
+            r#"MATCH (m:Module {{tenant_id: '{}'}})
+            WHERE m.custom_enriched IS NULL OR m.custom_enriched = false
+            RETURN m.qualified_name as qn, m.name as name, m.file_path as file_path,
+                   m.language as language, m.source_code as source_code, m.docstring as docstring
+            LIMIT 500"#,
+            project_id
+        );
+
+        if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &module_query) {
+            for row in result.data.iter().skip(1) {
+                if row.len() >= 5 {
+                    entities.push(CustomEnrichmentInput {
+                        qualified_name: row.get(0).cloned().unwrap_or_default(),
+                        entity_type: EnrichmentEntityType::Module,
+                        name: row.get(1).cloned().unwrap_or_default(),
+                        file_path: row.get(2).cloned().unwrap_or_default(),
+                        language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                        source_code: row.get(4).cloned().unwrap_or_default(),
+                        context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                    });
+                }
+            }
+        }
+
+        Ok(entities)
+    }
+
+    /// Simulated enrichment when LLM is not available
+    async fn run_simulated_enrichment(&self, job: &IndexingJob) -> Result<(), AppError> {
+        let job_id = &job.id;
+        let project_id = &job.project_id;
+
         // Get estimated entities from job
         let total_entities = job.cost_estimate.estimated_entities.max(1);
-
-        log::info!("Enriching {} entities for job {}", total_entities, job_id);
-
-        // TODO: Actually call LLM for enrichment
-        // For now, simulate enrichment progress
         let batch_size = job.config.enrichment_batch_size;
         let batches = (total_entities + batch_size - 1) / batch_size;
+
+        log::info!("Running simulated enrichment for {} entities (job {})", total_entities, job_id);
 
         for batch in 0..batches {
             let entities_done = ((batch + 1) * batch_size).min(total_entities);
@@ -481,8 +695,7 @@ impl IndexingWorker {
                 cost_spent,
             ).await?;
 
-            // TODO: Call LLM API
-            // For now, simulate with delay
+            // Simulate processing time
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
 

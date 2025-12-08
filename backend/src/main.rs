@@ -9,6 +9,8 @@ mod utils;
 mod config;
 mod error;
 
+use std::sync::Arc;
+
 use actix_web::{web, App, HttpServer, middleware};
 use actix_cors::Cors;
 use dotenv::dotenv;
@@ -19,7 +21,9 @@ use crate::db::{mysql, redis, falkordb};
 use crate::services::{
     AuthService, ProjectService, StorageService,
     IndexingJobService, IndexingPubSubService, IndexingWorker,
+    EnrichmentTemplateService, CustomEnrichmentService,
 };
+use crate::ai::{GeminiClient, LLMProvider};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -90,15 +94,41 @@ async fn main() -> std::io::Result<()> {
     // Create IndexingPubSubService
     let indexing_pubsub_service = IndexingPubSubService::new(redis_client.clone());
 
+    // Create EnrichmentTemplateService
+    let enrichment_template_service = EnrichmentTemplateService::new(mysql_pool.clone());
+
+    // Create LLMProvider (GeminiClient) if API key is configured
+    let llm_provider: Option<Arc<dyn LLMProvider>> = if !config.llm.orchestrator_api_key.is_empty() {
+        log::info!("🤖 Initializing LLM provider (Gemini)...");
+        Some(Arc::new(GeminiClient::with_config(
+            config.llm.orchestrator_api_key.clone(),
+            config.llm.orchestrator_model.clone(),
+        )))
+    } else {
+        log::warn!("⚠️ ORCHESTRATOR_API_KEY not set, LLM enrichment will be disabled");
+        None
+    };
+
+    // Create CustomEnrichmentService (if LLM is available)
+    let custom_enrichment_service = llm_provider.clone().map(|llm| {
+        CustomEnrichmentService::new(
+            mysql_pool.clone(),
+            falkordb_client.clone(),
+            llm,
+        )
+    });
+
     log::info!("✅ All services initialized successfully");
 
     // Create and start IndexingWorker as a background task
-    let worker = IndexingWorker::new(
+    // Pass the CustomEnrichmentService if LLM is available
+    let worker = IndexingWorker::with_enrichment_service(
         indexing_job_service.clone(),
         indexing_pubsub_service.clone(),
         storage_service.clone(),
         project_service.clone(),
         falkordb_client.clone(),
+        custom_enrichment_service,
     );
 
     log::info!("🔧 Starting indexing worker...");
@@ -137,6 +167,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(indexing_job_service.clone()))
             .app_data(web::Data::new(indexing_pubsub_service.clone()))
             .app_data(web::Data::new(falkordb_client.clone()))
+            .app_data(web::Data::new(enrichment_template_service.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             // API routes
@@ -152,6 +183,8 @@ async fn main() -> std::io::Result<()> {
                             .configure(api::auth::configure_auth_protected)
                             // Project routes
                             .configure(api::projects::configure_projects)
+                            // Enrichment template routes
+                            .configure(api::enrichment_templates::configure)
                     )
             )
             // WebSocket routes (outside /api scope)

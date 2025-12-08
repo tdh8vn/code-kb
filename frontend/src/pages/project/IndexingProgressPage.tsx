@@ -9,7 +9,7 @@ import {
 } from '@/hooks/useProjects'
 import { IndexingProgress, ActivityLog, CostEstimate, type LogEntry } from '@/components/indexing'
 import { Skeleton } from '@/components/ui'
-import { ArrowLeft, AlertCircle } from 'lucide-react'
+import { ArrowLeft, AlertCircle, Settings, Sparkles, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 export function IndexingProgressPage() {
@@ -22,6 +22,11 @@ export function IndexingProgressPage() {
   )
   const startIndexing = useStartIndexing()
   const cancelIndexing = useCancelIndexing()
+
+  // Indexing options
+  const [enableEnrichment, setEnableEnrichment] = useState(true)
+  const [enableEmbedding, setEnableEmbedding] = useState(true)
+  const [showOptions, setShowOptions] = useState(false)
 
   // Mock activity logs (in real app, these would come from WebSocket)
   const [logs, setLogs] = useState<LogEntry[]>([])
@@ -44,8 +49,8 @@ export function IndexingProgressPage() {
       await startIndexing.mutateAsync({
         id: id!,
         options: {
-          enable_enrichment: false, // Skip LLM enrichment for testing
-          enable_embedding: false, // Skip embedding for testing
+          enable_enrichment: enableEnrichment,
+          enable_embedding: enableEmbedding,
         },
       })
       setLogs([
@@ -53,7 +58,7 @@ export function IndexingProgressPage() {
           id: Date.now().toString(),
           timestamp: new Date().toISOString(),
           level: 'info',
-          message: 'Starting indexing job...',
+          message: `Starting indexing job... (Enrichment: ${enableEnrichment ? 'ON' : 'OFF'}, Embedding: ${enableEmbedding ? 'ON' : 'OFF'})`,
         },
       ])
       await refetchJob()
@@ -125,6 +130,76 @@ export function IndexingProgressPage() {
               isLoading={estimateLoading}
               error={estimateError as Error | null}
             />
+          </div>
+        )}
+
+        {/* Indexing Options (only show before indexing starts) */}
+        {project.status === 'uploaded' && !indexingJob && (
+          <div className="mb-6">
+            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+              <button
+                onClick={() => setShowOptions(!showOptions)}
+                className="flex items-center justify-between w-full text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <Settings className="h-5 w-5 text-gray-500" />
+                  <span className="font-medium text-gray-900 dark:text-gray-100">Indexing Options</span>
+                </div>
+                <span className="text-sm text-gray-500">
+                  {showOptions ? 'Hide' : 'Show'}
+                </span>
+              </button>
+
+              {showOptions && (
+                <div className="mt-4 space-y-4">
+                  {/* LLM Enrichment Toggle */}
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enableEnrichment}
+                      onChange={(e) => setEnableEnrichment(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-purple-500" />
+                        <span className="font-medium text-gray-900 dark:text-gray-100">LLM Enrichment</span>
+                      </div>
+                      <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                        Use AI to extract semantic metadata (business purpose, complexity, patterns, etc.).
+                        Requires ORCHESTRATOR_API_KEY to be configured.
+                      </p>
+                    </div>
+                  </label>
+
+                  {/* Embedding Toggle */}
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enableEmbedding}
+                      onChange={(e) => setEnableEmbedding(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <Search className="h-4 w-4 text-green-500" />
+                        <span className="font-medium text-gray-900 dark:text-gray-100">Vector Embeddings</span>
+                      </div>
+                      <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                        Generate vector embeddings for semantic code search.
+                        Enables natural language queries like "find authentication functions".
+                      </p>
+                    </div>
+                  </label>
+
+                  {/* Info Note */}
+                  <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3 text-sm text-blue-700 dark:text-blue-300">
+                    <strong>Note:</strong> Both options can be enabled later by re-indexing.
+                    Disabling them will result in faster indexing but reduced search capabilities.
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
