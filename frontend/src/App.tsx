@@ -14,6 +14,8 @@ const IndexingProgressPage = lazy(() => import('./pages/project/IndexingProgress
 const GraphPage = lazy(() => import('./pages/project/GraphPage').then(m => ({ default: m.GraphPage })))
 const GraphBrowserPage = lazy(() => import('./pages/project/GraphBrowserPage').then(m => ({ default: m.GraphBrowserPage })))
 const EnrichmentTemplatesPage = lazy(() => import('./pages/project/enrichment-templates/EnrichmentTemplatesPage').then(m => ({ default: m.EnrichmentTemplatesPage })))
+const FeaturesPage = lazy(() => import('./pages/project/features/FeaturesPage').then(m => ({ default: m.FeaturesPage })))
+const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/SystemPromptPage').then(m => ({ default: m.SystemPromptPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -119,6 +121,22 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <EnrichmentTemplatesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/features"
+                element={
+                  <ProtectedRoute>
+                    <FeaturesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/system-prompt"
+                element={
+                  <ProtectedRoute>
+                    <SystemPromptPage />
                   </ProtectedRoute>
                 }
               />
