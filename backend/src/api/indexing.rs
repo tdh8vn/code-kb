@@ -28,6 +28,9 @@ pub struct StartIndexingRequest {
     /// Enable embedding generation (default: true)
     #[serde(default = "default_true")]
     pub enable_embedding: bool,
+    /// Enable dynamic node processing (P9-033, default: true)
+    #[serde(default = "default_true")]
+    pub enable_dynamic_nodes: bool,
     /// Maximum cost limit for enrichment in USD (default: 100.0)
     #[serde(default = "default_max_cost")]
     pub max_enrichment_cost: Option<f64>,
@@ -47,6 +50,7 @@ impl Default for StartIndexingRequest {
         Self {
             enable_enrichment: true,
             enable_embedding: true,
+            enable_dynamic_nodes: true,
             max_enrichment_cost: Some(100.0),
             enrichment_batch_size: 5,
             embedding_model: None,
@@ -59,6 +63,7 @@ impl From<StartIndexingRequest> for IndexingJobConfig {
         IndexingJobConfig {
             enable_enrichment: req.enable_enrichment,
             enable_embedding: req.enable_embedding,
+            enable_dynamic_nodes: req.enable_dynamic_nodes,
             max_enrichment_cost: req.max_enrichment_cost,
             enrichment_batch_size: req.enrichment_batch_size,
             embedding_model: req.embedding_model,
@@ -94,6 +99,7 @@ impl From<IndexingJob> for IndexingJobApiResponse {
             IndexingStage::Queued => "queued",
             IndexingStage::Running => "running",
             IndexingStage::Parsing => "parsing",
+            IndexingStage::DynamicNodes => "dynamic_nodes",
             IndexingStage::Enriching => "enriching",
             IndexingStage::Embedding => "embedding",
             IndexingStage::Finalizing => "finalizing",
@@ -401,6 +407,51 @@ pub async fn get_cost_estimate(
 pub struct EstimateQuery {
     pub enable_enrichment: Option<bool>,
     pub enable_embedding: Option<bool>,
+}
+
+/// GET /api/projects/{id}/index-plan
+///
+/// Get the index plan for a project (file tree with processor assignments).
+///
+/// Response: 200 OK with IndexPlan
+pub async fn get_index_plan(
+    project_service: web::Data<ProjectService>,
+    storage_service: web::Data<StorageService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    use crate::services::IndexPlanService;
+
+    let project_id = path.into_inner();
+
+    // Validate project exists and user owns it
+    let project = project_service.get_project(&user_id, &project_id).await?;
+
+    // Check project status - must have source uploaded
+    match project.status {
+        ProjectStatus::Created => {
+            return Err(AppError::BadRequest(
+                "Project has no source code uploaded yet".to_string()
+            ));
+        }
+        ProjectStatus::Uploading => {
+            return Err(AppError::BadRequest(
+                "Source code is still being uploaded".to_string()
+            ));
+        }
+        ProjectStatus::Deleted => {
+            return Err(AppError::NotFound(
+                "Project has been deleted".to_string()
+            ));
+        }
+        _ => {}
+    }
+
+    // Generate index plan
+    let index_plan_service = IndexPlanService::new(storage_service.get_ref().clone());
+    let plan = index_plan_service.generate_plan(&project_id)?;
+
+    Ok(HttpResponse::Ok().json(plan))
 }
 
 /// Configure indexing routes

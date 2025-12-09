@@ -98,6 +98,26 @@ pub enum IndexingEvent {
         total_embeddings: usize,
     },
 
+    /// Entity-level progress (P9-034) - shows current entity being processed
+    EntityProgress {
+        job_id: String,
+        project_id: String,
+        stage: IndexingStage,
+        entity_name: String,
+        entity_type: String,
+        entity_index: usize,
+        total_entities: usize,
+    },
+
+    /// Dynamic node progress (P9-033)
+    DynamicNodeProgress {
+        job_id: String,
+        project_id: String,
+        files_processed: usize,
+        total_files: usize,
+        current_file: Option<String>,
+    },
+
     /// Job completed successfully
     Completed {
         job_id: String,
@@ -130,6 +150,8 @@ impl IndexingEvent {
             IndexingEvent::CostEstimate { project_id, .. } => Some(project_id),
             IndexingEvent::EnrichmentProgress { project_id, .. } => Some(project_id),
             IndexingEvent::EmbeddingProgress { project_id, .. } => Some(project_id),
+            IndexingEvent::EntityProgress { project_id, .. } => Some(project_id),
+            IndexingEvent::DynamicNodeProgress { project_id, .. } => Some(project_id),
             IndexingEvent::Completed { project_id, .. } => Some(project_id),
             IndexingEvent::Failed { project_id, .. } => Some(project_id),
             IndexingEvent::Heartbeat { .. } => None,
@@ -145,6 +167,8 @@ impl IndexingEvent {
             IndexingEvent::CostEstimate { job_id, .. } => Some(job_id),
             IndexingEvent::EnrichmentProgress { job_id, .. } => Some(job_id),
             IndexingEvent::EmbeddingProgress { job_id, .. } => Some(job_id),
+            IndexingEvent::EntityProgress { job_id, .. } => Some(job_id),
+            IndexingEvent::DynamicNodeProgress { job_id, .. } => Some(job_id),
             IndexingEvent::Completed { job_id, .. } => Some(job_id),
             IndexingEvent::Failed { job_id, .. } => Some(job_id),
             IndexingEvent::Heartbeat { .. } => None,
@@ -289,6 +313,48 @@ impl IndexingPubSubService {
             project_id: project_id.to_string(),
             embeddings_generated,
             total_embeddings,
+        };
+        self.publish_event(project_id, event).await
+    }
+
+    /// Publish an entity progress event (P9-034)
+    pub async fn publish_entity_progress(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        stage: IndexingStage,
+        entity_name: &str,
+        entity_type: &str,
+        entity_index: usize,
+        total_entities: usize,
+    ) -> Result<(), AppError> {
+        let event = IndexingEvent::EntityProgress {
+            job_id: job_id.to_string(),
+            project_id: project_id.to_string(),
+            stage,
+            entity_name: entity_name.to_string(),
+            entity_type: entity_type.to_string(),
+            entity_index,
+            total_entities,
+        };
+        self.publish_event(project_id, event).await
+    }
+
+    /// Publish a dynamic node progress event (P9-033)
+    pub async fn publish_dynamic_node_progress(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        files_processed: usize,
+        total_files: usize,
+        current_file: Option<&str>,
+    ) -> Result<(), AppError> {
+        let event = IndexingEvent::DynamicNodeProgress {
+            job_id: job_id.to_string(),
+            project_id: project_id.to_string(),
+            files_processed,
+            total_files,
+            current_file: current_file.map(|s| s.to_string()),
         };
         self.publish_event(project_id, event).await
     }

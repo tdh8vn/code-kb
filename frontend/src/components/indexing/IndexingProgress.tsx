@@ -60,9 +60,19 @@ export function IndexingProgress({
     )
   }
 
-  const isRunning = ['queued', 'running', 'parsing', 'enriching', 'embedding', 'finalizing'].includes(job.status)
+  const isRunning = ['queued', 'running', 'parsing', 'dynamic_nodes', 'enriching', 'embedding', 'finalizing'].includes(job.status)
   const progressPercent = job.total_files && job.processed_files
     ? Math.round((job.processed_files / job.total_files) * 100)
+    : 0
+
+  // Calculate entity progress for enrichment stage (P9-034)
+  const entityProgressPercent = progress?.entity_index != null && job.total_entities
+    ? Math.round((progress.entity_index / job.total_entities) * 100)
+    : 0
+
+  // Calculate dynamic node progress (P9-033)
+  const dynamicNodeProgressPercent = progress?.dynamic_nodes_total
+    ? Math.round(((progress.dynamic_nodes_processed || 0) / progress.dynamic_nodes_total) * 100)
     : 0
 
   return (
@@ -85,10 +95,10 @@ export function IndexingProgress({
         <StageIndicator currentStatus={job.status} className="mb-6" />
 
         {/* Progress bar for parsing */}
-        {(job.status === 'parsing' || job.status === 'enriching' || job.status === 'embedding') && (
+        {job.status === 'parsing' && (
           <div className="mb-4">
             <div className="flex justify-between text-sm text-gray-600 mb-1">
-              <span>{progress?.current_file || `Processing ${job.current_stage || 'files'}...`}</span>
+              <span>{progress?.current_file || 'Processing files...'}</span>
               <span>{progressPercent}%</span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
@@ -102,6 +112,64 @@ export function IndexingProgress({
               {job.processed_entities != null && (
                 <span>{job.processed_entities} entities extracted</span>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Progress bar for dynamic nodes (P9-033) */}
+        {job.status === 'dynamic_nodes' && (
+          <div className="mb-4">
+            <div className="flex justify-between text-sm text-gray-600 mb-1">
+              <span>{progress?.current_dynamic_file || 'Processing non-indexed files...'}</span>
+              <span>{dynamicNodeProgressPercent}%</span>
+            </div>
+            <div className="w-full bg-gray-200 rounded-full h-2">
+              <div
+                className="bg-purple-600 h-2 rounded-full transition-all duration-300"
+                style={{ width: `${dynamicNodeProgressPercent}%` }}
+              />
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {progress?.dynamic_nodes_processed || 0} / {progress?.dynamic_nodes_total || 0} dynamic files
+            </div>
+          </div>
+        )}
+
+        {/* Progress bar for enrichment with entity name (P9-034) */}
+        {job.status === 'enriching' && (
+          <div className="mb-4">
+            <div className="flex justify-between text-sm text-gray-600 mb-1">
+              <span className="truncate max-w-[300px]">
+                {progress?.current_entity
+                  ? `${progress.current_entity_type || 'Entity'}: ${progress.current_entity}`
+                  : 'Enriching entities...'}
+              </span>
+              <span>{entityProgressPercent}%</span>
+            </div>
+            <div className="w-full bg-gray-200 rounded-full h-2">
+              <div
+                className="bg-green-600 h-2 rounded-full transition-all duration-300"
+                style={{ width: `${entityProgressPercent}%` }}
+              />
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {progress?.entity_index || job.processed_entities || 0} / {job.total_entities || 0} entities enriched
+            </div>
+          </div>
+        )}
+
+        {/* Progress bar for embedding */}
+        {job.status === 'embedding' && (
+          <div className="mb-4">
+            <div className="flex justify-between text-sm text-gray-600 mb-1">
+              <span>Generating embeddings...</span>
+              <span>{progressPercent}%</span>
+            </div>
+            <div className="w-full bg-gray-200 rounded-full h-2">
+              <div
+                className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
             </div>
           </div>
         )}

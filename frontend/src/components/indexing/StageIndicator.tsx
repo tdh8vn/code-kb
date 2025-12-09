@@ -12,6 +12,7 @@ const stages: Stage[] = [
   { id: 'queued', label: 'Queued', description: 'Waiting in queue' },
   { id: 'running', label: 'Starting', description: 'Initializing indexing job' },
   { id: 'parsing', label: 'Parsing', description: 'Analyzing source code AST' },
+  { id: 'dynamic_nodes', label: 'Dynamic Nodes', description: 'Processing non-indexed files' },
   { id: 'enriching', label: 'Enriching', description: 'Adding LLM metadata' },
   { id: 'embedding', label: 'Embedding', description: 'Generating vectors' },
   { id: 'finalizing', label: 'Finalizing', description: 'Building graph indexes' },

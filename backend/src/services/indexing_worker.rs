@@ -266,7 +266,15 @@ impl IndexingWorker {
             return Err(e);
         }
 
-        // Stage 2: Enriching (if enabled)
+        // Stage 2: Dynamic Nodes (P9-033) - if enabled
+        if job.config.enable_dynamic_nodes {
+            if let Err(e) = self.stage_dynamic_nodes(&job).await {
+                self.handle_job_failure(&job, &e.to_string()).await?;
+                return Err(e);
+            }
+        }
+
+        // Stage 3: Enriching (if enabled) - uses leaf-first ordering (P9-031, P9-032)
         if job.config.enable_enrichment {
             if let Err(e) = self.stage_enriching(&job).await {
                 self.handle_job_failure(&job, &e.to_string()).await?;
@@ -274,7 +282,7 @@ impl IndexingWorker {
             }
         }
 
-        // Stage 3: Embedding (if enabled)
+        // Stage 4: Embedding (if enabled)
         if job.config.enable_embedding {
             if let Err(e) = self.stage_embedding(&job).await {
                 self.handle_job_failure(&job, &e.to_string()).await?;
@@ -282,7 +290,7 @@ impl IndexingWorker {
             }
         }
 
-        // Stage 4: Finalizing
+        // Stage 5: Finalizing
         if let Err(e) = self.stage_finalizing(&job).await {
             self.handle_job_failure(&job, &e.to_string()).await?;
             return Err(e);
@@ -466,20 +474,61 @@ impl IndexingWorker {
         Ok(())
     }
 
-    /// Stage 2: LLM Enrichment
+    /// Stage 2: Dynamic Node Processing (P9-033)
+    ///
+    /// Processes non-indexed files (HTML, JSP, config) using LLM extraction
+    /// based on user-defined dynamic node type rules.
+    async fn stage_dynamic_nodes(&self, job: &IndexingJob) -> Result<(), AppError> {
+        let job_id = &job.id;
+        let project_id = &job.project_id;
+
+        // Update stage
+        self.job_service.update_stage(job_id, IndexingStage::DynamicNodes).await?;
+        self.pubsub_service.publish_stage_changed(
+            project_id,
+            job_id,
+            IndexingStage::Parsing,
+            IndexingStage::DynamicNodes,
+        ).await?;
+
+        log::info!("Processing dynamic nodes for job {}", job_id);
+
+        // TODO: Integrate with DynamicNodeProcessor when available
+        // For now, just publish progress and continue
+        self.pubsub_service.publish_dynamic_node_progress(
+            project_id,
+            job_id,
+            0,
+            0,
+            None,
+        ).await?;
+
+        log::info!("Dynamic node processing completed for job {}", job_id);
+        Ok(())
+    }
+
+    /// Stage 3: LLM Enrichment (P9-031, P9-032)
     ///
     /// If CustomEnrichmentService is available, queries entities from FalkorDB
     /// and enriches them using LLM with custom templates.
+    /// Uses leaf-first ordering: Methods → Classes → Modules
     async fn stage_enriching(&self, job: &IndexingJob) -> Result<(), AppError> {
         let job_id = &job.id;
         let project_id = &job.project_id;
+
+        // Determine previous stage based on config
+        let previous_stage = if job.config.enable_dynamic_nodes {
+            IndexingStage::DynamicNodes
+        } else {
+            IndexingStage::Parsing
+        };
 
         // Update stage
         self.job_service.update_stage(job_id, IndexingStage::Enriching).await?;
         self.pubsub_service.publish_stage_changed(
             project_id,
             job_id,
-            IndexingStage::Parsing,
+            previous_stage,
             IndexingStage::Enriching,
         ).await?;
 

@@ -57,7 +57,7 @@ const JOB_TTL_SECONDS: i64 = 86400;
 /// Active jobs set key
 const ACTIVE_JOBS_KEY: &str = "indexing:active";
 
-/// Indexing job stages (8 stages as per spec)
+/// Indexing job stages (9 stages as per spec - P9-033)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IndexingStage {
@@ -67,6 +67,8 @@ pub enum IndexingStage {
     Running,
     /// AST parsing + call resolution
     Parsing,
+    /// Dynamic node processing (P9-033) - after parsing, before enrichment
+    DynamicNodes,
     /// LLM-based enrichment
     Enriching,
     /// Vector generation
@@ -90,7 +92,8 @@ impl IndexingStage {
         match self {
             IndexingStage::Queued => Some(IndexingStage::Running),
             IndexingStage::Running => Some(IndexingStage::Parsing),
-            IndexingStage::Parsing => Some(IndexingStage::Enriching),
+            IndexingStage::Parsing => Some(IndexingStage::DynamicNodes),
+            IndexingStage::DynamicNodes => Some(IndexingStage::Enriching),
             IndexingStage::Enriching => Some(IndexingStage::Embedding),
             IndexingStage::Embedding => Some(IndexingStage::Finalizing),
             IndexingStage::Finalizing => Some(IndexingStage::Completed),
@@ -104,6 +107,7 @@ impl IndexingStage {
             IndexingStage::Queued => "queued",
             IndexingStage::Running => "running",
             IndexingStage::Parsing => "parsing",
+            IndexingStage::DynamicNodes => "dynamic_nodes",
             IndexingStage::Enriching => "enriching",
             IndexingStage::Embedding => "embedding",
             IndexingStage::Finalizing => "finalizing",
@@ -126,6 +130,8 @@ pub struct IndexingJobConfig {
     pub enable_enrichment: bool,
     /// Enable embedding generation
     pub enable_embedding: bool,
+    /// Enable dynamic node processing (P9-033)
+    pub enable_dynamic_nodes: bool,
     /// Maximum cost limit for enrichment (USD)
     pub max_enrichment_cost: Option<f64>,
     /// Batch size for enrichment
@@ -139,6 +145,7 @@ impl Default for IndexingJobConfig {
         Self {
             enable_enrichment: true,
             enable_embedding: true,
+            enable_dynamic_nodes: true, // Enable by default (P9-033)
             max_enrichment_cost: Some(100.0), // $100 default limit
             enrichment_batch_size: 5,
             embedding_model: None, // Use default model
@@ -278,11 +285,12 @@ impl IndexingJob {
 
     /// Calculate overall progress percentage
     pub fn overall_progress(&self) -> f64 {
-        // Weight each stage
+        // Weight each stage (updated for P9-033 DynamicNodes)
         let stage_weight = match self.stage {
             IndexingStage::Queued => 0.0,
             IndexingStage::Running => 5.0,
-            IndexingStage::Parsing => 10.0 + (self.progress.percentage * 0.3),
+            IndexingStage::Parsing => 10.0 + (self.progress.percentage * 0.25),
+            IndexingStage::DynamicNodes => 35.0 + (self.progress.percentage * 0.05),
             IndexingStage::Enriching => 40.0 + (self.progress.percentage * 0.3),
             IndexingStage::Embedding => 70.0 + (self.progress.percentage * 0.2),
             IndexingStage::Finalizing => 90.0 + (self.progress.percentage * 0.1),
@@ -679,7 +687,8 @@ mod tests {
     fn test_indexing_stage_progression() {
         assert_eq!(IndexingStage::Queued.next(), Some(IndexingStage::Running));
         assert_eq!(IndexingStage::Running.next(), Some(IndexingStage::Parsing));
-        assert_eq!(IndexingStage::Parsing.next(), Some(IndexingStage::Enriching));
+        assert_eq!(IndexingStage::Parsing.next(), Some(IndexingStage::DynamicNodes));
+        assert_eq!(IndexingStage::DynamicNodes.next(), Some(IndexingStage::Enriching));
         assert_eq!(IndexingStage::Enriching.next(), Some(IndexingStage::Embedding));
         assert_eq!(IndexingStage::Embedding.next(), Some(IndexingStage::Finalizing));
         assert_eq!(IndexingStage::Finalizing.next(), Some(IndexingStage::Completed));
@@ -692,6 +701,7 @@ mod tests {
         assert!(!IndexingStage::Queued.is_terminal());
         assert!(!IndexingStage::Running.is_terminal());
         assert!(!IndexingStage::Parsing.is_terminal());
+        assert!(!IndexingStage::DynamicNodes.is_terminal());
         assert!(IndexingStage::Completed.is_terminal());
         assert!(IndexingStage::Failed.is_terminal());
     }

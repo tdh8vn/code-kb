@@ -1,4 +1,4 @@
-//! AI/LLM integration module (P5-001, P5-002, P5-004, P5-006, P5-009, P5-010, P5-023, P5-035)
+//! AI/LLM integration module (P5-001, P5-002, P5-004, P5-006, P5-009, P5-010, P5-023, P5-035, P9-026, P9-027, P9-031)
 //!
 //! This module provides:
 //! - LLMProvider trait for different LLM backends
@@ -9,6 +9,8 @@
 //! - Batched LLM requests for cost optimization
 //! - LLM-assisted prompt generation
 //! - Embedding input builder with custom enrichment support (P5-035)
+//! - DynamicNodeProcessor for non-indexed file extraction (P9-026, P9-027)
+//! - EnrichmentOrderService for leaf-first ordering (P9-031)
 
 pub mod llm_provider;
 pub mod gemini_client;
@@ -18,6 +20,8 @@ pub mod enrichment_service;
 pub mod enrichment_models;
 pub mod prompt_generator;
 pub mod embedding_input;
+pub mod dynamic_node_processor;
+pub mod enrichment_order;
 
 pub use llm_provider::*;
 pub use gemini_client::*;
@@ -27,3 +31,5 @@ pub use enrichment_service::*;
 pub use enrichment_models::*;
 pub use prompt_generator::*;
 pub use embedding_input::*;
+pub use dynamic_node_processor::*;
+pub use enrichment_order::*;

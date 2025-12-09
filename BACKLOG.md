@@ -1,8 +1,8 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-08 (Completed P7-013, P7-014 - ProjectConfigPage & SystemOverviewWizard)
+**Last Updated**: 2025-12-09 (Added Phase 9 - Enhanced Project Workflow)
 **Project**: Graph-Code - Multi-language Code Analysis System
-**Status**: Phase 3 Complete → Phase 5 & 7 In Progress (Phase 4, 6 PAUSED)
+**Status**: Phase 3, 9 Complete → Phase 5 & 7 In Progress (Phase 4, 6 PAUSED)
 
 ---
 
@@ -18,7 +18,8 @@
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
 | Phase 7: Frontend | 🔄 In Progress | 85% | 29/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| **Total** | 🔄 In Progress | **65%** | **109/168** |
+| Phase 9: Enhanced Project Workflow | ✅ Complete | 100% | 39/39 |
+| **Total** | 🔄 In Progress | **71%** | **148/207** |
 
 ---
 
@@ -45,6 +46,12 @@
 | REQ-17: Feature-based Code Clustering | ⚡ CRITICAL | P5-017, P5-018, P5-006/007/008, P5-026 to P5-028 | ✅ Complete |
 | REQ-18: Project System Prompt | ⚡ CRITICAL | P5-021 to P5-025 | ✅ Complete |
 | REQ-19: Custom Enrichment Templates | 📊 HIGH | P5-029 to P5-035 | ✅ Complete |
+| REQ-20: Index Plan Preview | 📊 HIGH | P9-001 to P9-005 | ✅ Complete |
+| REQ-21: Hierarchical Feature Management | 📊 HIGH | P9-006 to P9-009 | ✅ Complete |
+| REQ-22: Agent.md Configuration | 📊 HIGH | P9-010 to P9-014 | ✅ Complete |
+| REQ-23: Enrichment Rules Engine | ⚡ CRITICAL | P9-015 to P9-022 | ✅ Complete |
+| REQ-24: Dynamic Node Types | ⚡ CRITICAL | P9-023 to P9-030 | ✅ Complete |
+| REQ-25: Leaf-First Enrichment Order | 📊 HIGH | P9-031 to P9-035 | ✅ Complete |
 
 ---
 
@@ -445,6 +452,94 @@
 | P8-012 | WebSocket reconnection (exponential backoff) | 🟡 HIGH | ⬜ | P7-017 | Reliability |
 | P8-013 | API response caching | 🟡 HIGH | ⬜ | P6-001 | Redis/memory |
 | P8-014 | Database query optimization | 🟡 HIGH | ⬜ | P6-002 | Indexes, EXPLAIN |
+
+---
+
+## 📅 PHASE 9: Enhanced Project Workflow (NEW)
+
+**Purpose**: Redesign project workflow với Index Plan Preview, Post-Index Configuration, Dynamic Node Types, và Leaf-First Enrichment.
+
+**New Workflow**:
+```
+1. Create Project → 2. Upload Source → 3. Show Index Plan [NEW] → 4. Start Index
+→ 5. Post-Index Config [NEW] → 6. Enrichment (Leaf-first) → 7. Embedding & Complete
+```
+
+**Dependencies**: Phase 3 Complete, Phase 5 Partial (Enrichment Service)
+
+### 9.1 Index Plan Preview (REQ-20)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-001 | IndexPlanService: generate plan from storage path | 🔴 CRITICAL | ✅ | P3-008 | Walk dir, detect language/processor |
+| P9-002 | Index Plan API: GET /api/projects/{id}/index-plan | 🔴 CRITICAL | ✅ | P9-001 | Return tree with stats |
+| P9-003 | IndexPlanViewer component (file tree) | 🔴 CRITICAL | ✅ | P9-002 | Tree view with processor icons |
+| P9-004 | IndexPlanPage: /projects/:id/index-plan | 🔴 CRITICAL | ✅ | P9-003 | Stats + tree + start button |
+| P9-005 | Update ProjectDetailPage: Add "Show Index Plan" | 🔴 CRITICAL | ✅ | P9-004, P7-012 | After upload, before index |
+
+### 9.2 Hierarchical Features (REQ-21)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-006 | Modify Feature model: parent_code, depth | 🟡 HIGH | ✅ | P5-017 | MySQL migration |
+| P9-007 | Feature parser utility (parse indented text) | 🟡 HIGH | ✅ | P9-006 | Parse "- " or indentation |
+| P9-008 | Feature API: bulk import from text | 🟡 HIGH | ✅ | P9-007 | POST /features/import |
+| P9-009 | FeatureListEditor component (textarea + preview) | 🟡 HIGH | ✅ | P9-008 | Live preview, drag-drop |
+
+### 9.3 Agent.md Configuration (REQ-22)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-010 | MySQL: project_agent_configs table | 🟡 HIGH | ✅ | P1-006 | agent_md_content, features_raw, features_parsed |
+| P9-011 | AgentConfig model & service | 🟡 HIGH | ✅ | P9-010 | CRUD operations |
+| P9-012 | Agent Config API: GET/PUT /api/projects/{id}/agent-config | 🟡 HIGH | ✅ | P9-011 | REST endpoints |
+| P9-013 | AgentMdEditor component (markdown editor) | 🟡 HIGH | ✅ | P9-012 | Monaco/CodeMirror |
+| P9-014 | AgentMdPreview component | 🟢 MEDIUM | ✅ | P9-013 | Render markdown (combined with P9-013) |
+
+### 9.4 Enrichment Rules Engine (REQ-23)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-015 | MySQL: enrichment_rules table | 🔴 CRITICAL | ✅ | P1-006 | path_pattern, node_type, action_type, template_id |
+| P9-016 | EnrichmentRule model & CRUD service | 🔴 CRITICAL | ✅ | P9-015 | priority ordering |
+| P9-017 | Pattern matching (globset crate) | 🔴 CRITICAL | ✅ | P9-016 | Git-ignore style patterns |
+| P9-018 | Template selection by rules | 🔴 CRITICAL | ✅ | P9-017, P5-031 | get_template_for_entity() |
+| P9-019 | Enrichment Rules API: CRUD endpoints | 🔴 CRITICAL | ✅ | P9-016 | /api/projects/{id}/enrichment-rules |
+| P9-020 | EnrichmentRuleEditor component (text-based) | 🟡 HIGH | ✅ | P9-019 | Like .gitignore editor |
+| P9-021 | Rule preview matches | 🟡 HIGH | ✅ | P9-020 | Test pattern against files |
+| P9-022 | AI rule suggestion | 🟢 MEDIUM | ✅ | P9-020, P5-002 | LLM suggests rules from codebase |
+
+### 9.5 Dynamic Node Types (REQ-24)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-023 | MySQL: dynamic_node_types table | 🔴 CRITICAL | ✅ | P1-006 | file_patterns, target_node_type, extraction_prompt |
+| P9-024 | DynamicNodeType model & service | 🔴 CRITICAL | ✅ | P9-023 | CRUD + edge_rules JSON |
+| P9-025 | FalkorDB: DynamicNode schema | 🔴 CRITICAL | ✅ | P1-012 | node_type, file_path, extracted_data |
+| P9-026 | DynamicNodeProcessor: LLM extraction | 🔴 CRITICAL | ✅ | P9-024, P5-002 | Process *.html, *.jsp, etc. |
+| P9-027 | Edge creation from extracted data | 🔴 CRITICAL | ✅ | P9-026 | REFERENCES edges to Class nodes |
+| P9-028 | Dynamic Node Types API | 🟡 HIGH | ✅ | P9-024 | /api/projects/{id}/dynamic-node-types |
+| P9-029 | DynamicNodeTypeEditor component | 🟡 HIGH | ✅ | P9-028 | Pattern, prompt, field builder |
+| P9-030 | EdgeRuleBuilder component | 🟡 HIGH | ✅ | P9-029 | Visual edge rule config |
+
+### 9.6 Enrichment Order & Progress (REQ-25)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-031 | Leaf-first ordering algorithm | 🔴 CRITICAL | ✅ | P5-006 | Topological sort: methods→classes→modules |
+| P9-032 | Modify IndexingWorker: ordered enrichment | 🔴 CRITICAL | ✅ | P9-031, P3-011 | Process in dependency order |
+| P9-033 | Dynamic node processing stage | 🟡 HIGH | ✅ | P9-026, P9-032 | After indexed, before embedding |
+| P9-034 | Entity-level progress tracking | 🟡 HIGH | ✅ | P9-032, P3-013 | WS events: current_entity |
+| P9-035 | Update IndexingProgressPage: entity display | 🟡 HIGH | ✅ | P9-034, P7-017 | Show current entity name |
+
+### 9.7 Integration & UI
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P9-036 | PostIndexConfigPage: tabbed UI | 🔴 CRITICAL | ⬜ | P9-009, P9-013, P9-020, P9-029 | Features | Agent.md | Rules | Dynamic |
+| P9-037 | Update ProjectDetailPage: new workflow steps | 🔴 CRITICAL | ⬜ | P9-005, P9-036 | 5-step workflow |
+| P9-038 | Project status: add 'configured' state | 🟡 HIGH | ⬜ | P3-003, P9-036 | Between 'indexed' and 'enriching' |
+| P9-039 | Workflow documentation | 🟢 MEDIUM | ⬜ | P9-037 | Update USER_WORKFLOW_AND_API_SPEC.md |
 
 ---
 

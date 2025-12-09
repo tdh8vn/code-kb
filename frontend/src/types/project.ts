@@ -8,11 +8,12 @@ export type ProjectStatus =
   | 'error'
   | 'deleted'
 
-// Indexing job status
+// Indexing job status (P9-033: added dynamic_nodes stage)
 export type IndexingJobStatus =
   | 'queued'
   | 'running'
   | 'parsing'
+  | 'dynamic_nodes'
   | 'enriching'
   | 'embedding'
   | 'finalizing'
@@ -68,6 +69,14 @@ export interface IndexingProgress {
   current_file?: string
   message?: string
   estimated_time_remaining?: number
+  // P9-034: Entity-level progress
+  current_entity?: string
+  current_entity_type?: string
+  entity_index?: number
+  // P9-033: Dynamic node progress
+  dynamic_nodes_processed?: number
+  dynamic_nodes_total?: number
+  current_dynamic_file?: string
 }
 
 export interface CostEstimate {
@@ -128,4 +137,35 @@ export interface IndexingJobResponse {
 
 export interface CostEstimateResponse {
   estimate: CostEstimate
+}
+
+// Index Plan types for file tree preview
+export interface FileTreeNode {
+  name: string
+  path: string
+  type: 'file' | 'folder'
+  language?: string
+  processor?: string
+  indexable?: boolean
+  size_bytes?: number
+  children?: FileTreeNode[]
+}
+
+export interface LanguageStats {
+  files: number
+  bytes: number
+  processor?: string
+}
+
+export interface IndexPlanStats {
+  total_files: number
+  indexable_files: number
+  non_indexable_files: number
+  total_bytes: number
+  by_language: Record<string, LanguageStats>
+}
+
+export interface IndexPlan {
+  root: FileTreeNode
+  stats: IndexPlanStats
 }
