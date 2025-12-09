@@ -1648,6 +1648,9 @@ public class ProductService {
         .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
         .unwrap();
 
+    // Flush type relationships to create USES_TYPE relationships
+    processor.flush_type_relationships();
+
     let rels = ingestor.get_relationships();
 
     // Debug output
@@ -1772,6 +1775,9 @@ public class ProductDao {
         .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
         .unwrap();
 
+    // Flush type relationships to create USES_TYPE relationships
+    processor.flush_type_relationships();
+
     let rels = ingestor.get_relationships();
 
     // Debug output
@@ -1834,6 +1840,9 @@ public class ProductDao {
     processor
         .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
         .unwrap();
+
+    // Flush type relationships to create DEPENDS_ON relationships
+    processor.flush_type_relationships();
 
     let rels = ingestor.get_relationships();
 
@@ -1920,6 +1929,9 @@ public class OrderService {
         .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
         .unwrap();
 
+    // Flush type relationships to create DEPENDS_ON relationships
+    processor.flush_type_relationships();
+
     let rels = ingestor.get_relationships();
 
     // Debug output
@@ -2002,6 +2014,9 @@ public class ProductService {
         lookup.insert("Product".to_string(), vec!["com.example.model.Product".to_string()]);
         lookup.insert("ProductRepository".to_string(), vec!["com.example.dao.ProductRepository".to_string()]);
     }
+
+    // Flush type relationships to populate referenced_types
+    processor.flush_type_relationships();
 
     // Resolve external packages
     let external_count = processor.resolve_external_packages();
