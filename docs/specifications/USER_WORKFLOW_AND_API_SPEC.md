@@ -2510,7 +2510,7 @@ Users can select different **LLM providers** and **models** for each task type. 
 ```json
 {
   "success": true,
-  "task_models": [
+  "configs": [
     {
       "task_type": "enrichment_class",
       "provider": "anthropic",
@@ -2569,7 +2569,7 @@ Users can select different **LLM providers** and **models** for each task type. 
 ```json
 {
   "success": true,
-  "task_model": {
+  "config": {
     "task_type": "enrichment_class",
     "provider": "anthropic",
     "model_id": "claude-3-5-sonnet-20241022",
@@ -2634,7 +2634,7 @@ Users can select different **LLM providers** and **models** for each task type. 
 ```json
 {
   "success": true,
-  "task_model": {
+  "config": {
     "task_type": "enrichment_class",
     "provider": "anthropic",
     "model_id": "claude-3-5-sonnet-20241022",
@@ -2684,8 +2684,45 @@ Users can select different **LLM providers** and **models** for each task type. 
 - `search` (optional): Filter by model name
 - `provider` (optional): Filter by provider (`openrouter`, `google`, `openai`, `anthropic`, `ollama`, `azure_openai`)
 - `capability` (optional): Filter by capability (chat, code, analysis)
+- `grouped` (optional): If `true`, return models grouped by provider
+- `recommended_for` (optional): Filter by recommended task type
 
-**Response** (200 OK):
+**Response (Default - Flat Model List)** (200 OK):
+```json
+{
+  "success": true,
+  "models": [
+    {
+      "id": "model-uuid-1",
+      "provider": "openrouter",
+      "model_id": "anthropic/claude-3.5-sonnet",
+      "display_name": "Claude 3.5 Sonnet (via OpenRouter)",
+      "context_length": 200000,
+      "supports_json_mode": true,
+      "supports_function_calling": true,
+      "supports_vision": true,
+      "input_price_per_1m": 3.00,
+      "output_price_per_1m": 15.00,
+      "recommended_for": ["enrichment_class", "enrichment_module"]
+    },
+    {
+      "id": "model-uuid-2",
+      "provider": "openrouter",
+      "model_id": "openai/gpt-4o",
+      "display_name": "GPT-4o (via OpenRouter)",
+      "context_length": 128000,
+      "supports_json_mode": true,
+      "supports_function_calling": true,
+      "supports_vision": true,
+      "input_price_per_1m": 2.50,
+      "output_price_per_1m": 10.00,
+      "recommended_for": ["cypher_generation"]
+    }
+  ]
+}
+```
+
+**Response (With `grouped=true`)** (200 OK):
 ```json
 {
   "success": true,
@@ -2832,13 +2869,16 @@ Manage API keys for different LLM providers.
 ```json
 {
   "success": true,
-  "provider_config": {
+  "provider": {
     "id": "config-uuid-1",
     "provider": "anthropic",
     "key_name": "Default",
     "key_preview": "sk-ant-...xxxx",
     "is_active": true,
     "is_default": false,
+    "last_used_at": null,
+    "total_requests": 0,
+    "total_cost_usd": 0.0,
     "created_at": "2024-12-02T10:00:00Z"
   },
   "message": "Provider API key saved successfully"
@@ -2911,11 +2951,17 @@ Manage API keys for different LLM providers.
 ```json
 {
   "success": true,
-  "provider_config": {
+  "provider": {
     "id": "config-uuid-1",
     "provider": "openrouter",
+    "key_name": "Default",
+    "key_preview": "sk-or-v1-...xxxx",
+    "is_active": true,
     "is_default": true,
-    "is_active": true
+    "last_used_at": "2024-12-02T15:30:00Z",
+    "total_requests": 1234,
+    "total_cost_usd": 45.67,
+    "created_at": "2024-12-02T10:00:00Z"
   },
   "message": "Provider configuration updated successfully"
 }
@@ -2930,6 +2976,56 @@ Manage API keys for different LLM providers.
 {
   "success": true,
   "message": "Provider configuration deleted successfully"
+}
+```
+
+#### 10.7.5 Validate API Key (Without Saving)
+
+**Endpoint**: `POST /api/user/llm-providers/validate`
+
+**Description**: Validates an API key against the provider's API without saving it. Useful for testing keys before adding them.
+
+**Request**:
+```json
+{
+  "provider": "anthropic",
+  "api_key": "sk-ant-api03-xxxxx"
+}
+```
+
+**Response** (200 OK - Valid Key):
+```json
+{
+  "success": true,
+  "valid": true,
+  "provider": "anthropic",
+  "message": "API key is valid",
+  "account_info": {
+    "name": "User Account",
+    "credits_remaining": 50.00,
+    "rate_limit": "1000 requests/min"
+  }
+}
+```
+
+**Response** (200 OK - Invalid Key):
+```json
+{
+  "success": true,
+  "valid": false,
+  "provider": "anthropic",
+  "error": "Invalid API key: authentication failed"
+}
+```
+
+**Response** (400 Bad Request):
+```json
+{
+  "success": false,
+  "error": {
+    "code": "INVALID_PROVIDER",
+    "message": "Unknown provider: invalid_provider"
+  }
 }
 ```
 
