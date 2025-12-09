@@ -48,6 +48,18 @@ pub struct FileTreeNode {
     pub children: Option<Vec<FileTreeNode>>,
 }
 
+/// Statistics for a specific language.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanguageStats {
+    /// Number of files
+    pub files: usize,
+    /// Total bytes
+    pub bytes: u64,
+    /// Processor name (Tree-sitter grammar)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub processor: Option<String>,
+}
+
 /// Statistics about the index plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPlanStats {
@@ -58,11 +70,9 @@ pub struct IndexPlanStats {
     /// Number of non-indexable files
     pub non_indexable_files: usize,
     /// Total size in bytes
-    pub total_size_bytes: u64,
-    /// Size in MB
-    pub total_size_mb: f64,
-    /// Files by language
-    pub by_language: HashMap<String, usize>,
+    pub total_bytes: u64,
+    /// Files by language with processor info
+    pub by_language: HashMap<String, LanguageStats>,
     /// Files by extension (for non-indexable)
     pub by_extension: HashMap<String, usize>,
 }
@@ -117,23 +127,19 @@ impl IndexPlanService {
     fn build_file_tree(
         &self,
         source_path: &Path,
-        project_id: &str,
+        _project_id: &str,
     ) -> Result<(FileTreeNode, IndexPlanStats), AppError> {
         let mut stats = IndexPlanStats {
             total_files: 0,
             indexable_files: 0,
             non_indexable_files: 0,
-            total_size_bytes: 0,
-            total_size_mb: 0.0,
+            total_bytes: 0,
             by_language: HashMap::new(),
             by_extension: HashMap::new(),
         };
 
         // Build tree recursively
         let root = self.build_tree_node(source_path, source_path, &mut stats)?;
-
-        // Calculate size in MB
-        stats.total_size_mb = stats.total_size_bytes as f64 / 1_048_576.0;
 
         Ok((root, stats))
     }
@@ -159,17 +165,27 @@ impl IndexPlanService {
             // Get file size
             let size_bytes = path.metadata().map(|m| m.len()).unwrap_or(0);
             stats.total_files += 1;
-            stats.total_size_bytes += size_bytes;
+            stats.total_bytes += size_bytes;
 
             // Detect language
             let language = Language::from_path(path);
             let (lang_str, processor, indexable) = if let Some(lang) = language {
                 let lang_name = lang.name().to_string();
-                *stats.by_language.entry(lang_name.clone()).or_insert(0) += 1;
+                let processor_name = Self::get_processor_name(&lang_name);
+
+                // Update language stats
+                let lang_stats = stats.by_language.entry(lang_name.clone()).or_insert(LanguageStats {
+                    files: 0,
+                    bytes: 0,
+                    processor: Some(processor_name.clone()),
+                });
+                lang_stats.files += 1;
+                lang_stats.bytes += size_bytes;
+
                 stats.indexable_files += 1;
                 (
-                    Some(lang_name.clone()),
-                    Some(Self::get_processor_name(&lang_name)),
+                    Some(lang_name),
+                    Some(processor_name),
                     Some(true),
                 )
             } else {
@@ -390,9 +406,11 @@ mod tests {
         assert_eq!(plan.stats.total_files, 3);
         assert_eq!(plan.stats.indexable_files, 2); // py, js
         assert_eq!(plan.stats.non_indexable_files, 1); // md
-        assert_eq!(plan.stats.by_language.get("python"), Some(&1));
-        assert_eq!(plan.stats.by_language.get("javascript"), Some(&1));
+        assert_eq!(plan.stats.by_language.get("python").map(|s| s.files), Some(1));
+        assert_eq!(plan.stats.by_language.get("javascript").map(|s| s.files), Some(1));
         assert_eq!(plan.stats.by_extension.get("md"), Some(&1));
+        // Check processor is set
+        assert!(plan.stats.by_language.get("python").unwrap().processor.is_some());
     }
 
     #[test]
@@ -416,7 +434,7 @@ mod tests {
         assert_eq!(plan.stats.total_files, 4);
         assert_eq!(plan.stats.indexable_files, 3); // 3 .rs files
         assert_eq!(plan.stats.non_indexable_files, 1); // Cargo.toml
-        assert_eq!(plan.stats.by_language.get("rust"), Some(&3));
+        assert_eq!(plan.stats.by_language.get("rust").map(|s| s.files), Some(3));
 
         // Check tree structure
         assert_eq!(plan.root.node_type, "folder");

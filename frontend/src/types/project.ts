@@ -167,6 +167,7 @@ export interface IndexPlanStats {
   non_indexable_files: number
   total_bytes: number
   by_language: Record<string, LanguageStats>
+  by_extension?: Record<string, number>
 }
 
 export interface IndexPlan {
