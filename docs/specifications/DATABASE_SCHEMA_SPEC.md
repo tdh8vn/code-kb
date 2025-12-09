@@ -1,7 +1,7 @@
 # Database Schema Specification
 
-**Version**: 2.1
-**Date**: 2025-12-08
+**Version**: 2.2
+**Date**: 2025-12-09
 **Database**: FalkorDB (RedisGraph fork)
 **Status**: Approved
 **Authors**: System Architecture Team
@@ -1047,9 +1047,527 @@ CREATE (f:Function {
 
 ---
 
-## 12. REFERENCES
+## 12. MYSQL SCHEMA FOR LLM CONFIGURATION
+
+### 12.1 Supported LLM Providers
+
+The system supports multiple LLM providers. Users can configure API keys for each provider and select different providers/models for different tasks.
+
+**Supported Providers:**
+| Provider | ID | Description | API Key Required |
+|----------|-----|-------------|------------------|
+| OpenRouter | `openrouter` | Unified gateway to 100+ models | Yes |
+| Google | `google` | Gemini models (2.0 Flash, Pro, etc.) | Yes |
+| OpenAI | `openai` | GPT-4o, GPT-4o-mini, o1, etc. | Yes |
+| Anthropic | `anthropic` | Claude 3.5 Sonnet, Claude 3 Opus, etc. | Yes |
+| Ollama | `ollama` | Local models (Llama, Mistral, etc.) | No (self-hosted) |
+| Azure OpenAI | `azure_openai` | Azure-hosted OpenAI models | Yes |
+
+### 12.2 User LLM Provider Configuration
+
+Table to store user's API keys for each LLM provider.
+
+```sql
+CREATE TABLE user_llm_providers (
+    id CHAR(36) PRIMARY KEY,
+    user_id CHAR(36) NOT NULL,
+
+    -- Provider identification
+    provider ENUM(
+        'openrouter',     -- OpenRouter.ai (unified gateway)
+        'google',         -- Google AI (Gemini)
+        'openai',         -- OpenAI
+        'anthropic',      -- Anthropic (Claude)
+        'ollama',         -- Ollama (local)
+        'azure_openai'    -- Azure OpenAI
+    ) NOT NULL,
+
+    -- Encrypted API key (NULL for Ollama if self-hosted)
+    api_key_encrypted VARBINARY(512),              -- AES-256-GCM encrypted
+    api_key_hash VARCHAR(64),                      -- SHA-256 hash for lookup
+
+    -- Provider-specific configuration
+    base_url VARCHAR(255) DEFAULT NULL,            -- Custom endpoint (e.g., Ollama: http://localhost:11434)
+    organization_id VARCHAR(100) DEFAULT NULL,     -- For OpenAI/Azure
+    project_id VARCHAR(100) DEFAULT NULL,          -- For Google Cloud
+
+    -- Key metadata
+    key_name VARCHAR(100) NOT NULL DEFAULT 'Default',
+
+    -- Usage tracking
+    last_used_at TIMESTAMP NULL,
+    total_requests INT DEFAULT 0,
+    total_cost_usd DECIMAL(12,4) DEFAULT 0.0000,
+
+    -- Status
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,     -- Default provider for this user
+
+    -- Timestamps
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    -- Constraints
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE INDEX idx_user_provider_name (user_id, provider, key_name),
+    INDEX idx_user_default (user_id, is_default),
+    INDEX idx_key_hash (api_key_hash)
+);
+```
+
+### 12.3 Task Model Configuration (Per-Project)
+
+Table to store per-task LLM model configurations for each project.
+
+```sql
+CREATE TABLE task_model_configs (
+    id CHAR(36) PRIMARY KEY,
+    project_id CHAR(36) NOT NULL,
+
+    -- Task type identification
+    task_type ENUM(
+        'enrichment_class',       -- Class enrichment
+        'enrichment_method',      -- Method enrichment
+        'enrichment_module',      -- Module enrichment
+        'cypher_generation',      -- NL to Cypher query
+        'system_prompt_generation', -- Auto-generate system prompt
+        'feature_suggestion',     -- AI feature suggestion
+        'rule_suggestion'         -- AI enrichment rule suggestion
+    ) NOT NULL,
+
+    -- Provider and model configuration
+    provider ENUM(
+        'openrouter',
+        'google',
+        'openai',
+        'anthropic',
+        'ollama',
+        'azure_openai'
+    ) NOT NULL,
+
+    -- Model ID (format depends on provider)
+    -- OpenRouter: "openai/gpt-4o", "anthropic/claude-3.5-sonnet"
+    -- Google: "gemini-2.0-flash", "gemini-1.5-pro"
+    -- OpenAI: "gpt-4o", "gpt-4o-mini", "o1-preview"
+    -- Anthropic: "claude-3-5-sonnet-20241022", "claude-3-opus-20240229"
+    -- Ollama: "llama3.1:70b", "mistral:7b"
+    model_id VARCHAR(100) NOT NULL,
+
+    -- Fallback configuration (optional)
+    fallback_provider ENUM(
+        'openrouter', 'google', 'openai', 'anthropic', 'ollama', 'azure_openai'
+    ) DEFAULT NULL,
+    fallback_model_id VARCHAR(100) DEFAULT NULL,
+
+    -- Generation parameters
+    temperature DECIMAL(3,2) DEFAULT 0.10,               -- 0.00 - 2.00
+    max_tokens INT DEFAULT 4096,
+    top_p DECIMAL(3,2) DEFAULT 0.95,
+    frequency_penalty DECIMAL(3,2) DEFAULT 0.00,
+    presence_penalty DECIMAL(3,2) DEFAULT 0.00,
+
+    -- Cost control
+    max_cost_per_request DECIMAL(10,4) DEFAULT NULL,     -- Max cost per single request (USD)
+
+    -- Status
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+
+    -- Timestamps
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    -- Constraints
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    UNIQUE INDEX idx_project_task (project_id, task_type),
+    INDEX idx_project_active (project_id, is_active)
+);
+```
+
+### 12.4 Global LLM Configuration (System-wide defaults)
+
+```sql
+CREATE TABLE global_llm_configs (
+    id CHAR(36) PRIMARY KEY,
+
+    -- Task type (system-wide default)
+    task_type VARCHAR(50) NOT NULL UNIQUE,
+
+    -- Default provider and model
+    default_provider ENUM(
+        'openrouter', 'google', 'openai', 'anthropic', 'ollama', 'azure_openai'
+    ) NOT NULL DEFAULT 'openrouter',
+    default_model_id VARCHAR(100) NOT NULL,
+
+    -- Default fallback
+    default_fallback_provider ENUM(
+        'openrouter', 'google', 'openai', 'anthropic', 'ollama', 'azure_openai'
+    ) DEFAULT NULL,
+    default_fallback_model_id VARCHAR(100) DEFAULT NULL,
+
+    -- Default generation parameters
+    default_temperature DECIMAL(3,2) DEFAULT 0.10,
+    default_max_tokens INT DEFAULT 4096,
+    default_top_p DECIMAL(3,2) DEFAULT 0.95,
+
+    -- Cost limits
+    max_cost_per_request DECIMAL(10,4) DEFAULT NULL,
+
+    -- Timestamps
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- Insert default configurations (using OpenRouter as default gateway)
+INSERT INTO global_llm_configs (id, task_type, default_provider, default_model_id, default_fallback_provider, default_fallback_model_id, default_temperature) VALUES
+    (UUID(), 'enrichment_class', 'openrouter', 'anthropic/claude-3.5-sonnet', 'openrouter', 'openai/gpt-4o-mini', 0.10),
+    (UUID(), 'enrichment_method', 'openrouter', 'openai/gpt-4o-mini', 'openrouter', 'google/gemini-2.0-flash', 0.10),
+    (UUID(), 'enrichment_module', 'openrouter', 'anthropic/claude-3.5-sonnet', 'openrouter', 'openai/gpt-4o-mini', 0.10),
+    (UUID(), 'cypher_generation', 'openrouter', 'openai/gpt-4o', 'openrouter', 'anthropic/claude-3.5-sonnet', 0.05),
+    (UUID(), 'system_prompt_generation', 'openrouter', 'anthropic/claude-3.5-sonnet', 'openrouter', 'openai/gpt-4o', 0.30),
+    (UUID(), 'feature_suggestion', 'openrouter', 'openai/gpt-4o-mini', 'openrouter', 'google/gemini-2.0-flash', 0.20),
+    (UUID(), 'rule_suggestion', 'openrouter', 'openai/gpt-4o-mini', 'openrouter', 'google/gemini-2.0-flash', 0.20);
+```
+
+### 12.5 Available Models Registry
+
+```sql
+CREATE TABLE available_models (
+    id CHAR(36) PRIMARY KEY,
+
+    -- Provider and model identification
+    provider ENUM(
+        'openrouter', 'google', 'openai', 'anthropic', 'ollama', 'azure_openai'
+    ) NOT NULL,
+    model_id VARCHAR(100) NOT NULL,
+    display_name VARCHAR(150) NOT NULL,
+
+    -- Model capabilities
+    context_length INT NOT NULL,                         -- Max context window
+    supports_json_mode BOOLEAN DEFAULT FALSE,
+    supports_function_calling BOOLEAN DEFAULT FALSE,
+    supports_vision BOOLEAN DEFAULT FALSE,
+
+    -- Pricing (per 1M tokens, USD)
+    input_price_per_1m DECIMAL(10,4) DEFAULT NULL,
+    output_price_per_1m DECIMAL(10,4) DEFAULT NULL,
+
+    -- Recommended use cases
+    recommended_for JSON DEFAULT NULL,                   -- ["enrichment_class", "cypher_generation"]
+
+    -- Status
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+
+    -- Timestamps
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    -- Constraints
+    UNIQUE INDEX idx_provider_model (provider, model_id),
+    INDEX idx_provider_active (provider, is_active)
+);
+
+-- ============================================================================
+-- COMPREHENSIVE MODEL REGISTRY (Updated: Dec 2025)
+-- Sources: OpenRouter API (https://openrouter.ai/api/v1/models), Provider APIs
+-- Total Models: 120+ models across 6 providers (OpenRouter, Google, OpenAI, Anthropic, Ollama)
+-- Key Updates: Claude 4.x, GPT-4.1, o3, Gemini 3 Pro, Llama 4, DeepSeek V3.2, Qwen3, Grok 4
+-- ============================================================================
+
+INSERT INTO available_models (id, provider, model_id, display_name, context_length, supports_json_mode, supports_function_calling, supports_vision, input_price_per_1m, output_price_per_1m, recommended_for) VALUES
+
+    -- =========================================================================
+    -- OPENROUTER MODELS (Unified Gateway - 150+ models)
+    -- Format: "provider/model-name"
+    -- Source: OpenRouter API (https://openrouter.ai/api/v1/models) - Dec 2025
+    -- =========================================================================
+
+    -- Anthropic Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'anthropic/claude-sonnet-4.5', 'Claude Sonnet 4.5', 1000000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "enrichment_module", "system_prompt_generation"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-sonnet-4', 'Claude Sonnet 4', 1000000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "enrichment_module", "system_prompt_generation"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-opus-4.5', 'Claude Opus 4.5', 200000, TRUE, TRUE, TRUE, 5.00, 25.00, '["enrichment_class", "enrichment_module"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-opus-4.1', 'Claude Opus 4.1', 200000, TRUE, TRUE, TRUE, 15.00, 75.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-opus-4', 'Claude Opus 4', 200000, TRUE, TRUE, TRUE, 15.00, 75.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-3.7-sonnet', 'Claude 3.7 Sonnet', 200000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-3.7-sonnet:thinking', 'Claude 3.7 Sonnet (Thinking)', 200000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-3.5-sonnet', 'Claude 3.5 Sonnet', 200000, TRUE, TRUE, TRUE, 6.00, 30.00, '["enrichment_class", "enrichment_module"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-3-opus', 'Claude 3 Opus', 200000, TRUE, TRUE, TRUE, 15.00, 75.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-haiku-4.5', 'Claude Haiku 4.5', 200000, TRUE, TRUE, TRUE, 1.00, 5.00, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku', 200000, TRUE, TRUE, FALSE, 0.80, 4.00, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'openrouter', 'anthropic/claude-3-haiku', 'Claude 3 Haiku', 200000, TRUE, TRUE, TRUE, 0.25, 1.25, '["enrichment_method", "rule_suggestion"]'),
+
+    -- OpenAI Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'openai/gpt-4.1', 'GPT-4.1', 1047576, TRUE, TRUE, TRUE, 2.00, 8.00, '["cypher_generation", "enrichment_class"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4.1-mini', 'GPT-4.1 Mini', 1047576, TRUE, TRUE, TRUE, 0.40, 1.60, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4.1-nano', 'GPT-4.1 Nano', 1047576, TRUE, TRUE, TRUE, 0.10, 0.40, '["rule_suggestion"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4o', 'GPT-4o', 128000, TRUE, TRUE, TRUE, 2.50, 10.00, '["cypher_generation", "enrichment_class"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4o-2024-11-20', 'GPT-4o (Nov 2024)', 128000, TRUE, TRUE, TRUE, 2.50, 10.00, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4o-mini', 'GPT-4o Mini', 128000, TRUE, TRUE, TRUE, 0.15, 0.60, '["enrichment_method", "feature_suggestion", "rule_suggestion"]'),
+    (UUID(), 'openrouter', 'openai/o3', 'o3', 200000, TRUE, TRUE, TRUE, 2.00, 8.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'openai/o3-pro', 'o3 Pro', 200000, TRUE, TRUE, TRUE, 20.00, 80.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'openai/o3-mini', 'o3 Mini', 200000, TRUE, TRUE, FALSE, 1.10, 4.40, '["cypher_generation", "enrichment_method"]'),
+    (UUID(), 'openrouter', 'openai/o3-mini-high', 'o3 Mini High', 200000, TRUE, TRUE, FALSE, 1.10, 4.40, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'openai/o1', 'o1', 200000, TRUE, TRUE, TRUE, 15.00, 60.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'openai/o1-pro', 'o1 Pro', 200000, TRUE, TRUE, TRUE, 150.00, 600.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4-turbo', 'GPT-4 Turbo', 128000, TRUE, TRUE, TRUE, 10.00, 30.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'openai/gpt-4', 'GPT-4', 8191, TRUE, TRUE, TRUE, 30.00, 60.00, '["enrichment_class"]'),
+
+    -- Google Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'google/gemini-3-pro-preview', 'Gemini 3 Pro Preview', 1048576, TRUE, TRUE, TRUE, 2.00, 12.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.5-pro', 'Gemini 2.5 Pro', 1048576, TRUE, TRUE, TRUE, 1.25, 10.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.5-pro-preview', 'Gemini 2.5 Pro Preview', 1048576, TRUE, TRUE, TRUE, 1.25, 10.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.5-flash', 'Gemini 2.5 Flash', 1048576, TRUE, TRUE, TRUE, 0.30, 2.50, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.5-flash-lite', 'Gemini 2.5 Flash Lite', 1048576, TRUE, TRUE, TRUE, 0.10, 0.40, '["rule_suggestion"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.0-flash-001', 'Gemini 2.0 Flash', 1048576, TRUE, TRUE, TRUE, 0.10, 0.40, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.0-flash-lite-001', 'Gemini 2.0 Flash Lite', 1048576, TRUE, TRUE, TRUE, 0.075, 0.30, '["rule_suggestion"]'),
+    (UUID(), 'openrouter', 'google/gemini-2.0-flash-exp:free', 'Gemini 2.0 Flash (Free)', 1048576, TRUE, TRUE, TRUE, 0.00, 0.00, '["enrichment_method"]'),
+
+    -- Meta Llama Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'meta-llama/llama-4-maverick', 'Llama 4 Maverick', 1048576, TRUE, TRUE, TRUE, 0.136, 0.68, '["enrichment_method", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-4-scout', 'Llama 4 Scout', 327680, TRUE, TRUE, TRUE, 0.08, 0.30, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.3-70b-instruct', 'Llama 3.3 70B Instruct', 131072, TRUE, TRUE, FALSE, 0.108, 0.32, '["enrichment_method", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (Free)', 131072, TRUE, TRUE, FALSE, 0.00, 0.00, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.1-405b-instruct', 'Llama 3.1 405B Instruct', 130815, TRUE, TRUE, FALSE, 3.50, 3.50, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.1-70b-instruct', 'Llama 3.1 70B Instruct', 131072, TRUE, TRUE, FALSE, 0.40, 0.40, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.1-8b-instruct', 'Llama 3.1 8B Instruct', 131072, TRUE, TRUE, FALSE, 0.02, 0.03, '["feature_suggestion", "rule_suggestion"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.2-90b-vision-instruct', 'Llama 3.2 90B Vision', 32768, TRUE, TRUE, TRUE, 0.35, 0.40, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.2-11b-vision-instruct', 'Llama 3.2 11B Vision', 131072, TRUE, TRUE, TRUE, 0.049, 0.049, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'meta-llama/llama-3.2-3b-instruct:free', 'Llama 3.2 3B (Free)', 131072, TRUE, FALSE, FALSE, 0.00, 0.00, '["feature_suggestion"]'),
+
+    -- Mistral Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'mistralai/mistral-large-2512', 'Mistral Large 3', 262144, TRUE, TRUE, FALSE, 0.50, 1.50, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-large-2411', 'Mistral Large 2411', 131072, TRUE, TRUE, FALSE, 2.00, 6.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-medium-3.1', 'Mistral Medium 3.1', 131072, TRUE, TRUE, FALSE, 0.40, 2.00, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-medium-3', 'Mistral Medium 3', 131072, TRUE, TRUE, FALSE, 0.40, 2.00, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-small-3.2-24b-instruct', 'Mistral Small 3.2 24B', 131072, TRUE, TRUE, TRUE, 0.06, 0.18, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-small-3.1-24b-instruct', 'Mistral Small 3.1 24B', 131072, TRUE, TRUE, TRUE, 0.03, 0.11, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-small-3.1-24b-instruct:free', 'Mistral Small 3.1 24B (Free)', 128000, TRUE, TRUE, TRUE, 0.00, 0.00, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'mistralai/codestral-2508', 'Codestral 2508', 256000, TRUE, TRUE, FALSE, 0.30, 0.90, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'mistralai/devstral-medium', 'Devstral Medium', 131072, TRUE, TRUE, FALSE, 0.40, 2.00, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'mistralai/devstral-small', 'Devstral Small', 128000, TRUE, TRUE, FALSE, 0.07, 0.28, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'mistralai/mixtral-8x22b-instruct', 'Mixtral 8x22B Instruct', 65536, TRUE, TRUE, FALSE, 2.00, 6.00, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'mistralai/mixtral-8x7b-instruct', 'Mixtral 8x7B Instruct', 32768, TRUE, FALSE, FALSE, 0.54, 0.54, '["feature_suggestion"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-nemo', 'Mistral Nemo', 131072, TRUE, TRUE, FALSE, 0.02, 0.04, '["feature_suggestion"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-7b-instruct', 'Mistral 7B Instruct', 32768, TRUE, FALSE, FALSE, 0.028, 0.054, '["feature_suggestion"]'),
+    (UUID(), 'openrouter', 'mistralai/mistral-7b-instruct:free', 'Mistral 7B (Free)', 32768, TRUE, FALSE, FALSE, 0.00, 0.00, '["rule_suggestion"]'),
+    (UUID(), 'openrouter', 'mistralai/pixtral-large-2411', 'Pixtral Large 2411', 131072, TRUE, TRUE, TRUE, 2.00, 6.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'mistralai/pixtral-12b', 'Pixtral 12B', 32768, TRUE, TRUE, TRUE, 0.10, 0.10, '["enrichment_method"]'),
+
+    -- DeepSeek Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'deepseek/deepseek-v3.2', 'DeepSeek V3.2', 163840, TRUE, TRUE, FALSE, 0.26, 0.39, '["enrichment_method", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-chat-v3.1', 'DeepSeek V3.1', 163840, TRUE, TRUE, FALSE, 0.20, 0.80, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-v3.1-terminus', 'DeepSeek V3.1 Terminus', 163840, TRUE, TRUE, FALSE, 0.21, 0.79, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-chat', 'DeepSeek V3', 163840, TRUE, TRUE, FALSE, 0.30, 1.20, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-r1', 'DeepSeek R1', 163840, TRUE, TRUE, FALSE, 0.30, 1.20, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-r1-0528', 'DeepSeek R1 0528', 163840, TRUE, TRUE, FALSE, 0.40, 1.75, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-r1-distill-llama-70b', 'DeepSeek R1 Distill 70B', 131072, TRUE, TRUE, FALSE, 0.03, 0.13, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-r1-distill-qwen-32b', 'DeepSeek R1 Distill Qwen 32B', 64000, TRUE, TRUE, FALSE, 0.24, 0.24, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'deepseek/deepseek-prover-v2', 'DeepSeek Prover V2', 163840, TRUE, FALSE, FALSE, 0.50, 2.18, '["cypher_generation"]'),
+
+    -- Qwen Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'qwen/qwen3-coder', 'Qwen3 Coder 480B', 262144, TRUE, TRUE, FALSE, 0.22, 0.95, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-coder:free', 'Qwen3 Coder 480B (Free)', 262000, TRUE, TRUE, FALSE, 0.00, 0.00, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-coder-flash', 'Qwen3 Coder Flash', 128000, TRUE, TRUE, FALSE, 0.30, 1.50, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-coder-plus', 'Qwen3 Coder Plus', 128000, TRUE, TRUE, FALSE, 1.00, 5.00, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-max', 'Qwen3 Max', 256000, TRUE, TRUE, FALSE, 1.20, 6.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-235b-a22b', 'Qwen3 235B', 40960, TRUE, TRUE, FALSE, 0.18, 0.54, '["enrichment_class", "enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-235b-a22b:free', 'Qwen3 235B (Free)', 131072, TRUE, TRUE, FALSE, 0.00, 0.00, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-32b', 'Qwen3 32B', 40960, TRUE, TRUE, FALSE, 0.08, 0.24, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-14b', 'Qwen3 14B', 40960, TRUE, TRUE, FALSE, 0.05, 0.22, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-8b', 'Qwen3 8B', 128000, TRUE, TRUE, FALSE, 0.028, 0.11, '["feature_suggestion"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-4b:free', 'Qwen3 4B (Free)', 40960, TRUE, TRUE, FALSE, 0.00, 0.00, '["feature_suggestion"]'),
+    (UUID(), 'openrouter', 'qwen/qwen-2.5-72b-instruct', 'Qwen 2.5 72B Instruct', 32768, TRUE, TRUE, FALSE, 0.07, 0.26, '["enrichment_class", "enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen-2.5-coder-32b-instruct', 'Qwen 2.5 Coder 32B', 32768, TRUE, TRUE, FALSE, 0.03, 0.11, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'qwen/qwen-2.5-7b-instruct', 'Qwen 2.5 7B Instruct', 32768, TRUE, TRUE, FALSE, 0.04, 0.10, '["feature_suggestion", "rule_suggestion"]'),
+    (UUID(), 'openrouter', 'qwen/qwq-32b', 'QwQ 32B', 32768, TRUE, FALSE, FALSE, 0.15, 0.40, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen-plus', 'Qwen Plus', 131072, TRUE, TRUE, FALSE, 0.40, 1.20, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'qwen/qwen-turbo', 'Qwen Turbo', 1000000, TRUE, TRUE, FALSE, 0.05, 0.20, '["feature_suggestion"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-vl-235b-a22b-instruct', 'Qwen3 VL 235B', 262144, TRUE, TRUE, TRUE, 0.20, 1.20, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'qwen/qwen3-vl-30b-a3b-instruct', 'Qwen3 VL 30B', 131072, TRUE, TRUE, TRUE, 0.14, 1.00, '["enrichment_method"]'),
+
+    -- xAI Grok Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'x-ai/grok-4', 'Grok 4', 256000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-4-fast', 'Grok 4 Fast', 2000000, TRUE, TRUE, TRUE, 0.20, 0.50, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-4.1-fast', 'Grok 4.1 Fast', 2000000, TRUE, TRUE, TRUE, 0.20, 0.50, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-code-fast-1', 'Grok Code Fast 1', 256000, TRUE, TRUE, FALSE, 0.20, 1.50, '["cypher_generation"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-3', 'Grok 3', 131072, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-3-beta', 'Grok 3 Beta', 131072, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-3-mini', 'Grok 3 Mini', 131072, TRUE, TRUE, TRUE, 0.30, 0.50, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'x-ai/grok-3-mini-beta', 'Grok 3 Mini Beta', 131072, TRUE, TRUE, TRUE, 0.30, 0.50, '["enrichment_method"]'),
+
+    -- Cohere Models (via OpenRouter) - Updated Dec 2025
+    (UUID(), 'openrouter', 'cohere/command-a', 'Command A', 256000, TRUE, TRUE, FALSE, 2.50, 10.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'cohere/command-r-plus-08-2024', 'Command R+ (Aug 2024)', 128000, TRUE, TRUE, FALSE, 2.50, 10.00, '["enrichment_class"]'),
+    (UUID(), 'openrouter', 'cohere/command-r-08-2024', 'Command R (Aug 2024)', 128000, TRUE, TRUE, FALSE, 0.15, 0.60, '["enrichment_method"]'),
+    (UUID(), 'openrouter', 'cohere/command-r7b-12-2024', 'Command R7B (Dec 2024)', 128000, TRUE, TRUE, FALSE, 0.0375, 0.15, '["feature_suggestion"]'),
+
+    -- =========================================================================
+    -- DIRECT GOOGLE AI MODELS (via Google AI Studio / Vertex AI) - Updated Dec 2025
+    -- =========================================================================
+    (UUID(), 'google', 'gemini-2.5-pro-preview-05-06', 'Gemini 2.5 Pro Preview', 1048576, TRUE, TRUE, TRUE, 1.25, 10.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'google', 'gemini-2.5-flash-preview-09-2025', 'Gemini 2.5 Flash Preview', 1048576, TRUE, TRUE, TRUE, 0.30, 2.50, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'google', 'gemini-2.5-flash-lite-preview-09-2025', 'Gemini 2.5 Flash Lite', 1048576, TRUE, TRUE, TRUE, 0.10, 0.40, '["rule_suggestion"]'),
+    (UUID(), 'google', 'gemini-2.0-flash', 'Gemini 2.0 Flash', 1048576, TRUE, TRUE, TRUE, 0.10, 0.40, '["enrichment_method"]'),
+    (UUID(), 'google', 'gemini-2.0-flash-lite', 'Gemini 2.0 Flash Lite', 1048576, TRUE, TRUE, TRUE, 0.075, 0.30, '["rule_suggestion"]'),
+
+    -- =========================================================================
+    -- DIRECT OPENAI MODELS (via OpenAI API) - Updated Dec 2025
+    -- =========================================================================
+    (UUID(), 'openai', 'gpt-4.1', 'GPT-4.1', 1047576, TRUE, TRUE, TRUE, 2.00, 8.00, '["cypher_generation", "enrichment_class"]'),
+    (UUID(), 'openai', 'gpt-4.1-mini', 'GPT-4.1 Mini', 1047576, TRUE, TRUE, TRUE, 0.40, 1.60, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'openai', 'gpt-4.1-nano', 'GPT-4.1 Nano', 1047576, TRUE, TRUE, TRUE, 0.10, 0.40, '["rule_suggestion"]'),
+    (UUID(), 'openai', 'gpt-4o', 'GPT-4o', 128000, TRUE, TRUE, TRUE, 2.50, 10.00, '["cypher_generation", "enrichment_class"]'),
+    (UUID(), 'openai', 'gpt-4o-mini', 'GPT-4o Mini', 128000, TRUE, TRUE, TRUE, 0.15, 0.60, '["enrichment_method", "feature_suggestion", "rule_suggestion"]'),
+    (UUID(), 'openai', 'o3', 'o3', 200000, TRUE, TRUE, TRUE, 2.00, 8.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openai', 'o3-mini', 'o3 Mini', 200000, TRUE, TRUE, FALSE, 1.10, 4.40, '["cypher_generation"]'),
+    (UUID(), 'openai', 'o1', 'o1', 200000, TRUE, TRUE, TRUE, 15.00, 60.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'openai', 'gpt-4-turbo', 'GPT-4 Turbo', 128000, TRUE, TRUE, TRUE, 10.00, 30.00, '["enrichment_class"]'),
+
+    -- =========================================================================
+    -- DIRECT ANTHROPIC MODELS (via Anthropic API) - Updated Dec 2025
+    -- Model IDs follow Anthropic API format: claude-{version}-{date}
+    -- =========================================================================
+    (UUID(), 'anthropic', 'claude-sonnet-4-5-20250514', 'Claude Sonnet 4.5', 1000000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "enrichment_module", "system_prompt_generation"]'),
+    (UUID(), 'anthropic', 'claude-sonnet-4-20250514', 'Claude Sonnet 4', 1000000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "enrichment_module", "system_prompt_generation"]'),
+    (UUID(), 'anthropic', 'claude-opus-4-5-20250514', 'Claude Opus 4.5', 200000, TRUE, TRUE, TRUE, 5.00, 25.00, '["enrichment_class", "enrichment_module"]'),
+    (UUID(), 'anthropic', 'claude-opus-4-20250514', 'Claude Opus 4', 200000, TRUE, TRUE, TRUE, 15.00, 75.00, '["enrichment_class"]'),
+    (UUID(), 'anthropic', 'claude-3-7-sonnet-20250219', 'Claude 3.7 Sonnet', 200000, TRUE, TRUE, TRUE, 3.00, 15.00, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'anthropic', 'claude-3-5-sonnet-20241022', 'Claude 3.5 Sonnet', 200000, TRUE, TRUE, TRUE, 6.00, 30.00, '["enrichment_class", "enrichment_module"]'),
+    (UUID(), 'anthropic', 'claude-3-opus-20240229', 'Claude 3 Opus', 200000, TRUE, TRUE, TRUE, 15.00, 75.00, '["enrichment_class"]'),
+    (UUID(), 'anthropic', 'claude-haiku-4-5-20250514', 'Claude Haiku 4.5', 200000, TRUE, TRUE, TRUE, 1.00, 5.00, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'anthropic', 'claude-3-5-haiku-20241022', 'Claude 3.5 Haiku', 200000, TRUE, TRUE, FALSE, 0.80, 4.00, '["enrichment_method", "feature_suggestion"]'),
+    (UUID(), 'anthropic', 'claude-3-haiku-20240307', 'Claude 3 Haiku', 200000, TRUE, TRUE, TRUE, 0.25, 1.25, '["enrichment_method", "rule_suggestion"]'),
+
+    -- =========================================================================
+    -- OLLAMA MODELS (Local/Self-hosted - No cost) - Updated Dec 2025
+    -- =========================================================================
+    (UUID(), 'ollama', 'llama4:maverick', 'Llama 4 Maverick', 1048576, TRUE, TRUE, TRUE, NULL, NULL, '["enrichment_class", "cypher_generation"]'),
+    (UUID(), 'ollama', 'llama4:scout', 'Llama 4 Scout', 327680, TRUE, TRUE, TRUE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'llama3.3:70b', 'Llama 3.3 70B', 131072, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_method", "cypher_generation"]'),
+    (UUID(), 'ollama', 'llama3.1:70b', 'Llama 3.1 70B', 131072, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'llama3.1:8b', 'Llama 3.1 8B', 131072, TRUE, TRUE, FALSE, NULL, NULL, '["feature_suggestion"]'),
+    (UUID(), 'ollama', 'llama3.2:3b', 'Llama 3.2 3B', 131072, TRUE, FALSE, FALSE, NULL, NULL, '["rule_suggestion"]'),
+    (UUID(), 'ollama', 'qwen3:235b', 'Qwen3 235B', 40960, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_class"]'),
+    (UUID(), 'ollama', 'qwen3-coder:480b', 'Qwen3 Coder 480B', 262144, TRUE, TRUE, FALSE, NULL, NULL, '["cypher_generation"]'),
+    (UUID(), 'ollama', 'qwen2.5:72b', 'Qwen 2.5 72B', 32768, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_class"]'),
+    (UUID(), 'ollama', 'qwen2.5:32b', 'Qwen 2.5 32B', 32768, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'qwen2.5-coder:32b', 'Qwen 2.5 Coder 32B', 32768, TRUE, TRUE, FALSE, NULL, NULL, '["cypher_generation"]'),
+    (UUID(), 'ollama', 'qwen2.5-coder:7b', 'Qwen 2.5 Coder 7B', 32768, TRUE, TRUE, FALSE, NULL, NULL, '["cypher_generation"]'),
+    (UUID(), 'ollama', 'deepseek-v3:latest', 'DeepSeek V3', 163840, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'deepseek-r1:70b', 'DeepSeek R1 70B', 163840, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_class"]'),
+    (UUID(), 'ollama', 'deepseek-r1:32b', 'DeepSeek R1 32B', 64000, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'mistral-large:latest', 'Mistral Large 3', 262144, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_class"]'),
+    (UUID(), 'ollama', 'mistral-small:latest', 'Mistral Small 3.2', 131072, TRUE, TRUE, TRUE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'mistral-nemo:latest', 'Mistral Nemo', 131072, TRUE, TRUE, FALSE, NULL, NULL, '["feature_suggestion"]'),
+    (UUID(), 'ollama', 'codestral:latest', 'Codestral 2508', 256000, TRUE, TRUE, FALSE, NULL, NULL, '["cypher_generation"]'),
+    (UUID(), 'ollama', 'mixtral:8x22b', 'Mixtral 8x22B', 65536, TRUE, TRUE, FALSE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'mixtral:8x7b', 'Mixtral 8x7B', 32768, TRUE, FALSE, FALSE, NULL, NULL, '["feature_suggestion"]'),
+    (UUID(), 'ollama', 'phi4:14b', 'Phi-4 14B', 128000, TRUE, FALSE, FALSE, NULL, NULL, '["feature_suggestion"]'),
+    (UUID(), 'ollama', 'gemma2:27b', 'Gemma 2 27B', 8192, TRUE, FALSE, FALSE, NULL, NULL, '["enrichment_method"]'),
+    (UUID(), 'ollama', 'gemma2:9b', 'Gemma 2 9B', 8192, TRUE, FALSE, FALSE, NULL, NULL, '["feature_suggestion"]');
+
+-- ============================================================================
+-- MODEL RECOMMENDATIONS BY TASK TYPE - Updated Dec 2025
+-- ============================================================================
+-- enrichment_class:    Claude Sonnet 4.5, Claude 3.7 Sonnet, GPT-4.1, Gemini 2.5 Pro, DeepSeek R1
+-- enrichment_method:   GPT-4.1 Mini, Gemini 2.5 Flash, Llama 4 Maverick, DeepSeek V3.2, Qwen3 235B
+-- enrichment_module:   Claude Sonnet 4.5, Claude 3.7 Sonnet, Gemini 2.5 Pro
+-- cypher_generation:   o3, GPT-4.1, Codestral 2508, DeepSeek V3.2, Qwen3 Coder
+-- system_prompt_generation: Claude Sonnet 4.5, Claude 3.7 Sonnet
+-- feature_suggestion:  GPT-4.1 Mini, Claude Haiku 4.5, Mistral Nemo, Llama 3.1 8B
+-- rule_suggestion:     GPT-4.1 Nano, Claude 3 Haiku, Qwen 2.5 7B, Gemini 2.5 Flash Lite
+-- ============================================================================
+```
+
+### 12.6 LLM Request Logs (for cost tracking)
+
+```sql
+CREATE TABLE llm_request_logs (
+    id CHAR(36) PRIMARY KEY,
+    project_id CHAR(36) NOT NULL,
+    user_id CHAR(36) NOT NULL,
+
+    -- Request details
+    task_type VARCHAR(50) NOT NULL,
+    provider ENUM(
+        'openrouter', 'google', 'openai', 'anthropic', 'ollama', 'azure_openai'
+    ) NOT NULL,
+    model_id VARCHAR(100) NOT NULL,
+
+    -- Token usage
+    input_tokens INT NOT NULL,
+    output_tokens INT NOT NULL,
+    total_tokens INT NOT NULL,
+
+    -- Cost (USD) - NULL for local models like Ollama
+    cost_usd DECIMAL(10,6) DEFAULT NULL,
+
+    -- Performance
+    latency_ms INT NOT NULL,
+
+    -- Status
+    status ENUM('success', 'error', 'timeout', 'rate_limited') NOT NULL,
+    error_message TEXT NULL,
+
+    -- Timestamps
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    -- Indexes for analytics
+    INDEX idx_project_created (project_id, created_at),
+    INDEX idx_user_created (user_id, created_at),
+    INDEX idx_task_type (task_type, created_at),
+    INDEX idx_provider_model (provider, model_id, created_at)
+);
+```
+
+### 12.7 Example Queries
+
+```sql
+-- Get effective model config for a task (with fallback to global defaults)
+SELECT
+    COALESCE(p.provider, g.default_provider) as provider,
+    COALESCE(p.model_id, g.default_model_id) as model_id,
+    COALESCE(p.temperature, g.default_temperature) as temperature,
+    COALESCE(p.max_tokens, g.default_max_tokens) as max_tokens,
+    COALESCE(p.top_p, g.default_top_p) as top_p,
+    COALESCE(p.fallback_model_id, g.default_fallback_model_id) as fallback_model_id
+FROM global_llm_configs g
+LEFT JOIN task_model_configs p
+    ON p.task_type = g.task_type
+    AND p.project_id = ?
+    AND p.is_active = TRUE
+WHERE g.task_type = ?;
+
+-- Get monthly cost by project
+SELECT
+    project_id,
+    SUM(cost_usd) as total_cost,
+    SUM(total_tokens) as total_tokens,
+    COUNT(*) as total_requests
+FROM llm_request_logs
+WHERE created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')
+GROUP BY project_id
+ORDER BY total_cost DESC;
+
+-- Get cost breakdown by model
+SELECT
+    model_id,
+    task_type,
+    SUM(cost_usd) as total_cost,
+    AVG(latency_ms) as avg_latency,
+    COUNT(*) as request_count
+FROM llm_request_logs
+WHERE project_id = ?
+    AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+GROUP BY model_id, task_type
+ORDER BY total_cost DESC;
+```
+
+---
+
+## 13. REFERENCES
 
 - [FalkorDB Documentation](https://docs.falkordb.com/)
 - [Cypher Query Language](https://neo4j.com/docs/cypher-manual/current/)
+- [OpenRouter API Documentation](https://openrouter.ai/docs)
 - [RUST_MIGRATION_SPEC.md](./RUST_MIGRATION_SPEC.md)
 - [MULTI_TENANT_ARCHITECTURE_SPEC.md](./MULTI_TENANT_ARCHITECTURE_SPEC.md)

@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-09 (Added Phase 9 - Enhanced Project Workflow)
+**Last Updated**: 2025-12-09 (Multi-Provider LLM Integration - 6 providers supported)
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Phase 3 Complete → Phase 5, 7, 9 In Progress (Phase 4, 6 PAUSED)
 
@@ -14,12 +14,12 @@
 | Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
 | Phase 3: Project Management | ✅ Complete | 100% | 15/15 |
 | Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
-| Phase 5: LLM Integration | 🔄 In Progress | 53% | 18/34 |
+| Phase 5: LLM Integration | 🔄 In Progress | 44% | 23/52 |
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
 | Phase 7: Frontend | 🔄 In Progress | 85% | 29/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
 | Phase 9: Enhanced Project Workflow | ✅ Complete | 100% | 39/39 |
-| **Total** | 🔄 In Progress | **70%** | **144/207** |
+| **Total** | 🔄 In Progress | **66%** | **149/225** |
 
 ---
 
@@ -52,6 +52,7 @@
 | REQ-23: Enrichment Rules Engine | ⚡ CRITICAL | P9-015 to P9-022 | ✅ Complete |
 | REQ-24: Dynamic Node Types | ⚡ CRITICAL | P9-023 to P9-030 | ✅ Complete |
 | REQ-25: Leaf-First Enrichment Order | 📊 HIGH | P9-031 to P9-035 | ✅ Complete |
+| REQ-26: Multi-Provider LLM & Per-Task Models | 📊 HIGH | P5-036 to P5-053 | ⬜ (NEW) |
 
 ---
 
@@ -243,7 +244,7 @@
 |----|------|----------|--------|--------------|-------|
 | P5-001 | LLMProvider trait | 🔴 CRITICAL | ✅ | P1-001 | Async trait, object-safe with generate_json free function |
 | P5-002 | Gemini API client | 🔴 CRITICAL | ✅ | P5-001 | GeminiClient with async_trait |
-| P5-003 | OpenAI API client | 🟡 HIGH | ⬜ | P5-001 | Alternative |
+| P5-003 | OpenRouter API client | 🔴 CRITICAL | ⬜ | P5-001 | Unified access to 100+ LLM models (OpenAI, Anthropic, Google, etc.) |
 | P5-004 | Rate limiting & retry logic | 🔴 CRITICAL | ✅ | P5-001 | RateLimitedProvider with token bucket + exponential backoff |
 
 ### 5.1.5 Feature Management (NEW - REQ-17)
@@ -313,6 +314,36 @@
 | P5-033 | LLM output validation against schema | 🔴 CRITICAL | ✅ | P5-032, P5-006 | LLMOutputValidator with type/enum/rule validation |
 | P5-034 | Store custom fields in FalkorDB | 🟡 HIGH | ✅ | P5-033 | CustomEnrichmentProperties, CustomEnrichmentService, FalkorDB storage |
 | P5-035 | Custom fields in embedding input | 🟡 HIGH | ✅ | P5-034, P4-003 | EmbeddingInputBuilder with custom_enrichment_text support |
+
+### 5.5 Multi-Provider LLM Integration & Per-Task Model Selection (NEW)
+
+> **Purpose**: Enable users to select different LLM providers AND models for different tasks
+> - **6 Supported Providers**: OpenRouter, Google (Gemini), OpenAI, Anthropic (Claude), Ollama (local), Azure OpenAI
+> - OpenRouter provides unified gateway to 100+ models; other providers allow direct API access
+> - Users can store API keys for multiple providers and choose provider+model per task
+> - Optimize for cost, speed, quality, or privacy (Ollama for local/self-hosted)
+> - See: DATABASE_SCHEMA_SPEC.md Section 12, USER_WORKFLOW_AND_API_SPEC.md Section 10
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-036 | LLMProviderClient implementations | 🔴 CRITICAL | ⬜ | P5-001 | Implement LLMProvider for OpenRouter, Google, OpenAI, Anthropic, Ollama, Azure |
+| P5-037 | user_llm_providers schema (MySQL) | 🔴 CRITICAL | ✅ | P1-006 | Migration 012: user_llm_providers (encrypted API keys per provider) |
+| P5-038 | task_model_configs schema (MySQL) | 🔴 CRITICAL | ✅ | P1-006 | Migration 013: task_model_configs with provider + model per task type |
+| P5-039 | global_llm_configs schema (MySQL) | 🟡 HIGH | ✅ | P5-038 | Migration 014: global_llm_configs (7 default configs) |
+| P5-040 | available_models schema (MySQL) | 🟡 HIGH | ✅ | P5-037 | Migration 015: available_models (120+ models with pricing) |
+| P5-041 | llm_request_logs schema (MySQL) | 🟡 HIGH | ✅ | P5-038 | Migration 016: llm_request_logs + analytics views |
+| P5-042 | UserLLMProviderService | 🔴 CRITICAL | ⬜ | P5-037 | Encrypted key storage, multi-provider management |
+| P5-043 | TaskModelConfigService | 🔴 CRITICAL | ⬜ | P5-038, P5-039 | CRUD + get_effective_config() with provider+model fallback |
+| P5-044 | LLMUsageService | 🟡 HIGH | ⬜ | P5-041 | Request logging, cost calculation, analytics |
+| P5-045 | LLM Provider API endpoints | 🔴 CRITICAL | ⬜ | P5-042 | POST/GET/DELETE /api/user/llm-providers |
+| P5-046 | Task Model Config API endpoints | 🔴 CRITICAL | ⬜ | P5-043 | GET/PUT/DELETE /api/projects/{id}/task-models/{type} |
+| P5-047 | Available Models API endpoint | 🟡 HIGH | ⬜ | P5-040 | GET /api/llm/models (grouped by provider) |
+| P5-048 | LLM Usage API endpoints | 🟡 HIGH | ⬜ | P5-044 | GET /api/projects/{id}/llm-usage, GET /api/user/llm-usage |
+| P5-049 | LLMProviderFactory | 🔴 CRITICAL | ⬜ | P5-036, P5-042 | Factory to get provider client by enum |
+| P5-050 | Update EnrichmentService for multi-provider | 🔴 CRITICAL | ⬜ | P5-043, P5-049 | Use TaskModelConfigService + LLMProviderFactory |
+| P5-051 | Frontend: Provider Key Management UI | 🔴 CRITICAL | ⬜ | P5-045, P7-013 | Multi-provider API key CRUD |
+| P5-052 | Frontend: Task Model Config UI | 🟡 HIGH | ⬜ | P5-046, P7-013 | Provider + model selection per task type |
+| P5-053 | Frontend: LLM Usage Dashboard | 🟢 MEDIUM | ⬜ | P5-048, P7-012 | Cost tracking, breakdown by provider/model/task |
 
 ---
 
@@ -560,7 +591,7 @@
 | E-002 | OAuth2 login (Google, GitHub) | 🟢 MEDIUM | ⬜ | Social login |
 | E-003 | Team collaboration | 🟢 MEDIUM | ⬜ | Share projects |
 | E-004 | Export/Import projects | 🟢 MEDIUM | ⬜ | Backup/restore |
-| E-005 | Custom LLM models | 🟢 MEDIUM | ⬜ | Ollama support |
+| E-005 | Custom LLM models | 🟢 MEDIUM | ✅ | Ollama now included in 6 supported providers (P5-036) |
 | E-006 | Relationship embeddings | 🟢 MEDIUM | ⬜ | Beyond nodes |
 | E-007 | Code diff visualization | 🟢 MEDIUM | ⬜ | Git integration |
 | E-008 | API documentation (OpenAPI) | 🟡 HIGH | ⬜ | Swagger UI |

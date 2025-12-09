@@ -1,5 +1,54 @@
 use serde::Deserialize;
 use std::env;
+use std::fmt;
+use std::str::FromStr;
+
+/// Supported LLM Providers
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmProvider {
+    OpenRouter,
+    Google,
+    OpenAI,
+    Anthropic,
+    Ollama,
+    AzureOpenAI,
+}
+
+impl fmt::Display for LlmProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LlmProvider::OpenRouter => write!(f, "openrouter"),
+            LlmProvider::Google => write!(f, "google"),
+            LlmProvider::OpenAI => write!(f, "openai"),
+            LlmProvider::Anthropic => write!(f, "anthropic"),
+            LlmProvider::Ollama => write!(f, "ollama"),
+            LlmProvider::AzureOpenAI => write!(f, "azure_openai"),
+        }
+    }
+}
+
+impl FromStr for LlmProvider {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "openrouter" => Ok(LlmProvider::OpenRouter),
+            "google" => Ok(LlmProvider::Google),
+            "openai" => Ok(LlmProvider::OpenAI),
+            "anthropic" => Ok(LlmProvider::Anthropic),
+            "ollama" => Ok(LlmProvider::Ollama),
+            "azure_openai" | "azure-openai" | "azureopenai" => Ok(LlmProvider::AzureOpenAI),
+            _ => Err(format!("Unknown provider: {}", s)),
+        }
+    }
+}
+
+impl Default for LlmProvider {
+    fn default() -> Self {
+        LlmProvider::OpenRouter
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -9,7 +58,9 @@ pub struct Config {
     pub falkordb: FalkorDBConfig,
     pub jwt: JwtConfig,
     pub storage: StorageConfig,
-    pub llm: LlmConfig,
+    pub llm_providers: LlmProvidersConfig,
+    pub task_models: TaskModelsConfig,
+    pub llm: LlmConfig, // Legacy - deprecated
     pub embedding: EmbeddingConfig,
 }
 
@@ -53,6 +104,92 @@ pub struct StorageConfig {
     pub max_upload_size: usize, // bytes
 }
 
+/// All LLM Provider Configurations
+/// Users can configure API keys and settings for multiple providers
+#[derive(Debug, Clone, Deserialize)]
+pub struct LlmProvidersConfig {
+    pub default_provider: LlmProvider,
+    pub openrouter: OpenRouterConfig,
+    pub google: GoogleConfig,
+    pub openai: OpenAIConfig,
+    pub anthropic: AnthropicConfig,
+    pub ollama: OllamaConfig,
+    pub azure_openai: AzureOpenAIConfig,
+}
+
+/// OpenRouter Configuration
+/// OpenRouter provides unified access to 100+ LLM models via a single API
+#[derive(Debug, Clone, Deserialize)]
+pub struct OpenRouterConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub default_model: String,
+    pub site_url: Option<String>,
+    pub app_name: Option<String>,
+}
+
+/// Google AI (Gemini) Configuration
+#[derive(Debug, Clone, Deserialize)]
+pub struct GoogleConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub default_model: String,
+}
+
+/// OpenAI Configuration
+#[derive(Debug, Clone, Deserialize)]
+pub struct OpenAIConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub default_model: String,
+    pub organization_id: Option<String>,
+}
+
+/// Anthropic Configuration
+#[derive(Debug, Clone, Deserialize)]
+pub struct AnthropicConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub default_model: String,
+}
+
+/// Ollama Configuration (local LLM server)
+#[derive(Debug, Clone, Deserialize)]
+pub struct OllamaConfig {
+    pub base_url: String,
+    pub default_model: String,
+}
+
+/// Azure OpenAI Configuration
+#[derive(Debug, Clone, Deserialize)]
+pub struct AzureOpenAIConfig {
+    pub api_key: String,
+    pub endpoint: String,
+    pub deployment_name: String,
+    pub api_version: String,
+}
+
+/// Per-Task Model Configuration with provider selection
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskModelConfig {
+    pub provider: LlmProvider,
+    pub model: String,
+    pub fallback_provider: Option<LlmProvider>,
+    pub fallback_model: Option<String>,
+}
+
+/// Task-specific model configurations
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskModelsConfig {
+    pub enrichment_class: TaskModelConfig,
+    pub enrichment_method: TaskModelConfig,
+    pub enrichment_module: TaskModelConfig,
+    pub cypher: TaskModelConfig,
+    pub system_prompt: TaskModelConfig,
+    pub suggestion: TaskModelConfig,
+}
+
+/// Legacy LLM Config (deprecated - use OpenRouterConfig)
 #[derive(Debug, Clone, Deserialize)]
 pub struct LlmConfig {
     pub orchestrator_provider: String,
@@ -122,17 +259,161 @@ impl Config {
                     .parse()
                     .unwrap_or(1073741824), // 1GB
             },
+            // LLM Provider Configurations
+            llm_providers: LlmProvidersConfig {
+                default_provider: env::var("DEFAULT_LLM_PROVIDER")
+                    .unwrap_or_else(|_| "openrouter".to_string())
+                    .parse()
+                    .unwrap_or(LlmProvider::OpenRouter),
+                // OpenRouter Configuration (unified gateway to 100+ models)
+                openrouter: OpenRouterConfig {
+                    api_key: env::var("OPENROUTER_API_KEY")
+                        .unwrap_or_else(|_| String::new()),
+                    base_url: env::var("OPENROUTER_BASE_URL")
+                        .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string()),
+                    default_model: env::var("OPENROUTER_DEFAULT_MODEL")
+                        .unwrap_or_else(|_| "anthropic/claude-3.5-sonnet".to_string()),
+                    site_url: env::var("OPENROUTER_SITE_URL").ok().filter(|s| !s.is_empty()),
+                    app_name: env::var("OPENROUTER_APP_NAME").ok().filter(|s| !s.is_empty()),
+                },
+                // Google AI (Gemini) Configuration
+                google: GoogleConfig {
+                    api_key: env::var("GOOGLE_API_KEY")
+                        .unwrap_or_else(|_| String::new()),
+                    base_url: env::var("GOOGLE_BASE_URL")
+                        .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".to_string()),
+                    default_model: env::var("GOOGLE_DEFAULT_MODEL")
+                        .unwrap_or_else(|_| "gemini-2.0-flash".to_string()),
+                },
+                // OpenAI Configuration
+                openai: OpenAIConfig {
+                    api_key: env::var("OPENAI_API_KEY")
+                        .unwrap_or_else(|_| String::new()),
+                    base_url: env::var("OPENAI_BASE_URL")
+                        .unwrap_or_else(|_| "https://api.openai.com/v1".to_string()),
+                    default_model: env::var("OPENAI_DEFAULT_MODEL")
+                        .unwrap_or_else(|_| "gpt-4o".to_string()),
+                    organization_id: env::var("OPENAI_ORGANIZATION_ID").ok().filter(|s| !s.is_empty()),
+                },
+                // Anthropic Configuration
+                anthropic: AnthropicConfig {
+                    api_key: env::var("ANTHROPIC_API_KEY")
+                        .unwrap_or_else(|_| String::new()),
+                    base_url: env::var("ANTHROPIC_BASE_URL")
+                        .unwrap_or_else(|_| "https://api.anthropic.com/v1".to_string()),
+                    default_model: env::var("ANTHROPIC_DEFAULT_MODEL")
+                        .unwrap_or_else(|_| "claude-3-5-sonnet-20241022".to_string()),
+                },
+                // Ollama Configuration (local LLM server - no API key required)
+                ollama: OllamaConfig {
+                    base_url: env::var("OLLAMA_BASE_URL")
+                        .unwrap_or_else(|_| "http://localhost:11434".to_string()),
+                    default_model: env::var("OLLAMA_DEFAULT_MODEL")
+                        .unwrap_or_else(|_| "llama3.1".to_string()),
+                },
+                // Azure OpenAI Configuration
+                azure_openai: AzureOpenAIConfig {
+                    api_key: env::var("AZURE_OPENAI_API_KEY")
+                        .unwrap_or_else(|_| String::new()),
+                    endpoint: env::var("AZURE_OPENAI_ENDPOINT")
+                        .unwrap_or_else(|_| String::new()),
+                    deployment_name: env::var("AZURE_OPENAI_DEPLOYMENT")
+                        .unwrap_or_else(|_| String::new()),
+                    api_version: env::var("AZURE_OPENAI_API_VERSION")
+                        .unwrap_or_else(|_| "2024-02-15-preview".to_string()),
+                },
+            },
+            // Per-Task Model Configuration (defaults - can be overridden per project in database)
+            task_models: TaskModelsConfig {
+                enrichment_class: TaskModelConfig {
+                    provider: env::var("ENRICHMENT_CLASS_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("ENRICHMENT_CLASS_MODEL")
+                        .unwrap_or_else(|_| "anthropic/claude-3.5-sonnet".to_string()),
+                    fallback_provider: env::var("ENRICHMENT_CLASS_FALLBACK_PROVIDER")
+                        .ok()
+                        .and_then(|s| s.parse().ok()),
+                    fallback_model: env::var("ENRICHMENT_CLASS_FALLBACK_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty()),
+                },
+                enrichment_method: TaskModelConfig {
+                    provider: env::var("ENRICHMENT_METHOD_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("ENRICHMENT_METHOD_MODEL")
+                        .unwrap_or_else(|_| "openai/gpt-4o-mini".to_string()),
+                    fallback_provider: env::var("ENRICHMENT_METHOD_FALLBACK_PROVIDER")
+                        .ok()
+                        .and_then(|s| s.parse().ok()),
+                    fallback_model: env::var("ENRICHMENT_METHOD_FALLBACK_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty()),
+                },
+                enrichment_module: TaskModelConfig {
+                    provider: env::var("ENRICHMENT_MODULE_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("ENRICHMENT_MODULE_MODEL")
+                        .unwrap_or_else(|_| "anthropic/claude-3.5-sonnet".to_string()),
+                    fallback_provider: env::var("ENRICHMENT_MODULE_FALLBACK_PROVIDER")
+                        .ok()
+                        .and_then(|s| s.parse().ok()),
+                    fallback_model: env::var("ENRICHMENT_MODULE_FALLBACK_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty()),
+                },
+                cypher: TaskModelConfig {
+                    provider: env::var("CYPHER_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("CYPHER_MODEL")
+                        .unwrap_or_else(|_| "openai/gpt-4o".to_string()),
+                    fallback_provider: env::var("CYPHER_FALLBACK_PROVIDER")
+                        .ok()
+                        .and_then(|s| s.parse().ok()),
+                    fallback_model: env::var("CYPHER_FALLBACK_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty()),
+                },
+                system_prompt: TaskModelConfig {
+                    provider: env::var("SYSTEM_PROMPT_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("SYSTEM_PROMPT_MODEL")
+                        .unwrap_or_else(|_| "anthropic/claude-3.5-sonnet".to_string()),
+                    fallback_provider: None,
+                    fallback_model: None,
+                },
+                suggestion: TaskModelConfig {
+                    provider: env::var("SUGGESTION_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("SUGGESTION_MODEL")
+                        .unwrap_or_else(|_| "openai/gpt-4o-mini".to_string()),
+                    fallback_provider: None,
+                    fallback_model: None,
+                },
+            },
+            // Legacy LLM Config (deprecated - for backward compatibility)
             llm: LlmConfig {
                 orchestrator_provider: env::var("ORCHESTRATOR_PROVIDER")
-                    .unwrap_or_else(|_| "google".to_string()),
+                    .unwrap_or_else(|_| "openrouter".to_string()),
                 orchestrator_model: env::var("ORCHESTRATOR_MODEL")
-                    .unwrap_or_else(|_| "gemini-2.0-flash".to_string()),
+                    .unwrap_or_else(|_| "anthropic/claude-3.5-sonnet".to_string()),
                 orchestrator_api_key: env::var("ORCHESTRATOR_API_KEY")
                     .unwrap_or_else(|_| String::new()),
                 cypher_provider: env::var("CYPHER_PROVIDER")
-                    .unwrap_or_else(|_| "google".to_string()),
+                    .unwrap_or_else(|_| "openrouter".to_string()),
                 cypher_model: env::var("CYPHER_MODEL")
-                    .unwrap_or_else(|_| "gemini-2.0-flash".to_string()),
+                    .unwrap_or_else(|_| "openai/gpt-4o".to_string()),
                 cypher_api_key: env::var("CYPHER_API_KEY")
                     .unwrap_or_else(|_| String::new()),
             },

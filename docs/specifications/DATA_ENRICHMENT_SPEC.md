@@ -2148,8 +2148,11 @@ impl BatchedEmbedder {
 ```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnrichmentConfig {
-    /// LLM Provider Configuration
-    pub llm: LLMConfig,
+    /// OpenRouter Configuration (primary LLM gateway)
+    pub openrouter: OpenRouterConfig,
+
+    /// Per-Task Model Configuration (optional overrides)
+    pub task_models: Option<TaskModelConfigs>,
 
     /// Processing Configuration
     pub processing: ProcessingConfig,
@@ -2167,12 +2170,96 @@ pub struct EnrichmentConfig {
     pub custom_templates: Option<HashMap<EntityType, String>>, // Path to template JSON
 }
 
+/// OpenRouter.ai Configuration
+/// OpenRouter provides unified access to 100+ models from OpenAI, Anthropic, Google, Meta, etc.
+/// See: https://openrouter.ai/docs
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenRouterConfig {
+    /// OpenRouter API Key (from https://openrouter.ai/keys)
+    pub api_key: String,
+
+    /// OpenRouter API base URL
+    pub base_url: String,  // Default: "https://openrouter.ai/api/v1"
+
+    /// Default model ID (OpenRouter format: "provider/model-name")
+    /// Examples:
+    ///   - "openai/gpt-4o"
+    ///   - "anthropic/claude-3.5-sonnet"
+    ///   - "google/gemini-2.0-flash"
+    ///   - "meta-llama/llama-3.1-70b-instruct"
+    pub default_model: String,
+
+    /// Optional: Your site URL (for OpenRouter rankings)
+    pub site_url: Option<String>,
+
+    /// Optional: Your app name (shown in OpenRouter dashboard)
+    pub app_name: Option<String>,
+
+    /// Retry configuration
+    pub max_retries: u32,
+    pub retry_delay_ms: u64,
+
+    /// Rate limiting (requests per minute)
+    pub requests_per_minute: Option<u32>,
+
+    /// Timeout in seconds
+    pub timeout_seconds: u64,
+}
+
+/// Per-Task Model Configuration
+/// Allows selecting different models for different tasks
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskModelConfigs {
+    /// Model for class enrichment
+    pub enrichment_class: Option<TaskModelConfig>,
+
+    /// Model for method enrichment
+    pub enrichment_method: Option<TaskModelConfig>,
+
+    /// Model for module enrichment
+    pub enrichment_module: Option<TaskModelConfig>,
+
+    /// Model for NL to Cypher query generation
+    pub cypher_generation: Option<TaskModelConfig>,
+
+    /// Model for system prompt generation
+    pub system_prompt_generation: Option<TaskModelConfig>,
+
+    /// Model for feature suggestion
+    pub feature_suggestion: Option<TaskModelConfig>,
+
+    /// Model for enrichment rule suggestion
+    pub rule_suggestion: Option<TaskModelConfig>,
+}
+
+/// Configuration for a specific task's model
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskModelConfig {
+    /// OpenRouter model ID (e.g., "anthropic/claude-3.5-sonnet")
+    pub model_id: String,
+
+    /// Fallback model if primary fails
+    pub fallback_model_id: Option<String>,
+
+    /// Generation parameters (override defaults)
+    pub temperature: Option<f32>,
+    pub max_tokens: Option<u32>,
+    pub top_p: Option<f32>,
+    pub frequency_penalty: Option<f32>,
+    pub presence_penalty: Option<f32>,
+
+    /// Max cost per request (USD) - fail if estimated cost exceeds
+    pub max_cost_per_request: Option<f32>,
+}
+
+/// Legacy LLMConfig (for backward compatibility)
+/// Deprecated: Use OpenRouterConfig instead
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LLMConfig {
-    /// Provider: "openai", "anthropic", "google", "azure_openai"
+    /// Provider: "openrouter" (recommended), "openai", "anthropic", "google"
     pub provider: String,
 
-    /// Model name
+    /// Model name (for non-OpenRouter providers)
     pub model: String,
 
     /// API Key (can use env var: ${OPENAI_API_KEY})
@@ -2233,24 +2320,59 @@ pub struct CostConfig {
 }
 ```
 
-### Configuration File Example
+### Configuration File Example (OpenRouter)
 
 ```toml
-# enrichment.toml
+# enrichment.toml - Using OpenRouter for unified model access
 
-[llm]
-provider = "openai"
-model = "gpt-4o"
-api_key = "${OPENAI_API_KEY}"  # Environment variable
-# endpoint = "https://custom-endpoint.com/v1"  # Optional
+[openrouter]
+api_key = "${OPENROUTER_API_KEY}"  # Environment variable
+base_url = "https://openrouter.ai/api/v1"
+default_model = "anthropic/claude-3.5-sonnet"  # Default for all tasks
 
-temperature = 0.1
-max_tokens = 4000
-top_p = 1.0
+# Optional: For OpenRouter rankings and dashboard
+site_url = "https://your-app.com"
+app_name = "Code Knowledge Base"
 
 max_retries = 3
 retry_delay_ms = 1000
 requests_per_minute = 60
+timeout_seconds = 120
+
+# Per-task model configuration (optional overrides)
+[task_models.enrichment_class]
+model_id = "anthropic/claude-3.5-sonnet"  # Best for complex analysis
+fallback_model_id = "openai/gpt-4o-mini"
+temperature = 0.1
+max_tokens = 4096
+
+[task_models.enrichment_method]
+model_id = "openai/gpt-4o-mini"  # Faster, good for method analysis
+fallback_model_id = "google/gemini-2.0-flash"
+temperature = 0.1
+max_tokens = 2048
+
+[task_models.enrichment_module]
+model_id = "anthropic/claude-3.5-sonnet"
+temperature = 0.1
+
+[task_models.cypher_generation]
+model_id = "openai/gpt-4o"  # Best for code/query generation
+fallback_model_id = "anthropic/claude-3.5-sonnet"
+temperature = 0.05  # Very low for deterministic queries
+max_tokens = 1024
+
+[task_models.system_prompt_generation]
+model_id = "anthropic/claude-3.5-sonnet"
+temperature = 0.3  # Slightly creative
+
+[task_models.feature_suggestion]
+model_id = "openai/gpt-4o-mini"  # Cost-effective
+temperature = 0.2
+
+[task_models.rule_suggestion]
+model_id = "openai/gpt-4o-mini"
+temperature = 0.2
 
 [processing]
 batch_size = 5
@@ -2288,29 +2410,63 @@ Method = "./templates/method_banking.json"
 ### Alternative: YAML Configuration
 
 ```yaml
-# enrichment.yaml
+# enrichment.yaml - Using OpenRouter
 
-llm:
-  provider: anthropic
-  model: claude-sonnet-4
-  api_key: ${ANTHROPIC_API_KEY}
-
-  temperature: 0.1
-  max_tokens: 8000
-
+openrouter:
+  api_key: ${OPENROUTER_API_KEY}
+  base_url: https://openrouter.ai/api/v1
+  default_model: anthropic/claude-3.5-sonnet
+  site_url: https://your-app.com
+  app_name: Code Knowledge Base
   max_retries: 3
   retry_delay_ms: 2000
+  requests_per_minute: 50
+  timeout_seconds: 180
+
+# Per-task model configuration
+task_models:
+  enrichment_class:
+    model_id: anthropic/claude-3.5-sonnet
+    fallback_model_id: openai/gpt-4o-mini
+    temperature: 0.1
+    max_tokens: 4096
+
+  enrichment_method:
+    model_id: openai/gpt-4o-mini
+    fallback_model_id: google/gemini-2.0-flash
+    temperature: 0.1
+    max_tokens: 2048
+
+  enrichment_module:
+    model_id: anthropic/claude-3.5-sonnet
+    temperature: 0.1
+
+  cypher_generation:
+    model_id: openai/gpt-4o
+    fallback_model_id: anthropic/claude-3.5-sonnet
+    temperature: 0.05
+
+  system_prompt_generation:
+    model_id: anthropic/claude-3.5-sonnet
+    temperature: 0.3
+
+  feature_suggestion:
+    model_id: openai/gpt-4o-mini
+    temperature: 0.2
+
+  rule_suggestion:
+    model_id: openai/gpt-4o-mini
+    temperature: 0.2
 
 processing:
-  batch_size: 3  # Anthropic has lower rate limits
+  batch_size: 3
   concurrency: 2
   timeout_seconds: 600
 
 entities:
   enrich_classes: true
   enrich_methods: true
-  enrich_modules: false  # Skip modules for now
-
+  enrich_modules: true
   min_loc: 20
   max_loc: 500
   skip_test_files: true
@@ -2333,9 +2489,195 @@ custom_templates:
   Method: ./templates/custom_method.json
 ```
 
-### Multi-Provider Support
+### Popular OpenRouter Models
+
+| Model ID | Best For | Cost (per 1M tokens) | Speed |
+|----------|----------|---------------------|-------|
+| `anthropic/claude-3.5-sonnet` | Complex analysis, reasoning | $3 / $15 | Fast |
+| `openai/gpt-4o` | Code generation, Cypher queries | $2.50 / $10 | Fast |
+| `openai/gpt-4o-mini` | Cost-effective enrichment | $0.15 / $0.60 | Very Fast |
+| `google/gemini-2.0-flash` | Fast bulk processing | $0.075 / $0.30 | Very Fast |
+| `meta-llama/llama-3.1-70b-instruct` | Open-source alternative | ~$0.50 | Medium |
+| `deepseek/deepseek-coder` | Code-specific tasks | ~$0.14 / $0.28 | Fast |
+
+**Recommendation**: Use `claude-3.5-sonnet` for class/module enrichment (complex), `gpt-4o-mini` for method enrichment (volume), and `gpt-4o` for Cypher generation (accuracy).
+
+### Multi-Provider Support via OpenRouter
 
 ```rust
+/// OpenRouter Client - Unified access to 100+ LLM models
+/// See: https://openrouter.ai/docs
+pub struct OpenRouterClient {
+    http_client: reqwest::Client,
+    config: OpenRouterConfig,
+}
+
+impl OpenRouterClient {
+    pub fn new(config: OpenRouterConfig) -> Result<Self> {
+        let http_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(config.timeout_seconds))
+            .build()?;
+
+        Ok(Self { http_client, config })
+    }
+
+    /// Generate completion using OpenRouter API
+    pub async fn generate(
+        &self,
+        model_id: &str,
+        messages: Vec<ChatMessage>,
+        generation_config: Option<GenerationConfig>,
+    ) -> Result<GenerationResponse> {
+        let config = generation_config.unwrap_or_default();
+
+        let request = OpenRouterRequest {
+            model: model_id.to_string(),
+            messages,
+            temperature: config.temperature,
+            max_tokens: config.max_tokens,
+            top_p: config.top_p,
+            frequency_penalty: config.frequency_penalty,
+            presence_penalty: config.presence_penalty,
+        };
+
+        let response = self.http_client
+            .post(&format!("{}/chat/completions", self.config.base_url))
+            .header("Authorization", format!("Bearer {}", self.config.api_key))
+            .header("HTTP-Referer", self.config.site_url.as_deref().unwrap_or(""))
+            .header("X-Title", self.config.app_name.as_deref().unwrap_or("Code-KB"))
+            .json(&request)
+            .send()
+            .await?;
+
+        if !response.status().is_success() {
+            let error: OpenRouterError = response.json().await?;
+            return Err(anyhow!("OpenRouter API error: {}", error.message));
+        }
+
+        let result: OpenRouterResponse = response.json().await?;
+
+        Ok(GenerationResponse {
+            content: result.choices[0].message.content.clone(),
+            model: result.model,
+            usage: TokenUsage {
+                input_tokens: result.usage.prompt_tokens,
+                output_tokens: result.usage.completion_tokens,
+                total_tokens: result.usage.total_tokens,
+            },
+            cost_usd: self.calculate_cost(&result.model, &result.usage),
+        })
+    }
+
+    /// Get effective model config for a task type
+    pub fn get_task_model(
+        &self,
+        task_type: TaskType,
+        task_models: &Option<TaskModelConfigs>,
+    ) -> TaskModelConfig {
+        let default_config = TaskModelConfig {
+            model_id: self.config.default_model.clone(),
+            fallback_model_id: None,
+            temperature: Some(0.1),
+            max_tokens: Some(4096),
+            top_p: Some(0.95),
+            frequency_penalty: None,
+            presence_penalty: None,
+            max_cost_per_request: None,
+        };
+
+        match task_models {
+            Some(configs) => match task_type {
+                TaskType::EnrichmentClass => configs.enrichment_class.clone().unwrap_or(default_config),
+                TaskType::EnrichmentMethod => configs.enrichment_method.clone().unwrap_or(default_config),
+                TaskType::EnrichmentModule => configs.enrichment_module.clone().unwrap_or(default_config),
+                TaskType::CypherGeneration => configs.cypher_generation.clone().unwrap_or(default_config),
+                TaskType::SystemPromptGeneration => configs.system_prompt_generation.clone().unwrap_or(default_config),
+                TaskType::FeatureSuggestion => configs.feature_suggestion.clone().unwrap_or(default_config),
+                TaskType::RuleSuggestion => configs.rule_suggestion.clone().unwrap_or(default_config),
+            },
+            None => default_config,
+        }
+    }
+
+    /// Calculate cost based on model and usage
+    fn calculate_cost(&self, model_id: &str, usage: &OpenRouterUsage) -> f64 {
+        // Cost per 1M tokens (approximate, actual costs from OpenRouter API)
+        let (input_cost, output_cost) = match model_id {
+            m if m.contains("claude-3.5-sonnet") => (3.0, 15.0),
+            m if m.contains("gpt-4o-mini") => (0.15, 0.60),
+            m if m.contains("gpt-4o") => (2.50, 10.0),
+            m if m.contains("gemini-2.0-flash") => (0.075, 0.30),
+            m if m.contains("llama-3.1-70b") => (0.50, 0.50),
+            m if m.contains("deepseek-coder") => (0.14, 0.28),
+            _ => (1.0, 2.0), // Default estimate
+        };
+
+        let input_cost_usd = (usage.prompt_tokens as f64 / 1_000_000.0) * input_cost;
+        let output_cost_usd = (usage.completion_tokens as f64 / 1_000_000.0) * output_cost;
+
+        input_cost_usd + output_cost_usd
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum TaskType {
+    EnrichmentClass,
+    EnrichmentMethod,
+    EnrichmentModule,
+    CypherGeneration,
+    SystemPromptGeneration,
+    FeatureSuggestion,
+    RuleSuggestion,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OpenRouterRequest {
+    model: String,
+    messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frequency_penalty: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presence_penalty: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OpenRouterResponse {
+    model: String,
+    choices: Vec<OpenRouterChoice>,
+    usage: OpenRouterUsage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OpenRouterChoice {
+    message: ChatMessage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OpenRouterUsage {
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    total_tokens: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OpenRouterError {
+    error: OpenRouterErrorDetail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OpenRouterErrorDetail {
+    message: String,
+    #[serde(rename = "type")]
+    error_type: String,
+}
+
+/// Legacy provider trait (for backward compatibility)
 pub trait LLMProvider: Send + Sync {
     async fn generate(
         &self,
@@ -2344,35 +2686,10 @@ pub trait LLMProvider: Send + Sync {
     ) -> Result<GenerationResponse>;
 }
 
-pub struct OpenAIProvider {
-    client: Arc<OpenAI>,
-    config: LLMConfig,
-}
-
-pub struct AnthropicProvider {
-    client: Arc<Anthropic>,
-    config: LLMConfig,
-}
-
-pub struct GoogleProvider {
-    client: Arc<GoogleAI>,
-    config: LLMConfig,
-}
-
-pub struct AzureOpenAIProvider {
-    client: Arc<AzureOpenAI>,
-    config: LLMConfig,
-}
-
-// Factory
-pub fn create_llm_provider(config: &LLMConfig) -> Result<Arc<dyn LLMProvider>> {
-    match config.provider.as_str() {
-        "openai" => Ok(Arc::new(OpenAIProvider::new(config)?)),
-        "anthropic" => Ok(Arc::new(AnthropicProvider::new(config)?)),
-        "google" => Ok(Arc::new(GoogleProvider::new(config)?)),
-        "azure_openai" => Ok(Arc::new(AzureOpenAIProvider::new(config)?)),
-        _ => Err(anyhow!("Unsupported LLM provider: {}", config.provider)),
-    }
+/// Factory to create LLM provider
+/// Preferred: Use OpenRouterClient directly for unified access
+pub fn create_llm_provider(config: &EnrichmentConfig) -> Result<Arc<OpenRouterClient>> {
+    Ok(Arc::new(OpenRouterClient::new(config.openrouter.clone())?))
 }
 ```
 

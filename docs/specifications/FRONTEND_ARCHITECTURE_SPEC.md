@@ -262,11 +262,25 @@ App
     │   ├── StatsDisplay
     │   └── ActivityLog
     │
-    └── QueryPage
-        ├── SearchBar
-        ├── FilterPanel
-        └── SearchResults
-            └── ResultCard[]
+    ├── QueryPage
+    │   ├── SearchBar
+    │   ├── FilterPanel
+    │   └── SearchResults
+    │       └── ResultCard[]
+    │
+    ├── SettingsPage
+    │   └── LLMSettingsPage
+    │       ├── ProviderKeyManager
+    │       │   ├── ProviderCard[]
+    │       │   └── AddProviderModal
+    │       └── LLMUsageDashboard
+    │           ├── CostOverviewChart
+    │           └── UsageBreakdownTable
+    │
+    └── ProjectLLMConfigPage
+        └── TaskModelConfigurator
+            ├── TaskModelCard[]
+            └── ModelSelectorModal
 ```
 
 ### 4.2 Component Types
@@ -1159,6 +1173,991 @@ VITE_API_URL=http://localhost:8080/api
 VITE_WS_URL=ws://localhost:8080/ws
 VITE_APP_NAME=Graph-Code
 VITE_APP_VERSION=1.0.0
+```
+
+---
+
+## 13. LLM CONFIGURATION UI
+
+### 13.1 Overview
+
+The LLM Configuration UI allows users to:
+- Manage API keys for multiple LLM providers (OpenRouter, Google, OpenAI, Anthropic, Ollama, Azure OpenAI)
+- Configure per-task model selection for each project
+- Monitor LLM usage and costs
+
+**Supported Providers:**
+| Provider | ID | Description | API Key Required |
+|----------|-----|-------------|------------------|
+| OpenRouter | `openrouter` | Unified gateway to 100+ models | Yes |
+| Google | `google` | Gemini models | Yes |
+| OpenAI | `openai` | GPT-4o, GPT-4o-mini, o1, etc. | Yes |
+| Anthropic | `anthropic` | Claude 3.5 Sonnet, Claude 3 Opus | Yes |
+| Ollama | `ollama` | Local models (Llama, Mistral) | No (self-hosted) |
+| Azure OpenAI | `azure_openai` | Azure-hosted OpenAI models | Yes |
+
+### 13.2 TypeScript Types
+
+```typescript
+// types/llm.ts
+
+export type LLMProvider =
+  | 'openrouter'
+  | 'google'
+  | 'openai'
+  | 'anthropic'
+  | 'ollama'
+  | 'azure_openai';
+
+export type TaskType =
+  | 'enrichment_class'
+  | 'enrichment_method'
+  | 'enrichment_module'
+  | 'cypher_generation'
+  | 'system_prompt_generation'
+  | 'feature_suggestion'
+  | 'rule_suggestion';
+
+export interface UserLLMProvider {
+  id: string;
+  provider: LLMProvider;
+  keyName: string;
+  baseUrl?: string;
+  organizationId?: string;
+  isActive: boolean;
+  isDefault: boolean;
+  lastUsedAt?: string;
+  totalRequests: number;
+  totalCostUsd: number;
+  createdAt: string;
+}
+
+export interface TaskModelConfig {
+  id: string;
+  projectId: string;
+  taskType: TaskType;
+  provider: LLMProvider;
+  modelId: string;
+  fallbackProvider?: LLMProvider;
+  fallbackModelId?: string;
+  temperature: number;
+  maxTokens: number;
+  topP: number;
+  isActive: boolean;
+}
+
+export interface AvailableModel {
+  id: string;
+  provider: LLMProvider;
+  modelId: string;
+  displayName: string;
+  contextLength: number;
+  supportsJsonMode: boolean;
+  supportsFunctionCalling: boolean;
+  supportsVision: boolean;
+  inputPricePer1m?: number;
+  outputPricePer1m?: number;
+  recommendedFor: TaskType[];
+}
+
+export interface LLMUsageStats {
+  projectId: string;
+  totalCostUsd: number;
+  totalTokens: number;
+  totalRequests: number;
+  byProvider: Record<LLMProvider, ProviderUsage>;
+  byTaskType: Record<TaskType, TaskUsage>;
+  byModel: ModelUsage[];
+}
+
+export interface ProviderUsage {
+  costUsd: number;
+  tokens: number;
+  requests: number;
+}
+
+export interface TaskUsage {
+  costUsd: number;
+  tokens: number;
+  requests: number;
+  avgLatencyMs: number;
+}
+
+export interface ModelUsage {
+  modelId: string;
+  provider: LLMProvider;
+  costUsd: number;
+  tokens: number;
+  requests: number;
+}
+```
+
+### 13.3 API Services
+
+```typescript
+// services/api/llm.ts
+import { apiClient } from './client';
+import {
+  LLMProvider,
+  UserLLMProvider,
+  TaskModelConfig,
+  AvailableModel,
+  LLMUsageStats,
+  TaskType,
+} from '@/types/llm';
+
+// ============================================
+// User LLM Provider Management
+// ============================================
+
+export const llmProvidersApi = {
+  // Get all configured providers for current user
+  getAll: async (): Promise<UserLLMProvider[]> => {
+    const response = await apiClient.get('/user/llm-providers');
+    return response.data.providers;
+  },
+
+  // Add a new provider configuration
+  create: async (data: {
+    provider: LLMProvider;
+    apiKey?: string;
+    keyName: string;
+    baseUrl?: string;
+    organizationId?: string;
+  }): Promise<UserLLMProvider> => {
+    const response = await apiClient.post('/user/llm-providers', data);
+    return response.data.provider;
+  },
+
+  // Update a provider configuration
+  update: async (
+    id: string,
+    data: { keyName?: string; baseUrl?: string; isActive?: boolean; isDefault?: boolean }
+  ): Promise<UserLLMProvider> => {
+    const response = await apiClient.put(`/user/llm-providers/${id}`, data);
+    return response.data.provider;
+  },
+
+  // Delete a provider configuration
+  delete: async (id: string): Promise<void> => {
+    await apiClient.delete(`/user/llm-providers/${id}`);
+  },
+
+  // Validate an API key without saving
+  validate: async (provider: LLMProvider, apiKey: string): Promise<{ valid: boolean; error?: string }> => {
+    const response = await apiClient.post('/user/llm-providers/validate', { provider, apiKey });
+    return response.data;
+  },
+};
+
+// ============================================
+// Task Model Configuration (Per-Project)
+// ============================================
+
+export const taskModelConfigApi = {
+  // Get all task model configs for a project
+  getAll: async (projectId: string): Promise<TaskModelConfig[]> => {
+    const response = await apiClient.get(`/projects/${projectId}/task-models`);
+    return response.data.configs;
+  },
+
+  // Get effective config for a specific task (includes defaults)
+  getEffective: async (projectId: string, taskType: TaskType): Promise<TaskModelConfig> => {
+    const response = await apiClient.get(`/projects/${projectId}/task-models/${taskType}`);
+    return response.data.config;
+  },
+
+  // Update config for a specific task
+  update: async (
+    projectId: string,
+    taskType: TaskType,
+    data: {
+      provider: LLMProvider;
+      modelId: string;
+      fallbackProvider?: LLMProvider;
+      fallbackModelId?: string;
+      temperature?: number;
+      maxTokens?: number;
+      topP?: number;
+    }
+  ): Promise<TaskModelConfig> => {
+    const response = await apiClient.put(`/projects/${projectId}/task-models/${taskType}`, data);
+    return response.data.config;
+  },
+
+  // Reset to default (delete custom config)
+  resetToDefault: async (projectId: string, taskType: TaskType): Promise<void> => {
+    await apiClient.delete(`/projects/${projectId}/task-models/${taskType}`);
+  },
+};
+
+// ============================================
+// Available Models Registry
+// ============================================
+
+export const modelsApi = {
+  // Get all available models (optionally filtered by provider)
+  getAll: async (provider?: LLMProvider): Promise<AvailableModel[]> => {
+    const params = provider ? { provider } : {};
+    const response = await apiClient.get('/llm/models', { params });
+    return response.data.models;
+  },
+
+  // Get models grouped by provider
+  getGrouped: async (): Promise<Record<LLMProvider, AvailableModel[]>> => {
+    const response = await apiClient.get('/llm/models', { params: { grouped: true } });
+    return response.data.providers;
+  },
+
+  // Get recommended models for a task type
+  getRecommended: async (taskType: TaskType): Promise<AvailableModel[]> => {
+    const response = await apiClient.get('/llm/models', { params: { recommendedFor: taskType } });
+    return response.data.models;
+  },
+};
+
+// ============================================
+// LLM Usage & Cost Tracking
+// ============================================
+
+export const llmUsageApi = {
+  // Get usage stats for a project
+  getProjectUsage: async (
+    projectId: string,
+    period?: 'day' | 'week' | 'month' | 'all'
+  ): Promise<LLMUsageStats> => {
+    const response = await apiClient.get(`/projects/${projectId}/llm-usage`, {
+      params: { period: period || 'month' },
+    });
+    return response.data;
+  },
+
+  // Get usage stats for current user (all projects)
+  getUserUsage: async (period?: 'day' | 'week' | 'month' | 'all'): Promise<LLMUsageStats> => {
+    const response = await apiClient.get('/user/llm-usage', {
+      params: { period: period || 'month' },
+    });
+    return response.data;
+  },
+};
+```
+
+### 13.4 React Query Hooks
+
+```typescript
+// hooks/useLLMConfig.ts
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { llmProvidersApi, taskModelConfigApi, modelsApi, llmUsageApi } from '@/services/api/llm';
+import { LLMProvider, TaskType } from '@/types/llm';
+
+// Provider hooks
+export const useLLMProviders = () => {
+  return useQuery({
+    queryKey: ['llm-providers'],
+    queryFn: llmProvidersApi.getAll,
+  });
+};
+
+export const useAddLLMProvider = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: llmProvidersApi.create,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
+    },
+  });
+};
+
+export const useDeleteLLMProvider = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: llmProvidersApi.delete,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
+    },
+  });
+};
+
+export const useValidateLLMKey = () => {
+  return useMutation({
+    mutationFn: ({ provider, apiKey }: { provider: LLMProvider; apiKey: string }) =>
+      llmProvidersApi.validate(provider, apiKey),
+  });
+};
+
+// Task model config hooks
+export const useTaskModelConfigs = (projectId: string) => {
+  return useQuery({
+    queryKey: ['task-model-configs', projectId],
+    queryFn: () => taskModelConfigApi.getAll(projectId),
+    enabled: !!projectId,
+  });
+};
+
+export const useUpdateTaskModelConfig = (projectId: string) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskType, data }: { taskType: TaskType; data: any }) =>
+      taskModelConfigApi.update(projectId, taskType, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['task-model-configs', projectId] });
+    },
+  });
+};
+
+// Models hooks
+export const useAvailableModels = (provider?: LLMProvider) => {
+  return useQuery({
+    queryKey: ['available-models', provider],
+    queryFn: () => modelsApi.getAll(provider),
+  });
+};
+
+export const useModelsGrouped = () => {
+  return useQuery({
+    queryKey: ['available-models-grouped'],
+    queryFn: modelsApi.getGrouped,
+  });
+};
+
+// Usage hooks
+export const useProjectLLMUsage = (projectId: string, period?: 'day' | 'week' | 'month' | 'all') => {
+  return useQuery({
+    queryKey: ['llm-usage', 'project', projectId, period],
+    queryFn: () => llmUsageApi.getProjectUsage(projectId, period),
+    enabled: !!projectId,
+  });
+};
+
+export const useUserLLMUsage = (period?: 'day' | 'week' | 'month' | 'all') => {
+  return useQuery({
+    queryKey: ['llm-usage', 'user', period],
+    queryFn: () => llmUsageApi.getUserUsage(period),
+  });
+};
+```
+
+### 13.5 Provider Key Management UI
+
+```typescript
+// components/settings/ProviderKeyManager.tsx
+import React, { useState } from 'react';
+import { useLLMProviders, useAddLLMProvider, useDeleteLLMProvider } from '@/hooks/useLLMConfig';
+import { LLMProvider, UserLLMProvider } from '@/types/llm';
+import { Button, Modal, Input, Select, Badge } from '@/components/ui';
+
+const PROVIDER_INFO: Record<LLMProvider, { name: string; description: string; requiresKey: boolean }> = {
+  openrouter: { name: 'OpenRouter', description: 'Unified gateway to 100+ models', requiresKey: true },
+  google: { name: 'Google AI', description: 'Gemini models', requiresKey: true },
+  openai: { name: 'OpenAI', description: 'GPT-4o, GPT-4o-mini, o1', requiresKey: true },
+  anthropic: { name: 'Anthropic', description: 'Claude 3.5 Sonnet, Claude 3 Opus', requiresKey: true },
+  ollama: { name: 'Ollama', description: 'Local models (no API key)', requiresKey: false },
+  azure_openai: { name: 'Azure OpenAI', description: 'Azure-hosted OpenAI', requiresKey: true },
+};
+
+export const ProviderKeyManager: React.FC = () => {
+  const { data: providers, isLoading } = useLLMProviders();
+  const [showAddModal, setShowAddModal] = useState(false);
+
+  if (isLoading) return <Skeleton count={3} />;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-between items-center">
+        <h2 className="text-xl font-semibold">LLM Provider API Keys</h2>
+        <Button onClick={() => setShowAddModal(true)}>Add Provider</Button>
+      </div>
+
+      <p className="text-gray-600">
+        Configure API keys for different LLM providers. You can use multiple providers
+        and select the best one for each task.
+      </p>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        {providers?.map((provider) => (
+          <ProviderCard key={provider.id} provider={provider} />
+        ))}
+      </div>
+
+      {showAddModal && (
+        <AddProviderModal onClose={() => setShowAddModal(false)} />
+      )}
+    </div>
+  );
+};
+
+// Provider Card Component
+const ProviderCard: React.FC<{ provider: UserLLMProvider }> = ({ provider }) => {
+  const deleteProvider = useDeleteLLMProvider();
+  const info = PROVIDER_INFO[provider.provider];
+
+  return (
+    <div className="border rounded-lg p-4 bg-white shadow-sm">
+      <div className="flex justify-between items-start">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="font-medium">{info.name}</h3>
+            {provider.isDefault && <Badge variant="primary">Default</Badge>}
+            <Badge variant={provider.isActive ? 'success' : 'secondary'}>
+              {provider.isActive ? 'Active' : 'Inactive'}
+            </Badge>
+          </div>
+          <p className="text-sm text-gray-500">{provider.keyName}</p>
+        </div>
+        <Button
+          variant="danger"
+          size="sm"
+          onClick={() => deleteProvider.mutate(provider.id)}
+          loading={deleteProvider.isPending}
+        >
+          Delete
+        </Button>
+      </div>
+
+      <div className="mt-3 text-sm text-gray-600 space-y-1">
+        <p>Requests: {provider.totalRequests.toLocaleString()}</p>
+        <p>Total Cost: ${provider.totalCostUsd.toFixed(2)}</p>
+        {provider.lastUsedAt && (
+          <p>Last Used: {new Date(provider.lastUsedAt).toLocaleDateString()}</p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Add Provider Modal
+const AddProviderModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const [provider, setProvider] = useState<LLMProvider>('openrouter');
+  const [apiKey, setApiKey] = useState('');
+  const [keyName, setKeyName] = useState('Default');
+  const [baseUrl, setBaseUrl] = useState('');
+
+  const addProvider = useAddLLMProvider();
+  const info = PROVIDER_INFO[provider];
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await addProvider.mutateAsync({
+      provider,
+      apiKey: info.requiresKey ? apiKey : undefined,
+      keyName,
+      baseUrl: baseUrl || undefined,
+    });
+    onClose();
+  };
+
+  return (
+    <Modal title="Add LLM Provider" onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Select
+          label="Provider"
+          value={provider}
+          onChange={(e) => setProvider(e.target.value as LLMProvider)}
+        >
+          {Object.entries(PROVIDER_INFO).map(([key, info]) => (
+            <option key={key} value={key}>
+              {info.name} - {info.description}
+            </option>
+          ))}
+        </Select>
+
+        <Input
+          label="Key Name"
+          value={keyName}
+          onChange={(e) => setKeyName(e.target.value)}
+          placeholder="e.g., Production, Development"
+        />
+
+        {info.requiresKey && (
+          <Input
+            label="API Key"
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            required
+            placeholder="sk-..."
+          />
+        )}
+
+        {provider === 'ollama' && (
+          <Input
+            label="Base URL"
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="http://localhost:11434"
+          />
+        )}
+
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={addProvider.isPending}>Add Provider</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
+```
+
+### 13.6 Task Model Configuration UI
+
+```typescript
+// components/project/TaskModelConfigurator.tsx
+import React, { useState } from 'react';
+import { useTaskModelConfigs, useUpdateTaskModelConfig, useModelsGrouped } from '@/hooks/useLLMConfig';
+import { TaskType, LLMProvider, TaskModelConfig, AvailableModel } from '@/types/llm';
+import { Button, Modal, Select, Slider, Badge } from '@/components/ui';
+
+const TASK_INFO: Record<TaskType, { name: string; description: string; recommended: string }> = {
+  enrichment_class: {
+    name: 'Class Enrichment',
+    description: 'AI analysis of class purpose, patterns, and architecture',
+    recommended: 'claude-3.5-sonnet (high quality)',
+  },
+  enrichment_method: {
+    name: 'Method Enrichment',
+    description: 'AI analysis of method logic and behavior',
+    recommended: 'gpt-4o-mini (fast, cost-effective)',
+  },
+  enrichment_module: {
+    name: 'Module Enrichment',
+    description: 'AI analysis of module responsibilities',
+    recommended: 'claude-3.5-sonnet',
+  },
+  cypher_generation: {
+    name: 'Cypher Query Generation',
+    description: 'Natural language to Cypher query translation',
+    recommended: 'gpt-4o (best for code)',
+  },
+  system_prompt_generation: {
+    name: 'System Prompt Generation',
+    description: 'Auto-generate project system prompts',
+    recommended: 'claude-3.5-sonnet',
+  },
+  feature_suggestion: {
+    name: 'Feature Suggestion',
+    description: 'AI-powered feature suggestions',
+    recommended: 'gpt-4o-mini',
+  },
+  rule_suggestion: {
+    name: 'Enrichment Rule Suggestion',
+    description: 'AI-powered enrichment rule suggestions',
+    recommended: 'gpt-4o-mini',
+  },
+};
+
+interface Props {
+  projectId: string;
+}
+
+export const TaskModelConfigurator: React.FC<Props> = ({ projectId }) => {
+  const { data: configs, isLoading } = useTaskModelConfigs(projectId);
+  const { data: modelsGrouped } = useModelsGrouped();
+  const [editingTask, setEditingTask] = useState<TaskType | null>(null);
+
+  if (isLoading) return <Skeleton count={7} />;
+
+  const getConfigForTask = (taskType: TaskType): TaskModelConfig | undefined => {
+    return configs?.find((c) => c.taskType === taskType);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-xl font-semibold">Task Model Configuration</h2>
+        <p className="text-gray-600">
+          Configure which LLM provider and model to use for each task type.
+          If not configured, system defaults will be used.
+        </p>
+      </div>
+
+      <div className="grid gap-4">
+        {Object.entries(TASK_INFO).map(([taskType, info]) => (
+          <TaskModelCard
+            key={taskType}
+            taskType={taskType as TaskType}
+            info={info}
+            config={getConfigForTask(taskType as TaskType)}
+            onEdit={() => setEditingTask(taskType as TaskType)}
+          />
+        ))}
+      </div>
+
+      {editingTask && modelsGrouped && (
+        <TaskModelEditModal
+          projectId={projectId}
+          taskType={editingTask}
+          currentConfig={getConfigForTask(editingTask)}
+          modelsGrouped={modelsGrouped}
+          onClose={() => setEditingTask(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+// Task Model Card
+const TaskModelCard: React.FC<{
+  taskType: TaskType;
+  info: { name: string; description: string; recommended: string };
+  config?: TaskModelConfig;
+  onEdit: () => void;
+}> = ({ taskType, info, config, onEdit }) => {
+  return (
+    <div className="border rounded-lg p-4 bg-white shadow-sm">
+      <div className="flex justify-between items-start">
+        <div>
+          <h3 className="font-medium">{info.name}</h3>
+          <p className="text-sm text-gray-500">{info.description}</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={onEdit}>
+          Configure
+        </Button>
+      </div>
+
+      <div className="mt-3">
+        {config ? (
+          <div className="flex items-center gap-2 text-sm">
+            <Badge variant="primary">{config.provider}</Badge>
+            <span className="font-mono text-gray-700">{config.modelId}</span>
+            {config.fallbackModelId && (
+              <>
+                <span className="text-gray-400">→</span>
+                <span className="text-gray-500">{config.fallbackModelId}</span>
+              </>
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-400">
+            Using default: {info.recommended}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Edit Modal
+const TaskModelEditModal: React.FC<{
+  projectId: string;
+  taskType: TaskType;
+  currentConfig?: TaskModelConfig;
+  modelsGrouped: Record<LLMProvider, AvailableModel[]>;
+  onClose: () => void;
+}> = ({ projectId, taskType, currentConfig, modelsGrouped, onClose }) => {
+  const [provider, setProvider] = useState<LLMProvider>(currentConfig?.provider || 'openrouter');
+  const [modelId, setModelId] = useState(currentConfig?.modelId || '');
+  const [fallbackProvider, setFallbackProvider] = useState<LLMProvider | undefined>(
+    currentConfig?.fallbackProvider
+  );
+  const [fallbackModelId, setFallbackModelId] = useState(currentConfig?.fallbackModelId || '');
+  const [temperature, setTemperature] = useState(currentConfig?.temperature || 0.1);
+  const [maxTokens, setMaxTokens] = useState(currentConfig?.maxTokens || 4096);
+
+  const updateConfig = useUpdateTaskModelConfig(projectId);
+  const info = TASK_INFO[taskType];
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await updateConfig.mutateAsync({
+      taskType,
+      data: {
+        provider,
+        modelId,
+        fallbackProvider,
+        fallbackModelId: fallbackModelId || undefined,
+        temperature,
+        maxTokens,
+      },
+    });
+    onClose();
+  };
+
+  return (
+    <Modal title={`Configure ${info.name}`} onClose={onClose} size="lg">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Primary Model */}
+        <div className="grid md:grid-cols-2 gap-4">
+          <Select
+            label="Provider"
+            value={provider}
+            onChange={(e) => {
+              setProvider(e.target.value as LLMProvider);
+              setModelId(''); // Reset model when provider changes
+            }}
+          >
+            {Object.keys(modelsGrouped).map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </Select>
+
+          <Select
+            label="Model"
+            value={modelId}
+            onChange={(e) => setModelId(e.target.value)}
+            required
+          >
+            <option value="">Select a model</option>
+            {modelsGrouped[provider]?.map((model) => (
+              <option key={model.modelId} value={model.modelId}>
+                {model.displayName} (${model.inputPricePer1m?.toFixed(2) || 'free'}/1M)
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        {/* Fallback Model */}
+        <div className="grid md:grid-cols-2 gap-4">
+          <Select
+            label="Fallback Provider (optional)"
+            value={fallbackProvider || ''}
+            onChange={(e) => {
+              setFallbackProvider(e.target.value as LLMProvider || undefined);
+              setFallbackModelId('');
+            }}
+          >
+            <option value="">No fallback</option>
+            {Object.keys(modelsGrouped).map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </Select>
+
+          {fallbackProvider && (
+            <Select
+              label="Fallback Model"
+              value={fallbackModelId}
+              onChange={(e) => setFallbackModelId(e.target.value)}
+            >
+              <option value="">Select a model</option>
+              {modelsGrouped[fallbackProvider]?.map((model) => (
+                <option key={model.modelId} value={model.modelId}>
+                  {model.displayName}
+                </option>
+              ))}
+            </Select>
+          )}
+        </div>
+
+        {/* Generation Parameters */}
+        <div className="grid md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Temperature: {temperature}
+            </label>
+            <Slider
+              min={0}
+              max={2}
+              step={0.05}
+              value={temperature}
+              onChange={setTemperature}
+            />
+            <p className="text-xs text-gray-500">Lower = more deterministic</p>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Max Tokens: {maxTokens}
+            </label>
+            <Slider
+              min={256}
+              max={8192}
+              step={256}
+              value={maxTokens}
+              onChange={setMaxTokens}
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-4">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={updateConfig.isPending}>Save Configuration</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
+```
+
+### 13.7 LLM Usage Dashboard
+
+```typescript
+// components/settings/LLMUsageDashboard.tsx
+import React, { useState } from 'react';
+import { useUserLLMUsage, useProjectLLMUsage } from '@/hooks/useLLMConfig';
+import { LLMUsageStats, LLMProvider, TaskType } from '@/types/llm';
+import { Select, Card } from '@/components/ui';
+
+type Period = 'day' | 'week' | 'month' | 'all';
+
+export const LLMUsageDashboard: React.FC<{ projectId?: string }> = ({ projectId }) => {
+  const [period, setPeriod] = useState<Period>('month');
+
+  const { data: usage, isLoading } = projectId
+    ? useProjectLLMUsage(projectId, period)
+    : useUserLLMUsage(period);
+
+  if (isLoading) return <Skeleton count={4} />;
+  if (!usage) return <p>No usage data available</p>;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-xl font-semibold">LLM Usage & Costs</h2>
+        <Select
+          value={period}
+          onChange={(e) => setPeriod(e.target.value as Period)}
+        >
+          <option value="day">Last 24 hours</option>
+          <option value="week">Last 7 days</option>
+          <option value="month">Last 30 days</option>
+          <option value="all">All time</option>
+        </Select>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid md:grid-cols-3 gap-4">
+        <Card>
+          <h3 className="text-sm text-gray-500">Total Cost</h3>
+          <p className="text-2xl font-bold">${usage.totalCostUsd.toFixed(2)}</p>
+        </Card>
+        <Card>
+          <h3 className="text-sm text-gray-500">Total Tokens</h3>
+          <p className="text-2xl font-bold">{usage.totalTokens.toLocaleString()}</p>
+        </Card>
+        <Card>
+          <h3 className="text-sm text-gray-500">Total Requests</h3>
+          <p className="text-2xl font-bold">{usage.totalRequests.toLocaleString()}</p>
+        </Card>
+      </div>
+
+      {/* Breakdown by Provider */}
+      <div>
+        <h3 className="font-medium mb-2">By Provider</h3>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-2">Provider</th>
+              <th className="text-right">Cost</th>
+              <th className="text-right">Tokens</th>
+              <th className="text-right">Requests</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(usage.byProvider).map(([provider, data]) => (
+              <tr key={provider} className="border-b">
+                <td className="py-2">{provider}</td>
+                <td className="text-right">${data.costUsd.toFixed(2)}</td>
+                <td className="text-right">{data.tokens.toLocaleString()}</td>
+                <td className="text-right">{data.requests}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Breakdown by Task Type */}
+      <div>
+        <h3 className="font-medium mb-2">By Task Type</h3>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-2">Task</th>
+              <th className="text-right">Cost</th>
+              <th className="text-right">Requests</th>
+              <th className="text-right">Avg Latency</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(usage.byTaskType).map(([task, data]) => (
+              <tr key={task} className="border-b">
+                <td className="py-2">{task.replace(/_/g, ' ')}</td>
+                <td className="text-right">${data.costUsd.toFixed(2)}</td>
+                <td className="text-right">{data.requests}</td>
+                <td className="text-right">{data.avgLatencyMs.toFixed(0)}ms</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Top Models */}
+      <div>
+        <h3 className="font-medium mb-2">Top Models by Cost</h3>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-2">Model</th>
+              <th className="text-left">Provider</th>
+              <th className="text-right">Cost</th>
+              <th className="text-right">Requests</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usage.byModel
+              .sort((a, b) => b.costUsd - a.costUsd)
+              .slice(0, 5)
+              .map((model) => (
+                <tr key={model.modelId} className="border-b">
+                  <td className="py-2 font-mono text-xs">{model.modelId}</td>
+                  <td>{model.provider}</td>
+                  <td className="text-right">${model.costUsd.toFixed(2)}</td>
+                  <td className="text-right">{model.requests}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+```
+
+### 13.8 Routing Updates
+
+Add the following routes to the routing configuration:
+
+```typescript
+// Add to routes configuration
+{
+  path: '/settings',
+  element: <SettingsLayout />,
+  children: [
+    { path: 'llm', element: <LLMSettingsPage /> },
+    { path: 'llm/usage', element: <LLMUsageDashboard /> },
+  ]
+},
+{
+  path: '/projects/:projectId/llm-config',
+  element: <ProjectLLMConfigPage />
+}
+```
+
+### 13.9 State Store for LLM Settings
+
+```typescript
+// stores/llmSettingsStore.ts
+import { create } from 'zustand';
+import { LLMProvider } from '@/types/llm';
+
+interface LLMSettingsState {
+  // Selected provider for model filtering
+  selectedProvider: LLMProvider | null;
+  setSelectedProvider: (provider: LLMProvider | null) => void;
+
+  // Cache for available models
+  modelsCache: Map<LLMProvider, AvailableModel[]>;
+  setModelsCache: (provider: LLMProvider, models: AvailableModel[]) => void;
+}
+
+export const useLLMSettingsStore = create<LLMSettingsState>((set) => ({
+  selectedProvider: null,
+  setSelectedProvider: (provider) => set({ selectedProvider: provider }),
+
+  modelsCache: new Map(),
+  setModelsCache: (provider, models) =>
+    set((state) => ({
+      modelsCache: new Map(state.modelsCache).set(provider, models),
+    })),
+}));
 ```
 
 ---

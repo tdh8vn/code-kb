@@ -2471,9 +2471,619 @@ async fn retry_indexing_job(
 
 ---
 
-## 10. UI COMPONENTS SPECIFICATION
+## 10. LLM MODEL CONFIGURATION API
 
-### 10.1 Dashboard
+This section covers the API endpoints for configuring LLM providers and models for different tasks.
+
+### 10.1 Overview
+
+Users can select different **LLM providers** and **models** for each task type. This allows optimization for cost, speed, quality, or privacy (using local models like Ollama).
+
+**Supported Providers:**
+| Provider | ID | Description | Use Case |
+|----------|-----|-------------|----------|
+| OpenRouter | `openrouter` | Unified gateway to 100+ models | Recommended default, easy setup |
+| Google | `google` | Gemini models | Fast, large context |
+| OpenAI | `openai` | GPT-4o, o1 models | Best for code tasks |
+| Anthropic | `anthropic` | Claude models | Best for analysis |
+| Ollama | `ollama` | Local models | Privacy, no cost |
+| Azure OpenAI | `azure_openai` | Enterprise Azure | Compliance requirements |
+
+**Task Types:**
+| Task Type | Description | Recommended Provider + Model |
+|-----------|-------------|------------------------------|
+| `enrichment_class` | Class enrichment analysis | `anthropic` / `claude-3-5-sonnet-20241022` |
+| `enrichment_method` | Method enrichment analysis | `openai` / `gpt-4o-mini` |
+| `enrichment_module` | Module enrichment analysis | `anthropic` / `claude-3-5-sonnet-20241022` |
+| `cypher_generation` | NL to Cypher query | `openai` / `gpt-4o` |
+| `system_prompt_generation` | Auto-generate system prompt | `anthropic` / `claude-3-5-sonnet-20241022` |
+| `feature_suggestion` | AI feature suggestion | `openai` / `gpt-4o-mini` |
+| `rule_suggestion` | AI enrichment rule suggestion | `openai` / `gpt-4o-mini` |
+
+---
+
+### 10.2 List Task Model Configurations
+
+**Endpoint**: `GET /api/projects/{project_id}/task-models`
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "task_models": [
+    {
+      "task_type": "enrichment_class",
+      "provider": "anthropic",
+      "model_id": "claude-3-5-sonnet-20241022",
+      "fallback_provider": "openai",
+      "fallback_model_id": "gpt-4o-mini",
+      "temperature": 0.1,
+      "max_tokens": 4096,
+      "is_active": true,
+      "is_custom": true,
+      "created_at": "2024-12-02T10:00:00Z"
+    },
+    {
+      "task_type": "enrichment_method",
+      "provider": "ollama",
+      "model_id": "llama3.1:70b",
+      "fallback_provider": "openai",
+      "fallback_model_id": "gpt-4o-mini",
+      "temperature": 0.1,
+      "max_tokens": 2048,
+      "is_active": true,
+      "is_custom": true,
+      "created_at": "2024-12-02T10:00:00Z"
+    }
+  ],
+  "defaults": {
+    "enrichment_class": {
+      "provider": "openrouter",
+      "model_id": "anthropic/claude-3.5-sonnet",
+      "fallback_provider": "openrouter",
+      "fallback_model_id": "openai/gpt-4o-mini"
+    },
+    "enrichment_method": {
+      "provider": "openrouter",
+      "model_id": "openai/gpt-4o-mini",
+      "fallback_provider": "openrouter",
+      "fallback_model_id": "google/gemini-2.0-flash"
+    },
+    "cypher_generation": {
+      "provider": "openrouter",
+      "model_id": "openai/gpt-4o",
+      "fallback_provider": "openrouter",
+      "fallback_model_id": "anthropic/claude-3.5-sonnet"
+    }
+  }
+}
+```
+
+---
+
+### 10.3 Get Task Model Configuration
+
+**Endpoint**: `GET /api/projects/{project_id}/task-models/{task_type}`
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "task_model": {
+    "task_type": "enrichment_class",
+    "provider": "anthropic",
+    "model_id": "claude-3-5-sonnet-20241022",
+    "fallback_provider": "openai",
+    "fallback_model_id": "gpt-4o-mini",
+    "temperature": 0.1,
+    "max_tokens": 4096,
+    "top_p": 0.95,
+    "frequency_penalty": null,
+    "presence_penalty": null,
+    "max_cost_per_request": null,
+    "is_active": true,
+    "is_custom": true,
+    "created_at": "2024-12-02T10:00:00Z",
+    "updated_at": "2024-12-02T10:15:00Z"
+  },
+  "effective_config": {
+    "provider": "anthropic",
+    "model_id": "claude-3-5-sonnet-20241022",
+    "fallback_provider": "openai",
+    "fallback_model_id": "gpt-4o-mini",
+    "temperature": 0.1,
+    "max_tokens": 4096,
+    "source": "project"
+  }
+}
+```
+
+---
+
+### 10.4 Create/Update Task Model Configuration
+
+**Endpoint**: `PUT /api/projects/{project_id}/task-models/{task_type}`
+
+**Request**:
+```json
+{
+  "provider": "anthropic",
+  "model_id": "claude-3-5-sonnet-20241022",
+  "fallback_provider": "openai",
+  "fallback_model_id": "gpt-4o-mini",
+  "temperature": 0.1,
+  "max_tokens": 4096,
+  "top_p": 0.95,
+  "max_cost_per_request": 0.50
+}
+```
+
+**Alternative - Using Ollama (local)**:
+```json
+{
+  "provider": "ollama",
+  "model_id": "llama3.1:70b",
+  "fallback_provider": "openrouter",
+  "fallback_model_id": "openai/gpt-4o-mini",
+  "temperature": 0.1,
+  "max_tokens": 4096
+}
+```
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "task_model": {
+    "task_type": "enrichment_class",
+    "provider": "anthropic",
+    "model_id": "claude-3-5-sonnet-20241022",
+    "fallback_provider": "openai",
+    "fallback_model_id": "gpt-4o-mini",
+    "temperature": 0.1,
+    "max_tokens": 4096,
+    "top_p": 0.95,
+    "max_cost_per_request": 0.50,
+    "is_active": true,
+    "created_at": "2024-12-02T10:00:00Z",
+    "updated_at": "2024-12-02T10:20:00Z"
+  },
+  "message": "Task model configuration updated successfully"
+}
+```
+
+---
+
+### 10.5 Delete Task Model Configuration (Reset to Default)
+
+**Endpoint**: `DELETE /api/projects/{project_id}/task-models/{task_type}`
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "message": "Task model configuration deleted. Using system default.",
+  "default_config": {
+    "provider": "openrouter",
+    "model_id": "anthropic/claude-3.5-sonnet",
+    "fallback_provider": "openrouter",
+    "fallback_model_id": "openai/gpt-4o-mini",
+    "temperature": 0.1,
+    "max_tokens": 4096
+  }
+}
+```
+
+---
+
+### 10.6 List Available Models
+
+**Endpoint**: `GET /api/llm/models`
+
+**Query Parameters**:
+- `search` (optional): Filter by model name
+- `provider` (optional): Filter by provider (`openrouter`, `google`, `openai`, `anthropic`, `ollama`, `azure_openai`)
+- `capability` (optional): Filter by capability (chat, code, analysis)
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "providers": [
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "description": "Unified gateway to 100+ models",
+      "requires_api_key": true,
+      "models": [
+        {
+          "model_id": "anthropic/claude-3.5-sonnet",
+          "display_name": "Claude 3.5 Sonnet (via OpenRouter)",
+          "context_length": 200000,
+          "pricing": { "input_per_1m": 3.00, "output_per_1m": 15.00 },
+          "recommended_for": ["enrichment_class", "enrichment_module"]
+        },
+        {
+          "model_id": "openai/gpt-4o",
+          "display_name": "GPT-4o (via OpenRouter)",
+          "context_length": 128000,
+          "pricing": { "input_per_1m": 2.50, "output_per_1m": 10.00 },
+          "recommended_for": ["cypher_generation"]
+        }
+      ]
+    },
+    {
+      "id": "google",
+      "name": "Google AI",
+      "description": "Gemini models direct access",
+      "requires_api_key": true,
+      "models": [
+        {
+          "model_id": "gemini-2.0-flash",
+          "display_name": "Gemini 2.0 Flash",
+          "context_length": 1000000,
+          "pricing": { "input_per_1m": 0.075, "output_per_1m": 0.30 },
+          "recommended_for": ["enrichment_method"]
+        },
+        {
+          "model_id": "gemini-1.5-pro",
+          "display_name": "Gemini 1.5 Pro",
+          "context_length": 2000000,
+          "pricing": { "input_per_1m": 1.25, "output_per_1m": 5.00 },
+          "recommended_for": ["enrichment_class"]
+        }
+      ]
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "description": "GPT models direct access",
+      "requires_api_key": true,
+      "models": [
+        {
+          "model_id": "gpt-4o",
+          "display_name": "GPT-4o",
+          "context_length": 128000,
+          "pricing": { "input_per_1m": 2.50, "output_per_1m": 10.00 },
+          "recommended_for": ["cypher_generation"]
+        },
+        {
+          "model_id": "gpt-4o-mini",
+          "display_name": "GPT-4o Mini",
+          "context_length": 128000,
+          "pricing": { "input_per_1m": 0.15, "output_per_1m": 0.60 },
+          "recommended_for": ["enrichment_method", "feature_suggestion"]
+        }
+      ]
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "description": "Claude models direct access",
+      "requires_api_key": true,
+      "models": [
+        {
+          "model_id": "claude-3-5-sonnet-20241022",
+          "display_name": "Claude 3.5 Sonnet",
+          "context_length": 200000,
+          "pricing": { "input_per_1m": 3.00, "output_per_1m": 15.00 },
+          "recommended_for": ["enrichment_class", "enrichment_module"]
+        }
+      ]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "description": "Local models (self-hosted)",
+      "requires_api_key": false,
+      "models": [
+        {
+          "model_id": "llama3.1:70b",
+          "display_name": "Llama 3.1 70B",
+          "context_length": 128000,
+          "pricing": null,
+          "recommended_for": ["enrichment_method"]
+        },
+        {
+          "model_id": "codellama:34b",
+          "display_name": "Code Llama 34B",
+          "context_length": 16000,
+          "pricing": null,
+          "recommended_for": ["cypher_generation"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+### 10.7 LLM Provider API Key Management
+
+Manage API keys for different LLM providers.
+
+#### 10.7.1 Save Provider API Key
+
+**Endpoint**: `POST /api/user/llm-providers`
+
+**Request**:
+```json
+{
+  "provider": "anthropic",
+  "api_key": "sk-ant-xxxxxxxxxxxx",
+  "key_name": "Default",
+  "base_url": null,
+  "organization_id": null
+}
+```
+
+**For Ollama (local)**:
+```json
+{
+  "provider": "ollama",
+  "api_key": null,
+  "key_name": "Local Server",
+  "base_url": "http://localhost:11434"
+}
+```
+
+**Response** (201 Created):
+```json
+{
+  "success": true,
+  "provider_config": {
+    "id": "config-uuid-1",
+    "provider": "anthropic",
+    "key_name": "Default",
+    "key_preview": "sk-ant-...xxxx",
+    "is_active": true,
+    "is_default": false,
+    "created_at": "2024-12-02T10:00:00Z"
+  },
+  "message": "Provider API key saved successfully"
+}
+```
+
+#### 10.7.2 List User's Provider Configurations
+
+**Endpoint**: `GET /api/user/llm-providers`
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "providers": [
+    {
+      "id": "config-uuid-1",
+      "provider": "openrouter",
+      "key_name": "Default",
+      "key_preview": "sk-or-v1-...xxxx",
+      "is_active": true,
+      "is_default": true,
+      "last_used_at": "2024-12-02T15:30:00Z",
+      "total_requests": 1234,
+      "total_cost_usd": 45.67,
+      "created_at": "2024-12-02T10:00:00Z"
+    },
+    {
+      "id": "config-uuid-2",
+      "provider": "anthropic",
+      "key_name": "Direct Claude",
+      "key_preview": "sk-ant-...xxxx",
+      "is_active": true,
+      "is_default": false,
+      "last_used_at": "2024-12-02T14:00:00Z",
+      "total_requests": 567,
+      "total_cost_usd": 23.45,
+      "created_at": "2024-12-02T09:00:00Z"
+    },
+    {
+      "id": "config-uuid-3",
+      "provider": "ollama",
+      "key_name": "Local Server",
+      "key_preview": null,
+      "base_url": "http://localhost:11434",
+      "is_active": true,
+      "is_default": false,
+      "last_used_at": "2024-12-02T12:00:00Z",
+      "total_requests": 890,
+      "total_cost_usd": 0.00,
+      "created_at": "2024-12-01T10:00:00Z"
+    }
+  ]
+}
+```
+
+#### 10.7.3 Update Provider Configuration
+
+**Endpoint**: `PUT /api/user/llm-providers/{config_id}`
+
+**Request**:
+```json
+{
+  "is_default": true,
+  "is_active": true
+}
+```
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "provider_config": {
+    "id": "config-uuid-1",
+    "provider": "openrouter",
+    "is_default": true,
+    "is_active": true
+  },
+  "message": "Provider configuration updated successfully"
+}
+```
+
+#### 10.7.4 Delete Provider Configuration
+
+**Endpoint**: `DELETE /api/user/llm-providers/{config_id}`
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "message": "Provider configuration deleted successfully"
+}
+```
+
+---
+
+### 10.8 LLM Usage & Cost Tracking
+
+#### 10.8.1 Get Project LLM Usage
+
+**Endpoint**: `GET /api/projects/{project_id}/llm-usage`
+
+**Query Parameters**:
+- `start_date` (optional): Start of date range (ISO 8601)
+- `end_date` (optional): End of date range (ISO 8601)
+- `group_by` (optional): day, week, month, task_type, model
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "usage": {
+    "total_requests": 5678,
+    "total_tokens": 12345678,
+    "total_cost_usd": 45.67,
+    "breakdown_by_task": [
+      {
+        "task_type": "enrichment_class",
+        "requests": 1234,
+        "tokens": 4567890,
+        "cost_usd": 25.50
+      },
+      {
+        "task_type": "enrichment_method",
+        "requests": 3456,
+        "tokens": 5678901,
+        "cost_usd": 12.30
+      },
+      {
+        "task_type": "cypher_generation",
+        "requests": 988,
+        "tokens": 1098887,
+        "cost_usd": 7.87
+      }
+    ],
+    "breakdown_by_model": [
+      {
+        "model_id": "anthropic/claude-3.5-sonnet",
+        "requests": 1234,
+        "tokens": 4567890,
+        "cost_usd": 25.50,
+        "avg_latency_ms": 1234
+      },
+      {
+        "model_id": "openai/gpt-4o-mini",
+        "requests": 4444,
+        "tokens": 7777788,
+        "cost_usd": 20.17,
+        "avg_latency_ms": 456
+      }
+    ]
+  },
+  "period": {
+    "start_date": "2024-12-01T00:00:00Z",
+    "end_date": "2024-12-02T23:59:59Z"
+  }
+}
+```
+
+#### 10.8.2 Get User LLM Usage Summary
+
+**Endpoint**: `GET /api/user/llm-usage`
+
+**Response** (200 OK):
+```json
+{
+  "success": true,
+  "usage": {
+    "current_month": {
+      "total_requests": 12345,
+      "total_cost_usd": 123.45
+    },
+    "all_time": {
+      "total_requests": 56789,
+      "total_cost_usd": 567.89
+    },
+    "by_project": [
+      {
+        "project_id": "proj-uuid-1",
+        "project_name": "My E-commerce App",
+        "requests": 5678,
+        "cost_usd": 45.67
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 10.9 UI Mockup - Task Model Configuration
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│  Project Settings > LLM Model Configuration                         │
+├────────────────────────────────────────────────────────────────────┤
+│                                                                    │
+│  OpenRouter API Key                                                │
+│  [sk-or-v1-•••••••••••••••xxxx        ]  [✓ Valid]  [Change]      │
+│                                                                    │
+│  ─────────────────────────────────────────────────────────────     │
+│                                                                    │
+│  Task-Specific Model Configuration                                 │
+│                                                                    │
+│  ┌──────────────────────────────────────────────────────────────┐ │
+│  │  Class Enrichment                                            │ │
+│  │  Model: [anthropic/claude-3.5-sonnet ▼]                      │ │
+│  │  Fallback: [openai/gpt-4o-mini ▼]                            │ │
+│  │  Temperature: [0.1    ] Max Tokens: [4096  ]                 │ │
+│  │  Estimated cost: ~$0.02/class                                │ │
+│  │  [Use Default] [Save]                                        │ │
+│  └──────────────────────────────────────────────────────────────┘ │
+│                                                                    │
+│  ┌──────────────────────────────────────────────────────────────┐ │
+│  │  Method Enrichment                                           │ │
+│  │  Model: [openai/gpt-4o-mini ▼]                               │ │
+│  │  Fallback: [google/gemini-2.0-flash ▼]                       │ │
+│  │  Temperature: [0.1    ] Max Tokens: [2048  ]                 │ │
+│  │  Estimated cost: ~$0.001/method                              │ │
+│  │  [Use Default] [Save]                                        │ │
+│  └──────────────────────────────────────────────────────────────┘ │
+│                                                                    │
+│  ┌──────────────────────────────────────────────────────────────┐ │
+│  │  Cypher Query Generation                                     │ │
+│  │  Model: [openai/gpt-4o ▼]                                    │ │
+│  │  Fallback: [anthropic/claude-3.5-sonnet ▼]                   │ │
+│  │  Temperature: [0.05   ] Max Tokens: [1024  ]                 │ │
+│  │  [Use Default] [Save]                                        │ │
+│  └──────────────────────────────────────────────────────────────┘ │
+│                                                                    │
+│  ─────────────────────────────────────────────────────────────     │
+│                                                                    │
+│  Cost Summary (This Month)                                         │
+│  Total: $45.67 | Requests: 5,678 | Tokens: 12.3M                  │
+│                                                                    │
+│  [View Detailed Usage]                                             │
+│                                                                    │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 11. UI COMPONENTS SPECIFICATION
+
+### 11.1 Dashboard
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
