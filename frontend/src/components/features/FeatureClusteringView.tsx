@@ -26,9 +26,12 @@ export function FeatureClusteringView({ projectId, onAssignEntity }: FeatureClus
     try {
       const data = await featuresApi.getClusteringReport(projectId)
       setReport(data)
-    } catch (e) {
-      setError('Failed to load clustering report')
-      console.error(e)
+    } catch (e: any) {
+      // Don't show error for 404 - handled gracefully in API
+      if (e?.response?.status !== 404) {
+        setError('Failed to load clustering report')
+        console.error(e)
+      }
     } finally {
       setLoading(false)
     }

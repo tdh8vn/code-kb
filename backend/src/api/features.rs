@@ -1,4 +1,4 @@
-//! Feature API endpoints (P5-018)
+//! Feature API endpoints (P5-018, P9-008)
 //!
 //! This module provides HTTP endpoints for feature management:
 //! - POST /api/projects/{id}/features - Create a new feature
@@ -10,6 +10,7 @@
 //! - DELETE /api/projects/{id}/features/{code}/assign - Remove assignment
 //! - GET /api/projects/{id}/features/analysis - Get clustering report
 //! - GET /api/projects/{id}/features/unassigned - Get unassigned entities
+//! - POST /api/projects/{id}/features/bulk-import - Bulk import features from text (P9-008)
 
 use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,7 @@ use crate::error::AppError;
 use crate::models::{
     AssignFeatureRequest, CreateFeatureRequest, FeatureListResponse, UpdateFeatureRequest,
 };
-use crate::services::FeatureService;
+use crate::services::{FeatureService, FeatureParser, FeatureParseError};
 
 /// Path parameters for feature operations
 #[derive(Debug, Deserialize)]
@@ -43,6 +44,70 @@ pub struct UnassignedQuery {
 pub struct RemoveAssignmentRequest {
     /// Qualified name of entity to remove
     pub entity_qualified_name: String,
+}
+
+/// Request for bulk feature import from text (P9-008)
+#[derive(Debug, Deserialize)]
+pub struct BulkImportFeaturesRequest {
+    /// Raw text with features in indented format
+    /// Example:
+    /// ```text
+    /// AUTH - Authentication
+    ///   LOGIN - User Login
+    ///   REGISTER - User Registration
+    /// PAYMENT - Payment Processing
+    /// ```
+    pub text: String,
+    /// Number of spaces per indent level (default: 2)
+    #[serde(default = "default_indent_size")]
+    pub indent_size: usize,
+    /// Whether to clear existing features first
+    #[serde(default)]
+    pub clear_existing: bool,
+}
+
+fn default_indent_size() -> usize {
+    2
+}
+
+/// Response for bulk feature import
+#[derive(Debug, Serialize)]
+pub struct BulkImportFeaturesResponse {
+    /// Number of features successfully created
+    pub created_count: usize,
+    /// Number of features that failed to create
+    pub failed_count: usize,
+    /// Parse errors (if any)
+    pub parse_errors: Vec<ParseErrorInfo>,
+    /// Creation errors (if any)
+    pub create_errors: Vec<CreateErrorInfo>,
+    /// Successfully created feature codes
+    pub created_features: Vec<String>,
+}
+
+/// Parse error info for API response
+#[derive(Debug, Serialize)]
+pub struct ParseErrorInfo {
+    pub line: usize,
+    pub message: String,
+    pub content: String,
+}
+
+impl From<&FeatureParseError> for ParseErrorInfo {
+    fn from(e: &FeatureParseError) -> Self {
+        ParseErrorInfo {
+            line: e.line,
+            message: e.message.clone(),
+            content: e.content.clone(),
+        }
+    }
+}
+
+/// Creation error info for API response
+#[derive(Debug, Serialize)]
+pub struct CreateErrorInfo {
+    pub feature_code: String,
+    pub message: String,
 }
 
 /// Response wrapper for feature operations
@@ -210,6 +275,96 @@ pub async fn get_unassigned_entities(
     })))
 }
 
+/// POST /api/projects/{project_id}/features/bulk-import
+///
+/// Bulk import features from indented text format.
+///
+/// Example text format:
+/// ```text
+/// AUTH - Authentication | All authentication features | critical
+///   LOGIN - User Login | User login functionality | high
+///   REGISTER - User Registration
+/// PAYMENT - Payment Processing
+///   CHECKOUT - Checkout Flow
+/// ```
+pub async fn bulk_import_features(
+    feature_service: web::Data<FeatureService>,
+    path: web::Path<String>,
+    request: web::Json<BulkImportFeaturesRequest>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let req = request.into_inner();
+
+    // Parse the text
+    let parser = FeatureParser::with_indent_size(req.indent_size);
+    let parse_result = parser.parse(&req.text);
+
+    // Collect parse errors
+    let parse_errors: Vec<ParseErrorInfo> = parse_result.errors.iter()
+        .map(ParseErrorInfo::from)
+        .collect();
+
+    // If there are parse errors and no features were parsed, return error
+    if parse_result.features.is_empty() && !parse_errors.is_empty() {
+        return Ok(HttpResponse::BadRequest().json(BulkImportFeaturesResponse {
+            created_count: 0,
+            failed_count: parse_errors.len(),
+            parse_errors,
+            create_errors: Vec::new(),
+            created_features: Vec::new(),
+        }));
+    }
+
+    // Clear existing features if requested
+    if req.clear_existing {
+        // Get existing features and delete them
+        let existing = feature_service.list_features(&project_id).await?;
+        for feature in existing.features {
+            let _ = feature_service.delete_feature(&project_id, &feature.code).await;
+        }
+    }
+
+    // Convert to create requests
+    let create_requests = parser.to_create_requests(&parse_result.features);
+
+    // Create features in order (parents first)
+    let mut created_count = 0;
+    let mut failed_count = 0;
+    let mut create_errors: Vec<CreateErrorInfo> = Vec::new();
+    let mut created_features: Vec<String> = Vec::new();
+
+    for create_req in create_requests {
+        let code = create_req.code.clone();
+        match feature_service.create_feature(&project_id, create_req).await {
+            Ok(_) => {
+                created_count += 1;
+                created_features.push(code);
+            }
+            Err(e) => {
+                failed_count += 1;
+                create_errors.push(CreateErrorInfo {
+                    feature_code: code,
+                    message: e.to_string(),
+                });
+            }
+        }
+    }
+
+    let response = BulkImportFeaturesResponse {
+        created_count,
+        failed_count,
+        parse_errors,
+        create_errors,
+        created_features,
+    };
+
+    if created_count > 0 {
+        Ok(HttpResponse::Created().json(response))
+    } else {
+        Ok(HttpResponse::BadRequest().json(response))
+    }
+}
+
 /// Configure feature routes
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -217,6 +372,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             // Analysis endpoints (must come before /{feature_code})
             .route("/analysis", web::get().to(get_clustering_report))
             .route("/unassigned", web::get().to(get_unassigned_entities))
+            // Bulk import endpoint (P9-008)
+            .route("/bulk-import", web::post().to(bulk_import_features))
             // CRUD endpoints
             .route("", web::post().to(create_feature))
             .route("", web::get().to(list_features))

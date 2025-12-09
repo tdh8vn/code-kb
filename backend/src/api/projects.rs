@@ -246,9 +246,10 @@ pub async fn get_project_status(
 /// - GET /{id}/graph/call-graph/{qname} - Get call graph (from graph module)
 /// - GET /{id}/graph/stats - Get graph stats (from graph module)
 /// - POST /{id}/graph/query - Execute Cypher query (from graph module)
+/// - GET /{id}/index-plan - Get index plan (from indexing module)
 pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
-    use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate};
+    use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate, get_index_plan};
     use crate::api::graph::{get_nodes, get_node, get_edges, get_call_graph, get_stats, execute_query};
 
     cfg.service(
@@ -267,6 +268,7 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/storage", web::get().to(get_storage_stats))
             // Indexing routes
             .route("/{id}/index", web::post().to(start_indexing))
+            .route("/{id}/index-plan", web::get().to(get_index_plan))
             .route("/{id}/indexing/status", web::get().to(get_indexing_status))
             .route("/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
             .route("/{id}/indexing/cancel", web::post().to(cancel_indexing))

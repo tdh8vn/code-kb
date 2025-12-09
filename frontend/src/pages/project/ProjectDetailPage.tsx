@@ -3,6 +3,7 @@ import { Layout } from '@/components/layout'
 import { useProject, useDeleteProject } from '@/hooks/useProjects'
 import { Button, Skeleton } from '@/components/ui'
 import { StageIndicatorCompact } from '@/components/indexing'
+import { FeatureMappingDialog } from '@/components/features'
 import {
   ArrowLeft,
   Upload,
@@ -17,6 +18,10 @@ import {
   FileEdit,
   Layers,
   FileText,
+  CheckCircle2,
+  Lock,
+  Sparkles,
+  FileSearch,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -28,6 +33,7 @@ export function ProjectDetailPage() {
   const { data, isLoading, error } = useProject(id!)
   const deleteProject = useDeleteProject()
   const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [showFeatureDialog, setShowFeatureDialog] = useState(false)
 
   const handleDelete = async () => {
     if (!id) return
@@ -71,13 +77,16 @@ export function ProjectDetailPage() {
 
   const { project, latest_job } = data
 
+  // Status mapping for next action
+  // ProjectStatus: 'created' | 'uploading' | 'uploaded' | 'indexing' | 'indexed' | 'error' | 'deleted'
   const statusActions = {
     created: { action: 'Upload Source', icon: Upload, to: `/projects/${id}/upload` },
-    configuring: { action: 'Continue Setup', icon: Settings, to: `/projects/${id}/config` },
+    uploading: { action: 'View Progress', icon: Upload, to: `/projects/${id}/upload` },
     uploaded: { action: 'Start Indexing', icon: Play, to: `/projects/${id}/indexing` },
     indexing: { action: 'View Progress', icon: Play, to: `/projects/${id}/indexing` },
-    ready: { action: 'View Graph', icon: Network, to: `/projects/${id}/graph` },
-    failed: { action: 'Retry Indexing', icon: Play, to: `/projects/${id}/indexing` },
+    indexed: { action: 'View Graph', icon: Network, to: `/projects/${id}/graph` },
+    error: { action: 'Retry Indexing', icon: Play, to: `/projects/${id}/indexing` },
+    deleted: { action: 'Back to Projects', icon: ArrowLeft, to: '/dashboard' },
   }
 
   const nextAction = statusActions[project.status as keyof typeof statusActions]
@@ -135,7 +144,7 @@ export function ProjectDetailPage() {
                   <span className="text-lg font-medium text-gray-900 capitalize">
                     {project.status}
                   </span>
-                  {latest_job && ['indexing', 'ready', 'failed'].includes(project.status) && (
+                  {latest_job && ['indexing', 'indexed', 'error'].includes(project.status) && (
                     <StageIndicatorCompact currentStatus={latest_job.status} />
                   )}
                 </div>
@@ -185,60 +194,129 @@ export function ProjectDetailPage() {
           </div>
         )}
 
-        {/* Quick Actions */}
-        <div className="bg-white rounded-lg border border-gray-200 p-6">
-          <h2 className="text-lg font-medium text-gray-900 mb-4">Quick Actions</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Link
-              to={`/projects/${id}/upload`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <Upload className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Upload Source</span>
-            </Link>
-            <Link
-              to={`/projects/${id}/indexing`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <Play className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Indexing</span>
-            </Link>
-            <Link
-              to={`/projects/${id}/graph`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <Network className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Graph</span>
-            </Link>
-            <Link
-              to={`/projects/${id}/features`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <Layers className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Features</span>
-            </Link>
-            <Link
-              to={`/projects/${id}/system-prompt`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <FileText className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">System Prompt</span>
-            </Link>
-            <Link
-              to={`/projects/${id}/enrichment-templates`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <FileEdit className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Templates</span>
-            </Link>
-            <Link
-              to={`/projects/${id}/config`}
-              className="flex flex-col items-center p-4 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-            >
-              <Settings className="h-6 w-6 text-gray-600 mb-2" />
-              <span className="text-sm font-medium text-gray-700">Configuration</span>
-            </Link>
-          </div>
+        {/* Workflow Steps */}
+        {/* ProjectStatus: 'created' | 'uploading' | 'uploaded' | 'indexing' | 'indexed' | 'error' | 'deleted' */}
+        <div className="space-y-4">
+          {/* Step 1: Setup */}
+          <WorkflowSection
+            step={1}
+            title="Setup"
+            description="Upload source code and configure project settings"
+            isComplete={['uploaded', 'indexing', 'indexed', 'error'].includes(project.status)}
+            isActive={['created', 'uploading'].includes(project.status)}
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <ActionCard
+                icon={Upload}
+                label="Upload Source"
+                description="Upload ZIP or connect Git"
+                onClick={() => navigate(`/projects/${id}/upload`)}
+                isComplete={['uploaded', 'indexing', 'indexed', 'error'].includes(project.status)}
+                isActive={project.status === 'uploading'}
+              />
+              <ActionCard
+                icon={Settings}
+                label="Configuration"
+                description="Project settings"
+                onClick={() => navigate(`/projects/${id}/config`)}
+              />
+            </div>
+          </WorkflowSection>
+
+          {/* Step 2: Enrichment Preparation */}
+          <WorkflowSection
+            step={2}
+            title="Enrichment Preparation"
+            description="Configure how LLM should understand and enrich your code"
+            isComplete={project.status === 'indexed'}
+            isActive={['uploaded', 'indexing'].includes(project.status)}
+            isDisabled={['created', 'uploading'].includes(project.status)}
+          >
+            <div className="grid grid-cols-3 gap-3">
+              <ActionCard
+                icon={Layers}
+                label="Business Features"
+                description="Define business domains"
+                onClick={() => setShowFeatureDialog(true)}
+                color="purple"
+                badge="Recommended"
+                isDisabled={['created', 'uploading'].includes(project.status)}
+              />
+              <ActionCard
+                icon={FileEdit}
+                label="Templates"
+                description="Enrichment templates"
+                onClick={() => navigate(`/projects/${id}/enrichment-templates`)}
+                isDisabled={['created', 'uploading'].includes(project.status)}
+              />
+              <ActionCard
+                icon={FileText}
+                label="System Prompt"
+                description="LLM instructions"
+                onClick={() => navigate(`/projects/${id}/system-prompt`)}
+                isDisabled={['created', 'uploading'].includes(project.status)}
+              />
+            </div>
+          </WorkflowSection>
+
+          {/* Step 3: Processing */}
+          <WorkflowSection
+            step={3}
+            title="Processing"
+            description="Preview file plan, then parse and index your codebase"
+            isComplete={project.status === 'indexed'}
+            isActive={['uploaded', 'indexing'].includes(project.status)}
+            isDisabled={['created', 'uploading'].includes(project.status)}
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <ActionCard
+                icon={FileSearch}
+                label="View Index Plan"
+                description="Preview files to be indexed"
+                onClick={() => navigate(`/projects/${id}/index-plan`)}
+                isDisabled={['created', 'uploading'].includes(project.status)}
+                color="blue"
+              />
+              <ActionCard
+                icon={project.status === 'indexing' ? Sparkles : Play}
+                label={project.status === 'indexing' ? 'View Progress' : project.status === 'error' ? 'Retry Indexing' : 'Start Indexing'}
+                description={
+                  project.status === 'indexing'
+                    ? 'Indexing in progress...'
+                    : project.status === 'indexed'
+                    ? 'Re-index to update'
+                    : project.status === 'error'
+                    ? 'Previous indexing failed'
+                    : 'Parse and analyze code'
+                }
+                onClick={() => navigate(`/projects/${id}/indexing`)}
+                isDisabled={['created', 'uploading'].includes(project.status)}
+                isActive={project.status === 'indexing'}
+              />
+            </div>
+          </WorkflowSection>
+
+          {/* Step 4: Explore */}
+          <WorkflowSection
+            step={4}
+            title="Explore"
+            description="Browse and query your code knowledge graph"
+            isComplete={false}
+            isActive={project.status === 'indexed'}
+            isDisabled={project.status !== 'indexed'}
+          >
+            <div className="grid grid-cols-1 gap-3">
+              <ActionCard
+                icon={Network}
+                label="View Graph"
+                description="Explore code relationships and entities"
+                onClick={() => navigate(`/projects/${id}/graph`)}
+                isDisabled={project.status !== 'indexed'}
+                color="green"
+                fullWidth
+              />
+            </div>
+          </WorkflowSection>
         </div>
 
         {/* Delete Confirmation Modal */}
@@ -261,7 +339,203 @@ export function ProjectDetailPage() {
             </Button>
           </div>
         </Modal>
+
+        {/* Feature Mapping Dialog */}
+        {id && (
+          <FeatureMappingDialog
+            projectId={id}
+            open={showFeatureDialog}
+            onOpenChange={setShowFeatureDialog}
+          />
+        )}
       </div>
     </Layout>
+  )
+}
+
+// Workflow Section Component
+interface WorkflowSectionProps {
+  step: number
+  title: string
+  description: string
+  isComplete?: boolean
+  isActive?: boolean
+  isDisabled?: boolean
+  children: React.ReactNode
+}
+
+function WorkflowSection({
+  step,
+  title,
+  description,
+  isComplete,
+  isActive,
+  isDisabled,
+  children,
+}: WorkflowSectionProps) {
+  return (
+    <div
+      className={`bg-white rounded-lg border p-5 transition-all ${
+        isDisabled
+          ? 'border-gray-100 opacity-60'
+          : isActive
+          ? 'border-blue-300 ring-2 ring-blue-100'
+          : isComplete
+          ? 'border-green-200'
+          : 'border-gray-200'
+      }`}
+    >
+      <div className="flex items-start gap-4 mb-4">
+        <div
+          className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
+            isComplete
+              ? 'bg-green-100 text-green-600'
+              : isActive
+              ? 'bg-blue-500 text-white'
+              : isDisabled
+              ? 'bg-gray-100 text-gray-400'
+              : 'bg-gray-100 text-gray-500'
+          }`}
+        >
+          {isComplete ? <CheckCircle2 className="h-5 w-5" /> : step}
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center gap-2">
+            <h3 className="font-semibold text-gray-900">{title}</h3>
+            {isDisabled && (
+              <span className="text-xs px-2 py-0.5 bg-gray-100 text-gray-500 rounded flex items-center gap-1">
+                <Lock className="h-3 w-3" />
+                Complete previous step
+              </span>
+            )}
+            {isActive && (
+              <span className="text-xs px-2 py-0.5 bg-blue-100 text-blue-700 rounded">
+                Current Step
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-gray-500 mt-0.5">{description}</p>
+        </div>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+// Action Card Component
+interface ActionCardProps {
+  icon: React.ElementType
+  label: string
+  description: string
+  onClick: () => void
+  isComplete?: boolean
+  isActive?: boolean
+  isDisabled?: boolean
+  color?: 'blue' | 'purple' | 'green'
+  badge?: string
+  fullWidth?: boolean
+}
+
+function ActionCard({
+  icon: Icon,
+  label,
+  description,
+  onClick,
+  isComplete,
+  isActive,
+  isDisabled,
+  color = 'blue',
+  badge,
+  fullWidth,
+}: ActionCardProps) {
+  const colorClasses = {
+    blue: {
+      icon: 'text-blue-600',
+      hover: 'hover:border-blue-300 hover:bg-blue-50',
+      active: 'border-blue-400 bg-blue-50',
+    },
+    purple: {
+      icon: 'text-purple-600',
+      hover: 'hover:border-purple-300 hover:bg-purple-50',
+      active: 'border-purple-400 bg-purple-50',
+    },
+    green: {
+      icon: 'text-green-600',
+      hover: 'hover:border-green-300 hover:bg-green-50',
+      active: 'border-green-400 bg-green-50',
+    },
+  }
+
+  const colors = colorClasses[color]
+
+  if (isDisabled) {
+    return (
+      <div
+        className={`flex items-center gap-3 p-3 rounded-lg border border-gray-100 bg-gray-50 cursor-not-allowed ${
+          fullWidth ? 'col-span-full' : ''
+        }`}
+      >
+        <div className="p-2 bg-gray-100 rounded-lg">
+          <Icon className="h-5 w-5 text-gray-400" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-gray-400">{label}</span>
+            {badge && (
+              <span className="text-xs px-1.5 py-0.5 bg-gray-200 text-gray-500 rounded">
+                {badge}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-400 truncate">{description}</p>
+        </div>
+        <Lock className="h-4 w-4 text-gray-300" />
+      </div>
+    )
+  }
+
+  return (
+    <button
+      onClick={onClick}
+      className={`flex items-center gap-3 p-3 rounded-lg border transition-all text-left ${
+        fullWidth ? 'col-span-full' : ''
+      } ${
+        isActive
+          ? colors.active
+          : isComplete
+          ? 'border-green-200 bg-green-50/50'
+          : `border-gray-200 ${colors.hover}`
+      }`}
+    >
+      <div
+        className={`p-2 rounded-lg ${
+          isComplete ? 'bg-green-100' : isActive ? `bg-${color}-100` : 'bg-gray-100'
+        }`}
+      >
+        <Icon
+          className={`h-5 w-5 ${
+            isComplete ? 'text-green-600' : isActive ? colors.icon : colors.icon
+          }`}
+        />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium text-gray-900">{label}</span>
+          {badge && (
+            <span
+              className={`text-xs px-1.5 py-0.5 rounded ${
+                color === 'purple'
+                  ? 'bg-purple-100 text-purple-700'
+                  : 'bg-blue-100 text-blue-700'
+              }`}
+            >
+              {badge}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-gray-500 truncate">{description}</p>
+      </div>
+      {isComplete && <CheckCircle2 className="h-5 w-5 text-green-500 flex-shrink-0" />}
+    </button>
   )
 }

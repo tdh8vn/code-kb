@@ -1,0 +1,111 @@
+// P9-020: Enrichment Rule types
+
+export type RuleType = 'path' | 'node_type' | 'combined'
+export type ActionType = 'use_template' | 'skip'
+
+export interface EnrichmentRule {
+  id: string
+  project_id: string
+  rule_name: string
+  description: string | null
+  rule_type: RuleType
+  path_pattern: string | null
+  node_type: string | null
+  action_type: ActionType
+  template_id: string | null
+  template_name: string | null
+  priority: number
+  is_active: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface CreateEnrichmentRuleRequest {
+  rule_name: string
+  description?: string | null
+  rule_type?: RuleType
+  path_pattern?: string | null
+  node_type?: string | null
+  action_type?: ActionType
+  template_id?: string | null
+  priority?: number
+  is_active?: boolean
+}
+
+export interface UpdateEnrichmentRuleRequest {
+  rule_name?: string
+  description?: string | null
+  rule_type?: RuleType
+  path_pattern?: string | null
+  node_type?: string | null
+  action_type?: ActionType
+  template_id?: string | null
+  priority?: number
+  is_active?: boolean
+}
+
+export interface ListRulesQuery {
+  rule_type?: RuleType
+  is_active?: boolean
+  node_type?: string
+}
+
+export interface RuleMatchResult {
+  matched_rule: EnrichmentRule | null
+  template_id: string | null
+  should_skip: boolean
+}
+
+export interface MatchTestRequest {
+  file_path: string
+  node_type: string
+}
+
+// Helper functions
+export function getRuleTypeLabel(type: RuleType): string {
+  switch (type) {
+    case 'path':
+      return 'Path Pattern'
+    case 'node_type':
+      return 'Node Type'
+    case 'combined':
+      return 'Combined'
+    default:
+      return type
+  }
+}
+
+export function getActionTypeLabel(type: ActionType): string {
+  switch (type) {
+    case 'use_template':
+      return 'Use Template'
+    case 'skip':
+      return 'Skip Enrichment'
+    default:
+      return type
+  }
+}
+
+export function getRuleTypeColor(type: RuleType): string {
+  switch (type) {
+    case 'path':
+      return 'bg-blue-100 text-blue-800'
+    case 'node_type':
+      return 'bg-purple-100 text-purple-800'
+    case 'combined':
+      return 'bg-green-100 text-green-800'
+    default:
+      return 'bg-gray-100 text-gray-800'
+  }
+}
+
+export function getActionTypeColor(type: ActionType): string {
+  switch (type) {
+    case 'use_template':
+      return 'bg-emerald-100 text-emerald-800'
+    case 'skip':
+      return 'bg-orange-100 text-orange-800'
+    default:
+      return 'bg-gray-100 text-gray-800'
+  }
+}

@@ -7,6 +7,9 @@ pub mod refresh_token;
 pub mod feature;
 pub mod project_system_prompt;
 pub mod enrichment_template;
+pub mod agent_config;
+pub mod enrichment_rule;
+pub mod dynamic_node_type;
 
 pub use user::*;
 pub use project::*;
@@ -17,3 +20,6 @@ pub use refresh_token::*;
 pub use feature::*;
 pub use project_system_prompt::*;
 pub use enrichment_template::*;
+pub use agent_config::*;
+pub use enrichment_rule::*;
+pub use dynamic_node_type::*;

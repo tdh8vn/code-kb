@@ -8,6 +8,9 @@ pub mod websocket;
 pub mod features;
 pub mod system_prompts;
 pub mod enrichment_templates;
+pub mod agent_config;
+pub mod enrichment_rules;
+pub mod dynamic_node_types;
 
 pub use auth::*;
 pub use graph::*;

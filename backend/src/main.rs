@@ -22,6 +22,7 @@ use crate::services::{
     AuthService, ProjectService, StorageService,
     IndexingJobService, IndexingPubSubService, IndexingWorker,
     EnrichmentTemplateService, CustomEnrichmentService,
+    FeatureService, AgentConfigService, EnrichmentRuleService,
 };
 use crate::ai::{GeminiClient, LLMProvider};
 
@@ -97,6 +98,15 @@ async fn main() -> std::io::Result<()> {
     // Create EnrichmentTemplateService
     let enrichment_template_service = EnrichmentTemplateService::new(mysql_pool.clone());
 
+    // Create FeatureService
+    let feature_service = FeatureService::new(falkordb_client.clone());
+
+    // Create AgentConfigService
+    let agent_config_service = AgentConfigService::new(mysql_pool.clone());
+
+    // Create EnrichmentRuleService
+    let enrichment_rule_service = EnrichmentRuleService::new(mysql_pool.clone());
+
     // Create LLMProvider (GeminiClient) if API key is configured
     let llm_provider: Option<Arc<dyn LLMProvider>> = if !config.llm.orchestrator_api_key.is_empty() {
         log::info!("🤖 Initializing LLM provider (Gemini)...");
@@ -168,6 +178,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(indexing_pubsub_service.clone()))
             .app_data(web::Data::new(falkordb_client.clone()))
             .app_data(web::Data::new(enrichment_template_service.clone()))
+            .app_data(web::Data::new(feature_service.clone()))
+            .app_data(web::Data::new(agent_config_service.clone()))
+            .app_data(web::Data::new(enrichment_rule_service.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             // API routes
@@ -183,8 +196,14 @@ async fn main() -> std::io::Result<()> {
                             .configure(api::auth::configure_auth_protected)
                             // Project routes
                             .configure(api::projects::configure_projects)
+                            // Feature routes
+                            .configure(api::features::configure)
+                            // Agent config routes
+                            .configure(api::agent_config::configure)
                             // Enrichment template routes
                             .configure(api::enrichment_templates::configure)
+                            // Enrichment rules routes
+                            .configure(api::enrichment_rules::configure)
                     )
             )
             // WebSocket routes (outside /api scope)

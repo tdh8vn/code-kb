@@ -64,6 +64,32 @@ impl FeatureService {
             // In a real implementation, we'd parse the result
         }
 
+        // Calculate depth based on parent
+        let depth = if let Some(ref parent_code) = request.parent_code {
+            // Validate parent exists and get its depth
+            let parent_query = format!(
+                "MATCH (f:{} {{code: '{}', tenant_id: '{}'}}) RETURN f.depth as depth",
+                NodeType::Feature.as_str(),
+                escape_cypher_string(parent_code),
+                escape_cypher_string(project_id)
+            );
+            let parent_result = self.falkordb_client
+                .query_with_stats(&graph_name, &parent_query)
+                .map_err(|e| AppError::InternalError(format!("Failed to check parent feature: {}", e)))?;
+
+            // Parse parent depth (skip header row)
+            let parent_depth: i32 = parent_result.data
+                .iter()
+                .skip(1)
+                .next()
+                .and_then(|row| row.first())
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| AppError::NotFound(format!("Parent feature {} not found", parent_code)))?;
+            parent_depth + 1
+        } else {
+            0 // Root feature
+        };
+
         // Create feature node
         let package_patterns_json = serde_json::to_string(&request.package_patterns)
             .unwrap_or_else(|_| "[]".to_string());
@@ -81,6 +107,8 @@ impl FeatureService {
                 package_patterns: '{}',
                 keywords: '{}',
                 display_order: 0,
+                parent_code: {},
+                depth: {},
                 created_at: {},
                 modified_at: {}
             }}) RETURN f"#,
@@ -95,6 +123,10 @@ impl FeatureService {
                 .unwrap_or_else(|| "null".to_string()),
             escape_cypher_string(&package_patterns_json),
             escape_cypher_string(&keywords_json),
+            request.parent_code.as_ref()
+                .map(|p| format!("'{}'", escape_cypher_string(p)))
+                .unwrap_or_else(|| "null".to_string()),
+            depth,
             now,
             now
         );
@@ -126,12 +158,15 @@ impl FeatureService {
             package_patterns: request.package_patterns,
             keywords: request.keywords,
             display_order: 0,
+            parent_code: request.parent_code,
+            depth,
+            children: vec![],
             created_at: now,
             modified_at: now,
         })
     }
 
-    /// List all features for a project
+    /// List all features for a project (with hierarchy)
     pub async fn list_features(
         &self,
         project_id: &str,
@@ -143,9 +178,9 @@ impl FeatureService {
             RETURN f.code as code, f.name as name, f.description as description,
                    f.criticality as criticality, f.owner_team as owner_team,
                    f.package_patterns as package_patterns, f.keywords as keywords,
-                   f.display_order as display_order, f.created_at as created_at,
-                   f.modified_at as modified_at
-            ORDER BY f.display_order, f.name"#,
+                   f.display_order as display_order, f.parent_code as parent_code,
+                   f.depth as depth, f.created_at as created_at, f.modified_at as modified_at
+            ORDER BY f.depth, f.display_order, f.name"#,
             NodeType::Feature.as_str(),
             escape_cypher_string(project_id)
         );
@@ -160,7 +195,7 @@ impl FeatureService {
         Ok(FeatureListResponse { features, total })
     }
 
-    /// Get a feature by code
+    /// Get a feature by code (includes children)
     pub async fn get_feature(
         &self,
         project_id: &str,
@@ -168,13 +203,14 @@ impl FeatureService {
     ) -> Result<FeatureResponse, AppError> {
         let graph_name = get_graph_name(project_id);
 
+        // Get the feature
         let query = format!(
             r#"MATCH (f:{} {{code: '{}', tenant_id: '{}'}})
             RETURN f.code as code, f.name as name, f.description as description,
                    f.criticality as criticality, f.owner_team as owner_team,
                    f.package_patterns as package_patterns, f.keywords as keywords,
-                   f.display_order as display_order, f.created_at as created_at,
-                   f.modified_at as modified_at"#,
+                   f.display_order as display_order, f.parent_code as parent_code,
+                   f.depth as depth, f.created_at as created_at, f.modified_at as modified_at"#,
             NodeType::Feature.as_str(),
             escape_cypher_string(feature_code),
             escape_cypher_string(project_id)
@@ -184,10 +220,29 @@ impl FeatureService {
             .query_with_stats(&graph_name, &query)
             .map_err(|e| AppError::InternalError(format!("Failed to get feature: {}", e)))?;
 
-        parse_feature_list(&result.data)
+        let mut feature = parse_feature_list(&result.data)
             .into_iter()
             .next()
-            .ok_or_else(|| AppError::NotFound(format!("Feature {} not found", feature_code)))
+            .ok_or_else(|| AppError::NotFound(format!("Feature {} not found", feature_code)))?;
+
+        // Get children
+        let children_query = format!(
+            r#"MATCH (f:{} {{parent_code: '{}', tenant_id: '{}'}})
+            RETURN f.code as code ORDER BY f.display_order, f.name"#,
+            NodeType::Feature.as_str(),
+            escape_cypher_string(feature_code),
+            escape_cypher_string(project_id)
+        );
+
+        if let Ok(children_result) = self.falkordb_client.query_with_stats(&graph_name, &children_query) {
+            feature.children = children_result.data
+                .iter()
+                .skip(1) // Skip header
+                .filter_map(|row| row.first().cloned())
+                .collect();
+        }
+
+        Ok(feature)
     }
 
     /// Update a feature
@@ -545,11 +600,12 @@ fn parse_cross_feature_deps(data: &[Vec<String>]) -> Vec<CrossFeatureDependency>
 /// Parse feature list from query result
 fn parse_feature_list(data: &[Vec<String>]) -> Vec<FeatureResponse> {
     // Expected columns: code, name, description, criticality, owner_team,
-    //                  package_patterns, keywords, display_order, created_at, modified_at
-    data.iter()
+    //                  package_patterns, keywords, display_order, parent_code, depth,
+    //                  created_at, modified_at
+    let mut features: Vec<FeatureResponse> = data.iter()
         .skip(1) // Skip header
         .filter_map(|row| {
-            if row.len() < 10 {
+            if row.len() < 12 {
                 return None;
             }
 
@@ -570,11 +626,28 @@ fn parse_feature_list(data: &[Vec<String>]) -> Vec<FeatureResponse> {
                 package_patterns,
                 keywords,
                 display_order: row.get(7)?.parse().unwrap_or(0),
-                created_at: row.get(8)?.parse().unwrap_or(0),
-                modified_at: row.get(9)?.parse().unwrap_or(0),
+                parent_code: row.get(8).filter(|s| *s != "null" && !s.is_empty()).cloned(),
+                depth: row.get(9)?.parse().unwrap_or(0),
+                children: vec![], // Will be populated separately if needed
+                created_at: row.get(10)?.parse().unwrap_or(0),
+                modified_at: row.get(11)?.parse().unwrap_or(0),
             })
         })
-        .collect()
+        .collect();
+
+    // Build children lists from parent_code relationships
+    let codes_with_parents: Vec<(String, String)> = features
+        .iter()
+        .filter_map(|f| f.parent_code.as_ref().map(|p| (f.code.clone(), p.clone())))
+        .collect();
+
+    for (child_code, parent_code) in codes_with_parents {
+        if let Some(parent) = features.iter_mut().find(|f| f.code == parent_code) {
+            parent.children.push(child_code);
+        }
+    }
+
+    features
 }
 
 /// Validate feature code format
@@ -694,8 +767,8 @@ mod tests {
             vec![
                 "code".to_string(), "name".to_string(), "description".to_string(),
                 "criticality".to_string(), "owner_team".to_string(), "package_patterns".to_string(),
-                "keywords".to_string(), "display_order".to_string(), "created_at".to_string(),
-                "modified_at".to_string(),
+                "keywords".to_string(), "display_order".to_string(), "parent_code".to_string(),
+                "depth".to_string(), "created_at".to_string(), "modified_at".to_string(),
             ],
             vec![
                 "USER_AUTH".to_string(), "User Authentication".to_string(),
@@ -703,7 +776,8 @@ mod tests {
                 "critical".to_string(), "auth-team".to_string(),
                 r#"["com.example.auth.*"]"#.to_string(),
                 r#"["login", "oauth"]"#.to_string(),
-                "0".to_string(), "1700000000".to_string(), "1700000100".to_string(),
+                "0".to_string(), "null".to_string(), "0".to_string(),
+                "1700000000".to_string(), "1700000100".to_string(),
             ],
         ];
 
@@ -718,5 +792,47 @@ mod tests {
         assert_eq!(feature.package_patterns, vec!["com.example.auth.*"]);
         assert_eq!(feature.keywords, vec!["login", "oauth"]);
         assert_eq!(feature.display_order, 0);
+        assert_eq!(feature.parent_code, None);
+        assert_eq!(feature.depth, 0);
+    }
+
+    #[test]
+    fn test_parse_feature_list_with_hierarchy() {
+        let data = vec![
+            vec![
+                "code".to_string(), "name".to_string(), "description".to_string(),
+                "criticality".to_string(), "owner_team".to_string(), "package_patterns".to_string(),
+                "keywords".to_string(), "display_order".to_string(), "parent_code".to_string(),
+                "depth".to_string(), "created_at".to_string(), "modified_at".to_string(),
+            ],
+            // Root feature
+            vec![
+                "AUTH".to_string(), "Authentication".to_string(),
+                "All auth features".to_string(), "critical".to_string(), "null".to_string(),
+                "[]".to_string(), "[]".to_string(), "0".to_string(), "null".to_string(),
+                "0".to_string(), "1700000000".to_string(), "1700000100".to_string(),
+            ],
+            // Child feature
+            vec![
+                "AUTH_LOGIN".to_string(), "Login".to_string(),
+                "User login".to_string(), "high".to_string(), "null".to_string(),
+                "[]".to_string(), "[]".to_string(), "0".to_string(), "AUTH".to_string(),
+                "1".to_string(), "1700000000".to_string(), "1700000100".to_string(),
+            ],
+        ];
+
+        let features = parse_feature_list(&data);
+        assert_eq!(features.len(), 2);
+
+        // Check root feature has child
+        let root = features.iter().find(|f| f.code == "AUTH").unwrap();
+        assert_eq!(root.parent_code, None);
+        assert_eq!(root.depth, 0);
+        assert!(root.children.contains(&"AUTH_LOGIN".to_string()));
+
+        // Check child has parent
+        let child = features.iter().find(|f| f.code == "AUTH_LOGIN").unwrap();
+        assert_eq!(child.parent_code, Some("AUTH".to_string()));
+        assert_eq!(child.depth, 1);
     }
 }

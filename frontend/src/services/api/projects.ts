@@ -4,6 +4,7 @@ import type {
   ProjectConfig,
   IndexingJob,
   CostEstimate,
+  IndexPlan,
   CreateProjectRequest,
   UpdateProjectRequest,
   UpdateProjectConfigRequest,
@@ -109,5 +110,11 @@ export const projectsApi = {
       params: { path },
     })
     return response.data.files
+  },
+
+  // Get index plan (file tree with processor assignments)
+  getIndexPlan: async (id: string): Promise<IndexPlan> => {
+    const response = await apiClient.get<IndexPlan>(`/projects/${id}/index-plan`)
+    return response.data
   },
 }

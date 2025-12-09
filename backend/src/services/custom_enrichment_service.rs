@@ -1,4 +1,4 @@
-//! Custom Enrichment Service (P5-034, P5-035)
+//! Custom Enrichment Service (P5-034, P5-035, P9-018)
 //!
 //! This module provides custom template-based enrichment that stores
 //! enrichment data directly to FalkorDB nodes.
@@ -8,6 +8,7 @@
 //! - Stores custom_enrichment_data (JSON) on nodes
 //! - Generates custom_enrichment_text for embedding (P5-035)
 //! - Validates LLM output against template schema
+//! - Rule-based template selection (P9-018)
 
 use std::sync::Arc;
 use chrono::Utc;
@@ -19,7 +20,7 @@ use crate::db::falkordb::FalkorDBClient;
 use crate::db::graph_schema::{get_graph_name, CustomEnrichmentProperties, NodeType};
 use crate::error::AppError;
 use crate::models::{EnrichmentEntityType, EnrichmentTemplateResponse};
-use crate::services::{EnrichmentTemplateService, LLMOutputValidator};
+use crate::services::{EnrichmentTemplateService, LLMOutputValidator, EnrichmentRuleService};
 use crate::ai::{LLMProvider, LLMConfig, generate_json};
 
 // ============================================================================
@@ -95,6 +96,7 @@ pub struct CustomEnrichmentService {
     falkordb_client: FalkorDBClient,
     llm_provider: Arc<dyn LLMProvider>,
     template_service: EnrichmentTemplateService,
+    rule_service: EnrichmentRuleService,
     output_validator: LLMOutputValidator,
 }
 
@@ -106,6 +108,7 @@ impl CustomEnrichmentService {
         llm_provider: Arc<dyn LLMProvider>,
     ) -> Self {
         let template_service = EnrichmentTemplateService::new(db_pool.clone());
+        let rule_service = EnrichmentRuleService::new(db_pool.clone());
         let output_validator = LLMOutputValidator::new();
 
         Self {
@@ -113,11 +116,18 @@ impl CustomEnrichmentService {
             falkordb_client,
             llm_provider,
             template_service,
+            rule_service,
             output_validator,
         }
     }
 
     /// Enrich an entity using custom template
+    ///
+    /// Template selection order (P9-018):
+    /// 1. Match enrichment rules by file path and node type (highest priority first)
+    /// 2. If rule matches with should_skip=true, return skipped result
+    /// 3. If rule matches with template_id, use that template
+    /// 4. Otherwise, use default template for entity type
     pub async fn enrich_entity(
         &self,
         project_id: &str,
@@ -125,10 +135,51 @@ impl CustomEnrichmentService {
     ) -> Result<CustomEnrichmentResult, AppError> {
         let start = std::time::Instant::now();
 
-        // Get active template for entity type
-        let template = self.template_service
-            .get_active_template(project_id, input.entity_type.clone())
+        // Convert entity type to node type string for rule matching
+        let node_type_str = input.entity_type.to_string();
+
+        // Check enrichment rules first (P9-018)
+        let rule_result = self.rule_service
+            .match_rules(project_id, &input.file_path, &node_type_str)
             .await?;
+
+        // If rule says to skip, return skipped result
+        if rule_result.should_skip {
+            log::info!(
+                "Skipping enrichment for {} due to rule: {}",
+                input.qualified_name,
+                rule_result.matched_rule.map(|r| r.rule_name).unwrap_or_default()
+            );
+            return Ok(CustomEnrichmentResult {
+                qualified_name: input.qualified_name,
+                entity_type: input.entity_type.to_string(),
+                template_id: String::new(),
+                template_version: String::new(),
+                enrichment_data: Value::Null,
+                enrichment_text: String::new(),
+                validation_passed: true,
+                validation_errors: vec!["Skipped by enrichment rule".to_string()],
+                processing_time_ms: start.elapsed().as_millis() as u64,
+            });
+        }
+
+        // Get template - either from rule or default
+        let template = if let Some(ref template_id) = rule_result.template_id {
+            // Use template from matching rule
+            log::debug!(
+                "Using template {} from rule for {}",
+                template_id,
+                input.qualified_name
+            );
+            self.template_service
+                .get_template_by_id(project_id, template_id)
+                .await?
+        } else {
+            // Fall back to default template for entity type
+            self.template_service
+                .get_active_template(project_id, input.entity_type.clone())
+                .await?
+        };
 
         // Build the entity context for prompt rendering
         let entity_context = serde_json::json!({

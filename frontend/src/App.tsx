@@ -17,6 +17,7 @@ const EnrichmentTemplatesPage = lazy(() => import('./pages/project/enrichment-te
 const FeaturesPage = lazy(() => import('./pages/project/features/FeaturesPage').then(m => ({ default: m.FeaturesPage })))
 const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/SystemPromptPage').then(m => ({ default: m.SystemPromptPage })))
 const ProjectConfigPage = lazy(() => import('./pages/project/config/ProjectConfigPage').then(m => ({ default: m.ProjectConfigPage })))
+const IndexPlanPage = lazy(() => import('./pages/project/IndexPlanPage').then(m => ({ default: m.IndexPlanPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -90,6 +91,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <ProjectUploadPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/index-plan"
+                element={
+                  <ProtectedRoute>
+                    <IndexPlanPage />
                   </ProtectedRoute>
                 }
               />

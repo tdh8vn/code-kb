@@ -8,8 +8,9 @@ import {
   useCostEstimate,
 } from '@/hooks/useProjects'
 import { IndexingProgress, ActivityLog, CostEstimate, type LogEntry } from '@/components/indexing'
+import { FeatureMappingDialog } from '@/components/features'
 import { Skeleton } from '@/components/ui'
-import { ArrowLeft, AlertCircle, Settings, Sparkles, Search } from 'lucide-react'
+import { ArrowLeft, AlertCircle, Settings, Sparkles, Search, Layers } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 export function IndexingProgressPage() {
@@ -27,6 +28,7 @@ export function IndexingProgressPage() {
   const [enableEnrichment, setEnableEnrichment] = useState(true)
   const [enableEmbedding, setEnableEmbedding] = useState(true)
   const [showOptions, setShowOptions] = useState(false)
+  const [showFeatureDialog, setShowFeatureDialog] = useState(false)
 
   // Mock activity logs (in real app, these would come from WebSocket)
   const [logs, setLogs] = useState<LogEntry[]>([])
@@ -192,6 +194,35 @@ export function IndexingProgressPage() {
                     </div>
                   </label>
 
+                  {/* Business Feature Mapping (for enrichment) */}
+                  {enableEnrichment && (
+                    <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+                      <div className="flex items-start gap-3">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2">
+                            <Layers className="h-4 w-4 text-purple-500" />
+                            <span className="font-medium text-gray-900 dark:text-gray-100">
+                              Business Feature Mapping
+                            </span>
+                            <span className="text-xs px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 rounded">
+                              Recommended
+                            </span>
+                          </div>
+                          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                            Define business features (e.g., "Payment", "Auth") to help LLM understand
+                            code context during enrichment.
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => setShowFeatureDialog(true)}
+                          className="px-3 py-1.5 text-sm font-medium text-purple-600 dark:text-purple-400 border border-purple-300 dark:border-purple-700 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-900/20 transition-colors"
+                        >
+                          Configure
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Info Note */}
                   <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3 text-sm text-blue-700 dark:text-blue-300">
                     <strong>Note:</strong> Both options can be enabled later by re-indexing.
@@ -232,6 +263,15 @@ export function IndexingProgressPage() {
           </div>
         )}
       </div>
+
+      {/* Feature Mapping Dialog */}
+      {id && (
+        <FeatureMappingDialog
+          projectId={id}
+          open={showFeatureDialog}
+          onOpenChange={setShowFeatureDialog}
+        />
+      )}
     </Layout>
   )
 }

@@ -12,6 +12,12 @@ export interface Feature {
   package_patterns: string[]
   keywords: string[]
   display_order: number
+  /** Parent feature code for hierarchical structure (null for root features) */
+  parent_code?: string | null
+  /** Depth in hierarchy (0 for root features) */
+  depth: number
+  /** Child feature codes */
+  children: string[]
   created_at: number
   modified_at: number
 }
@@ -24,6 +30,8 @@ export interface CreateFeatureRequest {
   owner_team?: string
   package_patterns?: string[]
   keywords?: string[]
+  /** Parent feature code for hierarchical structure (null for root features) */
+  parent_code?: string | null
 }
 
 export interface UpdateFeatureRequest {
@@ -34,6 +42,8 @@ export interface UpdateFeatureRequest {
   package_patterns?: string[]
   keywords?: string[]
   display_order?: number
+  /** Parent feature code (null to make root, string to set parent) */
+  parent_code?: string | null
 }
 
 export interface FeatureAssignment {
@@ -96,6 +106,40 @@ export interface UnassignedEntity {
   entity_type: string
   name: string
   file_path?: string
+}
+
+// P9-008: Bulk import types
+export interface BulkImportFeaturesRequest {
+  /** Raw text with features in indented format */
+  text: string
+  /** Number of spaces per indent level (default: 2) */
+  indent_size?: number
+  /** Whether to clear existing features first */
+  clear_existing?: boolean
+}
+
+export interface ParseErrorInfo {
+  line: number
+  message: string
+  content: string
+}
+
+export interface CreateErrorInfo {
+  feature_code: string
+  message: string
+}
+
+export interface BulkImportFeaturesResponse {
+  /** Number of features successfully created */
+  created_count: number
+  /** Number of features that failed to create */
+  failed_count: number
+  /** Parse errors (if any) */
+  parse_errors: ParseErrorInfo[]
+  /** Creation errors (if any) */
+  create_errors: CreateErrorInfo[]
+  /** Successfully created feature codes */
+  created_features: string[]
 }
 
 // Helper functions

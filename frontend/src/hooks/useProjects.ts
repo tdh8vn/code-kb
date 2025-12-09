@@ -19,6 +19,7 @@ export const projectKeys = {
   indexing: (id: string) => [...projectKeys.detail(id), 'indexing'] as const,
   estimate: (id: string) => [...projectKeys.detail(id), 'estimate'] as const,
   files: (id: string, path?: string) => [...projectKeys.detail(id), 'files', path] as const,
+  indexPlan: (id: string) => [...projectKeys.detail(id), 'index-plan'] as const,
 }
 
 // Get all projects
@@ -80,6 +81,16 @@ export function useProjectFiles(id: string, path?: string) {
     queryKey: projectKeys.files(id, path),
     queryFn: () => projectsApi.listFiles(id, path),
     enabled: !!id,
+  })
+}
+
+// Get index plan (file tree with processor assignments)
+export function useIndexPlan(id: string, enabled = true) {
+  return useQuery({
+    queryKey: projectKeys.indexPlan(id),
+    queryFn: () => projectsApi.getIndexPlan(id),
+    enabled: !!id && enabled,
+    staleTime: 10 * 60 * 1000, // 10 minutes - plan doesn't change often
   })
 }
 

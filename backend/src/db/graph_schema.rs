@@ -33,6 +33,10 @@ pub enum NodeType {
 
     // Business Context Nodes
     Feature,
+
+    // Dynamic Nodes (P9-025)
+    // User-defined node types for non-indexed files (HTML, JSP, config, etc.)
+    DynamicNode,
 }
 
 impl NodeType {
@@ -54,7 +58,13 @@ impl NodeType {
             NodeType::ModuleImplementation => "ModuleImplementation",
             NodeType::ExternalPackage => "ExternalPackage",
             NodeType::Feature => "Feature",
+            NodeType::DynamicNode => "DynamicNode",
         }
+    }
+
+    /// Check if this is a dynamic node type (P9-025)
+    pub fn is_dynamic(&self) -> bool {
+        matches!(self, NodeType::DynamicNode)
     }
 
     pub fn is_code_entity(&self) -> bool {
@@ -120,6 +130,10 @@ pub enum RelationshipType {
     // Business Context (Feature clustering)
     BelongsToFeature, // Class/Method/Module -> Feature
     HasFeature,       // Project -> Feature
+
+    // Dynamic Node Relationships (P9-025)
+    References,       // DynamicNode -> Class/Function (from edge rules)
+    DefinedIn,        // DynamicNode -> File (source file)
 }
 
 impl RelationshipType {
@@ -142,7 +156,14 @@ impl RelationshipType {
             RelationshipType::DependsOn => "DEPENDS_ON",
             RelationshipType::BelongsToFeature => "BELONGS_TO_FEATURE",
             RelationshipType::HasFeature => "HAS_FEATURE",
+            RelationshipType::References => "REFERENCES",
+            RelationshipType::DefinedIn => "DEFINED_IN",
         }
+    }
+
+    /// Check if this relationship type is for dynamic nodes
+    pub fn is_dynamic_node_relationship(&self) -> bool {
+        matches!(self, RelationshipType::References | RelationshipType::DefinedIn)
     }
 }
 
@@ -323,6 +344,7 @@ impl Default for FeatureCriticality {
 ///
 /// Represents a business feature/module for clustering code entities.
 /// Each project can define its own set of features to organize code by business functionality.
+/// Supports hierarchical structure with parent_code and depth fields (P9-006).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeatureProperties {
     /// UUID of tenant (for multi-tenancy)
@@ -343,10 +365,80 @@ pub struct FeatureProperties {
     pub keywords: Option<Vec<String>>,
     /// Display order in UI
     pub display_order: Option<i32>,
+    /// Parent feature code for hierarchical structure (None for root features)
+    pub parent_code: Option<String>,
+    /// Depth in hierarchy (0 for root features, 1 for children, etc.)
+    pub depth: i32,
     /// Unix timestamp when created
     pub created_at: i64,
     /// Last modification time
     pub modified_at: i64,
+}
+
+// ============================================================================
+// DYNAMIC NODE PROPERTIES (P9-025)
+// ============================================================================
+
+/// Properties for dynamic nodes created from non-indexed files
+/// (e.g., HTML, JSP, config files processed via LLM extraction)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicNodeProperties {
+    /// UUID of tenant (for multi-tenancy)
+    pub tenant_id: String,
+    /// Qualified name for the node (unique within tenant)
+    pub qualified_name: String,
+    /// Display name
+    pub name: String,
+    /// The dynamic node type (e.g., "View", "Template", "Page", "Config")
+    pub dynamic_type: String,
+    /// Source file path
+    pub file_path: String,
+    /// ID of the DynamicNodeType rule that created this node
+    pub rule_id: String,
+    /// LLM-extracted data stored as JSON blob
+    pub extracted_data: String,
+    /// Unix timestamp when created
+    pub indexed_at: i64,
+    /// Last modification time
+    pub modified_at: i64,
+}
+
+impl DynamicNodeProperties {
+    /// Create qualified name for a dynamic node based on file path
+    pub fn create_qualified_name(file_path: &str, dynamic_type: &str) -> String {
+        // Convert file path to qualified name:
+        // "views/home.jsp" -> "views.home"
+        let without_ext = file_path
+            .rsplit_once('.')
+            .map(|(name, _)| name)
+            .unwrap_or(file_path);
+
+        let normalized = without_ext
+            .replace(['/', '\\'], ".")
+            .trim_start_matches('.')
+            .to_string();
+
+        format!("{}:{}", dynamic_type, normalized)
+    }
+
+    /// Get a field value from extracted_data
+    pub fn get_field(&self, field_name: &str) -> Option<serde_json::Value> {
+        serde_json::from_str::<serde_json::Value>(&self.extracted_data)
+            .ok()
+            .and_then(|v| v.get(field_name).cloned())
+    }
+
+    /// Get a string array field from extracted_data
+    pub fn get_string_array_field(&self, field_name: &str) -> Vec<String> {
+        self.get_field(field_name)
+            .and_then(|v| v.as_array().cloned())
+            .map(|arr| {
+                arr.into_iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 // ============================================================================
@@ -427,6 +519,28 @@ pub struct BelongsToFeatureProperties {
 pub struct HasFeatureProperties {
     /// Display order in UI
     pub display_order: Option<i32>,
+}
+
+/// REFERENCES relationship properties (P9-025)
+/// Used for dynamic node edges created from edge rules
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReferencesProperties {
+    /// Source field from extracted_data that created this reference
+    pub source_field: String,
+    /// ID of the edge rule that created this relationship
+    pub edge_rule_index: Option<i32>,
+    /// Match strategy used (qualified_name, simple_name, file_path, regex)
+    pub match_strategy: String,
+    /// Unix timestamp when created
+    pub created_at: i64,
+}
+
+/// DEFINED_IN relationship properties (P9-025)
+/// Links dynamic node to its source file
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DefinedInProperties {
+    /// Unix timestamp when created
+    pub created_at: i64,
 }
 
 // ============================================================================
@@ -558,5 +672,80 @@ mod tests {
         assert_eq!(props.enrichment_template_id, Some("template_123".to_string()));
         assert_eq!(props.enrichment_template_version, Some("1.0.0".to_string()));
         assert!(props.custom_enriched_at.is_some());
+    }
+
+    // P9-025: DynamicNode tests
+
+    #[test]
+    fn test_dynamic_node_type() {
+        assert_eq!(NodeType::DynamicNode.as_str(), "DynamicNode");
+        assert!(NodeType::DynamicNode.is_dynamic());
+        assert!(!NodeType::Function.is_dynamic());
+    }
+
+    #[test]
+    fn test_dynamic_node_qualified_name() {
+        // Test simple path
+        assert_eq!(
+            DynamicNodeProperties::create_qualified_name("home.jsp", "View"),
+            "View:home"
+        );
+
+        // Test path with directory
+        assert_eq!(
+            DynamicNodeProperties::create_qualified_name("views/home.jsp", "View"),
+            "View:views.home"
+        );
+
+        // Test deeply nested path
+        assert_eq!(
+            DynamicNodeProperties::create_qualified_name("web/WEB-INF/views/admin/dashboard.jsp", "View"),
+            "View:web.WEB-INF.views.admin.dashboard"
+        );
+
+        // Test Windows path
+        assert_eq!(
+            DynamicNodeProperties::create_qualified_name("views\\home.jsp", "View"),
+            "View:views.home"
+        );
+    }
+
+    #[test]
+    fn test_dynamic_node_get_field() {
+        let props = DynamicNodeProperties {
+            tenant_id: "t1".to_string(),
+            qualified_name: "View:home".to_string(),
+            name: "home".to_string(),
+            dynamic_type: "View".to_string(),
+            file_path: "home.jsp".to_string(),
+            rule_id: "rule-1".to_string(),
+            extracted_data: r#"{"title": "Home Page", "imports": ["com.User", "com.Order"]}"#.to_string(),
+            indexed_at: 1700000000,
+            modified_at: 1700000000,
+        };
+
+        // Test get_field
+        let title = props.get_field("title");
+        assert!(title.is_some());
+        assert_eq!(title.unwrap().as_str(), Some("Home Page"));
+
+        // Test get_string_array_field
+        let imports = props.get_string_array_field("imports");
+        assert_eq!(imports.len(), 2);
+        assert!(imports.contains(&"com.User".to_string()));
+        assert!(imports.contains(&"com.Order".to_string()));
+
+        // Test non-existent field
+        assert!(props.get_field("nonexistent").is_none());
+        assert!(props.get_string_array_field("nonexistent").is_empty());
+    }
+
+    #[test]
+    fn test_references_relationship() {
+        assert_eq!(RelationshipType::References.as_str(), "REFERENCES");
+        assert_eq!(RelationshipType::DefinedIn.as_str(), "DEFINED_IN");
+        assert!(RelationshipType::References.is_dynamic_node_relationship());
+        assert!(RelationshipType::DefinedIn.is_dynamic_node_relationship());
+        assert!(!RelationshipType::Calls.is_dynamic_node_relationship());
     }
 }

@@ -26,6 +26,8 @@ pub struct CreateFeatureRequest {
     /// Keywords for LLM-based assignment
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// Parent feature code for hierarchical structure (None for root features)
+    pub parent_code: Option<String>,
 }
 
 /// Request to update a feature
@@ -45,6 +47,8 @@ pub struct UpdateFeatureRequest {
     pub keywords: Option<Vec<String>>,
     /// Display order
     pub display_order: Option<i32>,
+    /// Parent feature code (None to make root, Some to set parent)
+    pub parent_code: Option<String>,
 }
 
 /// Feature response (API response format)
@@ -66,6 +70,13 @@ pub struct FeatureResponse {
     pub keywords: Vec<String>,
     /// Display order
     pub display_order: i32,
+    /// Parent feature code (None for root features)
+    pub parent_code: Option<String>,
+    /// Depth in hierarchy (0 for root features)
+    pub depth: i32,
+    /// Child feature codes
+    #[serde(default)]
+    pub children: Vec<String>,
     /// Creation timestamp
     pub created_at: i64,
     /// Last modification timestamp

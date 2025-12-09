@@ -1,4 +1,4 @@
-// P7-029: Features API service
+// P7-029, P9-008: Features API service
 import { apiClient } from '@/lib/api'
 import type {
   Feature,
@@ -9,6 +9,8 @@ import type {
   AssignFeatureRequest,
   FeatureClusteringReport,
   UnassignedEntity,
+  BulkImportFeaturesRequest,
+  BulkImportFeaturesResponse,
 } from '@/types/feature'
 
 interface ApiResponse<T> {
@@ -87,11 +89,27 @@ export const featuresApi = {
   },
 
   // Get clustering analysis report
+  // Returns empty report if endpoint is not available (404)
   async getClusteringReport(projectId: string): Promise<FeatureClusteringReport> {
-    const response = await apiClient.get<FeatureClusteringReport>(
-      `/projects/${projectId}/features/analysis`
-    )
-    return response.data
+    try {
+      const response = await apiClient.get<FeatureClusteringReport>(
+        `/projects/${projectId}/features/analysis`
+      )
+      return response.data
+    } catch (error: any) {
+      // Handle 404 gracefully - endpoint not implemented yet
+      if (error?.response?.status === 404) {
+        return {
+          project_id: projectId,
+          total_entities: 0,
+          assigned_entities: 0,
+          unassigned_entities: 0,
+          features: [],
+          cross_feature_dependencies: [],
+        }
+      }
+      throw error
+    }
   },
 
   // Get unassigned entities
@@ -106,6 +124,18 @@ export const featuresApi = {
 
     const response = await apiClient.get<{ entities: UnassignedEntity[]; count: number }>(
       `/projects/${projectId}/features/unassigned?${params.toString()}`
+    )
+    return response.data
+  },
+
+  // P9-008: Bulk import features from indented text format
+  async bulkImport(
+    projectId: string,
+    data: BulkImportFeaturesRequest
+  ): Promise<BulkImportFeaturesResponse> {
+    const response = await apiClient.post<BulkImportFeaturesResponse>(
+      `/projects/${projectId}/features/bulk-import`,
+      data
     )
     return response.data
   },

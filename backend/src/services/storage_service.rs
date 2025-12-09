@@ -566,6 +566,39 @@ impl StorageService {
         source_path.exists() && source_path.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false)
     }
 
+    /// Read a source file's content (P9-026)
+    ///
+    /// # Arguments
+    /// * `project_id` - Project ID
+    /// * `file_path` - Relative path within source directory
+    ///
+    /// # Returns
+    /// File content as string
+    pub fn read_source_file(&self, project_id: &str, file_path: &str) -> Result<String, AppError> {
+        let source_path = self.source_path(project_id);
+        let full_path = source_path.join(file_path);
+
+        // Security check: ensure path is within source directory
+        let canonical = full_path.canonicalize().map_err(|e| {
+            AppError::FileError(format!("Failed to resolve file path {}: {}", file_path, e))
+        })?;
+
+        let source_canonical = source_path.canonicalize().map_err(|e| {
+            AppError::FileError(format!("Failed to resolve source path: {}", e))
+        })?;
+
+        if !canonical.starts_with(&source_canonical) {
+            return Err(AppError::FileError(format!(
+                "File path {} is outside project source directory",
+                file_path
+            )));
+        }
+
+        std::fs::read_to_string(&canonical).map_err(|e| {
+            AppError::FileError(format!("Failed to read file {}: {}", file_path, e))
+        })
+    }
+
     // =========================================================================
     // Git Clone Operations (P3-007)
     // =========================================================================
