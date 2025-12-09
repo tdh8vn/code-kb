@@ -8,7 +8,6 @@ import {
   FileText,
   Eye,
   EyeOff,
-  Info,
 } from 'lucide-react'
 import type { FileTreeNode, IndexPlan, IndexPlanStats } from '@/types/project'
 import { Button } from '@/components/ui'
@@ -242,90 +241,56 @@ function StatsCard({ stats }: StatsCardProps) {
   }, [stats.by_language])
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200 p-4">
-      <h3 className="text-sm font-medium text-gray-900 mb-3 flex items-center gap-2">
-        <Info className="h-4 w-4" />
-        Index Plan Summary
-      </h3>
-
-      {/* Overview stats */}
-      <div className="grid grid-cols-3 gap-4 mb-4">
-        <div className="text-center">
-          <div className="text-2xl font-bold text-gray-900">{stats.total_files}</div>
-          <div className="text-xs text-gray-500">Total Files</div>
+    <div className="bg-white rounded-lg border border-gray-200 px-3 py-2">
+      {/* Compact stats row */}
+      <div className="flex items-center justify-between text-xs">
+        <div className="flex items-center gap-3">
+          <span className="text-gray-500">
+            <span className="font-semibold text-gray-900">{stats.total_files}</span> files
+          </span>
+          <span className="text-gray-300">|</span>
+          <span className="text-green-600">
+            <span className="font-semibold">{withProcessor}</span> with parser
+          </span>
+          {withoutProcessor > 0 && (
+            <>
+              <span className="text-gray-300">|</span>
+              <span className="text-amber-600">
+                <span className="font-semibold">{withoutProcessor}</span> no parser
+              </span>
+            </>
+          )}
+          {stats.non_indexable_files > 0 && (
+            <>
+              <span className="text-gray-300">|</span>
+              <span className="text-gray-400">
+                <span className="font-semibold">{stats.non_indexable_files}</span> skipped
+              </span>
+            </>
+          )}
         </div>
-        <div className="text-center">
-          <div className="text-2xl font-bold text-green-600">{withProcessor}</div>
-          <div className="text-xs text-gray-500">With Parser</div>
-        </div>
-        <div className="text-center">
-          <div className="text-2xl font-bold text-amber-500">{withoutProcessor}</div>
-          <div className="text-xs text-gray-500">No Parser</div>
-        </div>
+        <span className="text-gray-500">{formatBytes(stats.total_bytes)}</span>
       </div>
 
-      {/* Secondary stats */}
-      <div className="grid grid-cols-3 gap-4 mb-4 pt-3 border-t border-gray-100">
-        <div className="text-center">
-          <div className="text-lg font-semibold text-gray-700">{stats.indexable_files}</div>
-          <div className="text-xs text-gray-500">Code Files</div>
-        </div>
-        <div className="text-center">
-          <div className="text-lg font-semibold text-gray-400">{stats.non_indexable_files}</div>
-          <div className="text-xs text-gray-500">Other Files</div>
-        </div>
-        <div className="text-center">
-          <div className="text-lg font-semibold text-gray-700">{formatBytes(stats.total_bytes)}</div>
-          <div className="text-xs text-gray-500">Total Size</div>
-        </div>
-      </div>
-
-      {/* Language breakdown with processor info */}
+      {/* Compact language tags */}
       {sortedLanguages.length > 0 && (
-        <div>
-          <h4 className="text-xs font-medium text-gray-700 mb-2">Languages & Processors</h4>
-          <div className="space-y-1.5">
-            {sortedLanguages.map(([lang, langStats]) => {
-              const percentage = (langStats.files / stats.indexable_files) * 100
-              const hasProcessor = !!langStats.processor
-              const processorInfo = langStats.processor
-                ? PROCESSOR_DISPLAY[langStats.processor]
-                : null
-              return (
-                <div key={lang} className="flex items-center gap-2">
-                  <span
-                    className={`text-xs px-1.5 py-0.5 rounded w-12 text-center ${
-                      LANGUAGE_COLORS[lang] || 'bg-gray-100 text-gray-600'
-                    }`}
-                  >
-                    {LANGUAGE_ICONS[lang] || lang.slice(0, 3)}
-                  </span>
-                  <div className="flex-1">
-                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          hasProcessor ? 'bg-green-500' : 'bg-amber-400'
-                        }`}
-                        style={{ width: `${percentage}%` }}
-                      />
-                    </div>
-                  </div>
-                  <span className="text-xs text-gray-600 w-16 text-right">
-                    {langStats.files} files
-                  </span>
-                  {/* Processor status */}
-                  <span
-                    className={`text-xs w-20 text-right ${
-                      hasProcessor ? processorInfo?.color || 'text-green-600' : 'text-amber-600'
-                    }`}
-                    title={hasProcessor ? `Processor: ${langStats.processor}` : 'No parser available'}
-                  >
-                    {hasProcessor ? (processorInfo?.name || 'Parser') : 'no parser'}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
+        <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-gray-100">
+          {sortedLanguages.map(([lang, langStats]) => {
+            const hasProcessor = !!langStats.processor
+            return (
+              <span
+                key={lang}
+                className={`inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded ${
+                  LANGUAGE_COLORS[lang] || 'bg-gray-100 text-gray-600'
+                } ${!hasProcessor ? 'ring-1 ring-amber-400' : ''}`}
+                title={hasProcessor ? `${lang}: ${langStats.files} files (${langStats.processor})` : `${lang}: ${langStats.files} files (no parser)`}
+              >
+                {LANGUAGE_ICONS[lang] || lang.slice(0, 3)}
+                <span className="font-medium">{langStats.files}</span>
+                {!hasProcessor && <span className="text-amber-600">!</span>}
+              </span>
+            )
+          })}
         </div>
       )}
     </div>
