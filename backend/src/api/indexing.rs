@@ -503,6 +503,7 @@ mod tests {
         let req = StartIndexingRequest {
             enable_enrichment: false,
             enable_embedding: true,
+            enable_dynamic_nodes: true,
             max_enrichment_cost: Some(25.0),
             enrichment_batch_size: 10,
             embedding_model: Some("custom-model".to_string()),

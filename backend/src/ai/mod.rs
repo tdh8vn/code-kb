@@ -3,6 +3,7 @@
 //! This module provides:
 //! - LLMProvider trait for different LLM backends
 //! - Gemini API client (default provider)
+//! - OpenRouter embedding client for feature embeddings
 //! - Rate limiting & retry logic for LLM APIs
 //! - Redis caching for enrichment (90% hit target)
 //! - EnrichmentService for code analysis with feature assignment
@@ -14,6 +15,8 @@
 
 pub mod llm_provider;
 pub mod gemini_client;
+pub mod openrouter_chat_client;
+pub mod openrouter_embedding_client;
 pub mod rate_limiter;
 pub mod enrichment_cache;
 pub mod enrichment_service;
@@ -22,9 +25,13 @@ pub mod prompt_generator;
 pub mod embedding_input;
 pub mod dynamic_node_processor;
 pub mod enrichment_order;
+pub mod feature_tools;
+pub mod feature_tool_executor;
 
 pub use llm_provider::*;
 pub use gemini_client::*;
+pub use openrouter_chat_client::*;
+pub use openrouter_embedding_client::*;
 pub use rate_limiter::*;
 pub use enrichment_cache::*;
 pub use enrichment_service::*;
@@ -33,3 +40,5 @@ pub use prompt_generator::*;
 pub use embedding_input::*;
 pub use dynamic_node_processor::*;
 pub use enrichment_order::*;
+pub use feature_tools::*;
+pub use feature_tool_executor::*;

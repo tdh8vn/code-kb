@@ -12,12 +12,13 @@
 use std::sync::Arc;
 use std::time::Instant;
 use chrono::Utc;
+use log::{debug, warn};
 use sqlx::MySqlPool;
 
 use crate::db::falkordb::FalkorDBClient;
 use crate::db::graph_schema::{get_graph_name, NodeType, RelationshipType, FeatureAssignmentMethod};
 use crate::error::AppError;
-use crate::services::{FeatureService, SystemPromptService};
+use crate::services::{FeatureService, FeatureEmbeddingService, SystemPromptService};
 
 use super::{
     ClassEnrichmentInput, ClassEnrichmentOutput, MethodEnrichmentInput, MethodEnrichmentOutput,
@@ -27,6 +28,11 @@ use super::{
     // Batch models (P5-010)
     BatchClassItem, BatchClassEnrichmentOutput, BatchEnrichmentResult,
     BatchMethodItem, BatchMethodEnrichmentOutput,
+    // Tool-calling support (P5-023)
+    ChatMessageWithTools, get_feature_tool_definitions, FeatureToolExecutor,
+    // Two-phase enrichment models (P5-023)
+    FeatureDiscoveryOutput, ClassEnrichmentInputWithFeature, ClassEnrichmentOutputNoFeature,
+    MethodEnrichmentInputWithFeature, MethodEnrichmentOutputNoFeature,
 };
 
 /// Enrichment service configuration
@@ -38,6 +44,10 @@ pub struct EnrichmentConfig {
     pub batch_size: usize,
     /// Maximum retries on LLM failure
     pub max_retries: u32,
+    /// Use tool-calling for feature discovery (if supported by provider)
+    pub use_tool_calling: bool,
+    /// Maximum tool iterations before fallback
+    pub max_tool_iterations: usize,
 }
 
 impl Default for EnrichmentConfig {
@@ -46,6 +56,8 @@ impl Default for EnrichmentConfig {
             cache_ttl_seconds: 7 * 24 * 60 * 60, // 7 days
             batch_size: 5,
             max_retries: 2,
+            use_tool_calling: true, // Enable by default
+            max_tool_iterations: 5,
         }
     }
 }
@@ -55,7 +67,8 @@ pub struct EnrichmentService {
     db_pool: MySqlPool,
     falkordb_client: FalkorDBClient,
     llm_provider: Arc<dyn LLMProvider>,
-    feature_service: FeatureService,
+    feature_service: Arc<FeatureService>,
+    embedding_service: Option<Arc<FeatureEmbeddingService>>,
     system_prompt_service: SystemPromptService,
     cache: Option<EnrichmentCache>,
     cache_metrics: Arc<CacheMetrics>,
@@ -70,7 +83,7 @@ impl EnrichmentService {
         llm_provider: Arc<dyn LLMProvider>,
         config: Option<EnrichmentConfig>,
     ) -> Self {
-        let feature_service = FeatureService::new(falkordb_client.clone());
+        let feature_service = Arc::new(FeatureService::new(falkordb_client.clone()));
         let system_prompt_service = SystemPromptService::new(db_pool.clone());
 
         EnrichmentService {
@@ -78,6 +91,7 @@ impl EnrichmentService {
             falkordb_client,
             llm_provider,
             feature_service,
+            embedding_service: None,
             system_prompt_service,
             cache: None,
             cache_metrics: Arc::new(CacheMetrics::new()),
@@ -93,7 +107,7 @@ impl EnrichmentService {
         cache: EnrichmentCache,
         config: Option<EnrichmentConfig>,
     ) -> Self {
-        let feature_service = FeatureService::new(falkordb_client.clone());
+        let feature_service = Arc::new(FeatureService::new(falkordb_client.clone()));
         let system_prompt_service = SystemPromptService::new(db_pool.clone());
 
         EnrichmentService {
@@ -101,8 +115,37 @@ impl EnrichmentService {
             falkordb_client,
             llm_provider,
             feature_service,
+            embedding_service: None,
             system_prompt_service,
             cache: Some(cache),
+            cache_metrics: Arc::new(CacheMetrics::new()),
+            config: config.unwrap_or_default(),
+        }
+    }
+
+    /// Create a new EnrichmentService with tool-calling support
+    ///
+    /// This constructor enables feature discovery via LLM tool-calling
+    /// instead of passing all features in the prompt.
+    pub fn with_tool_calling(
+        db_pool: MySqlPool,
+        falkordb_client: FalkorDBClient,
+        llm_provider: Arc<dyn LLMProvider>,
+        embedding_service: Arc<FeatureEmbeddingService>,
+        cache: Option<EnrichmentCache>,
+        config: Option<EnrichmentConfig>,
+    ) -> Self {
+        let feature_service = Arc::new(FeatureService::new(falkordb_client.clone()));
+        let system_prompt_service = SystemPromptService::new(db_pool.clone());
+
+        EnrichmentService {
+            db_pool,
+            falkordb_client,
+            llm_provider,
+            feature_service,
+            embedding_service: Some(embedding_service),
+            system_prompt_service,
+            cache,
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
         }
@@ -1302,6 +1345,1004 @@ Return ONLY valid JSON."#,
             .map_err(|e| AppError::InternalError(format!("Failed to update module properties: {}", e)))?;
 
         Ok(())
+    }
+
+    // =========================================================================
+    // Tool-calling enrichment methods (P5-023)
+    // =========================================================================
+
+    /// Enrich a class using tool-calling for feature discovery
+    ///
+    /// This method uses LLM tool-calling to let the model search for
+    /// appropriate features instead of providing the full feature list
+    /// in the prompt. Falls back to regular enrichment if tool-calling
+    /// isn't supported or fails.
+    ///
+    /// # Arguments
+    ///
+    /// * `project_id` - Project ID
+    /// * `input` - Class enrichment input (features field ignored when using tools)
+    ///
+    /// # Returns
+    ///
+    /// Enrichment result with feature assignment
+    pub async fn enrich_class_with_tools(
+        &self,
+        project_id: &str,
+        input: ClassEnrichmentInput,
+    ) -> Result<EnrichmentResult<ClassEnrichmentOutput>, AppError> {
+        let start = Instant::now();
+
+        // Check if tool-calling is enabled and supported
+        if !self.config.use_tool_calling || !self.llm_provider.supports_tools() {
+            debug!("Tool-calling not available, falling back to regular enrichment");
+            return self.enrich_class(project_id, input).await;
+        }
+
+        // Embedding service required for tool-calling
+        let embedding_service = match &self.embedding_service {
+            Some(svc) => svc.clone(),
+            None => {
+                debug!("Embedding service not configured, falling back to regular enrichment");
+                return self.enrich_class(project_id, input).await;
+            }
+        };
+
+        // Check cache first (P5-009)
+        if let Some(ref cache) = self.cache {
+            if let Ok(Some(cached)) = cache
+                .get::<ClassEnrichmentOutput>(
+                    project_id,
+                    "Class",
+                    &input.qualified_name,
+                    &input.source_code,
+                )
+                .await
+            {
+                self.cache_metrics.record_hit();
+                debug!("Cache hit for class: {}", input.qualified_name);
+
+                if let Some(ref feature_code) = cached.data.feature_code {
+                    self.create_feature_relationship(
+                        project_id,
+                        &input.qualified_name,
+                        feature_code,
+                        cached.data.feature_confidence,
+                        cached.data.feature_reasoning.as_deref(),
+                    ).await?;
+                }
+                self.update_class_properties(project_id, &input.qualified_name, &cached.data).await?;
+
+                return Ok(EnrichmentResult {
+                    data: cached.data,
+                    qualified_name: input.qualified_name,
+                    entity_type: "Class".to_string(),
+                    tokens_used: cached.tokens_used,
+                    processing_time_ms: start.elapsed().as_millis() as u64,
+                    cache_hit: true,
+                });
+            }
+            self.cache_metrics.record_miss();
+        }
+
+        // Build prompt WITHOUT features (LLM will discover them via tools)
+        let prompt = self.build_class_enrichment_prompt_for_tools(&input)?;
+
+        // Get tool definitions
+        let tools = get_feature_tool_definitions();
+
+        // Create tool executor
+        let tool_executor = FeatureToolExecutor::new(
+            self.feature_service.clone(),
+            embedding_service,
+        );
+
+        // Initialize conversation with system and user messages
+        let mut messages = vec![
+            ChatMessageWithTools::system(
+                "You are a code analysis assistant. Use the available tools to search for and \
+                 discover appropriate features for the code you're analyzing. \
+                 After finding a suitable feature, return your analysis as JSON."
+            ),
+            ChatMessageWithTools::user(&prompt),
+        ];
+
+        let llm_config = LLMConfig {
+            model: String::new(), // Use default
+            temperature: Some(0.1),
+            max_tokens: Some(2048),
+            ..Default::default()
+        };
+
+        // Tool-calling loop
+        let mut iterations = 0;
+        let max_iterations = self.config.max_tool_iterations;
+        let mut total_tokens = 0u32;
+
+        loop {
+            iterations += 1;
+            if iterations > max_iterations {
+                warn!(
+                    "Tool-calling exceeded max iterations ({}), falling back to regular enrichment",
+                    max_iterations
+                );
+                return self.enrich_class(project_id, input).await;
+            }
+
+            let response = self.llm_provider
+                .chat_with_tools(messages.clone(), tools.clone(), Some(llm_config.clone()))
+                .await?;
+
+            if let Some(usage) = &response.usage {
+                total_tokens += usage.total_tokens;
+            }
+
+            // If no tool calls, parse the final response
+            if !response.has_tool_calls() {
+                debug!(
+                    "Tool-calling completed after {} iterations, {} tokens",
+                    iterations, total_tokens
+                );
+
+                // Parse the JSON response
+                let content = response.content.trim();
+                let json_str = if content.starts_with("```json") {
+                    content
+                        .strip_prefix("```json")
+                        .and_then(|s| s.strip_suffix("```"))
+                        .unwrap_or(content)
+                        .trim()
+                } else if content.starts_with("```") {
+                    content
+                        .strip_prefix("```")
+                        .and_then(|s| s.strip_suffix("```"))
+                        .unwrap_or(content)
+                        .trim()
+                } else {
+                    content
+                };
+
+                let enrichment_output: ClassEnrichmentOutput = serde_json::from_str(json_str)
+                    .map_err(|e| {
+                        warn!("Failed to parse tool-calling response: {}", e);
+                        AppError::InternalError(format!(
+                            "Failed to parse LLM response: {}. Content: {}",
+                            e,
+                            json_str.chars().take(500).collect::<String>()
+                        ))
+                    })?;
+
+                // Store in cache
+                if let Some(ref cache) = self.cache {
+                    if let Err(e) = cache
+                        .set(
+                            project_id,
+                            "Class",
+                            &input.qualified_name,
+                            &input.source_code,
+                            &enrichment_output,
+                            Some(total_tokens),
+                        )
+                        .await
+                    {
+                        warn!("Failed to cache class enrichment: {}", e);
+                    }
+                }
+
+                // Create feature relationship
+                if let Some(ref feature_code) = enrichment_output.feature_code {
+                    self.create_feature_relationship(
+                        project_id,
+                        &input.qualified_name,
+                        feature_code,
+                        enrichment_output.feature_confidence,
+                        enrichment_output.feature_reasoning.as_deref(),
+                    ).await?;
+                }
+
+                // Update node properties
+                self.update_class_properties(project_id, &input.qualified_name, &enrichment_output).await?;
+
+                return Ok(EnrichmentResult {
+                    data: enrichment_output,
+                    qualified_name: input.qualified_name,
+                    entity_type: "Class".to_string(),
+                    tokens_used: Some(total_tokens),
+                    processing_time_ms: start.elapsed().as_millis() as u64,
+                    cache_hit: false,
+                });
+            }
+
+            // Execute tool calls
+            debug!("Executing {} tool calls", response.tool_calls.len());
+
+            // Add assistant message with tool calls
+            messages.push(ChatMessageWithTools::assistant_with_tools(
+                if response.content.is_empty() { None } else { Some(response.content.clone()) },
+                response.tool_calls.clone(),
+            ));
+
+            // Execute each tool and add results
+            for tool_call in &response.tool_calls {
+                let result = tool_executor.execute(project_id, tool_call).await?;
+                messages.push(ChatMessageWithTools::tool_result(&result, &tool_call.name));
+            }
+        }
+    }
+
+    /// Build class enrichment prompt for tool-calling (no feature list)
+    fn build_class_enrichment_prompt_for_tools(&self, input: &ClassEnrichmentInput) -> Result<String, AppError> {
+        let prompt = format!(r#"# Task: Analyze the following class and assign it to an appropriate feature
+
+## Project Context
+{}
+
+## Instructions
+1. Use the `search_features` tool to find features related to this class's functionality
+2. Use `get_feature_details` to understand feature scope before assigning
+3. Use `list_features` to browse available features if search doesn't find good matches
+4. After finding the right feature, return your analysis as JSON
+
+## Class to Analyze
+- **Name**: {}
+- **Qualified Name**: {}
+- **File**: {}
+- **Language**: {}
+
+```{}
+{}
+```
+
+## Required Output (JSON)
+After using tools to find the appropriate feature, return a JSON object with:
+- feature_code: The feature code this class belongs to (from your search, or null if no match)
+- feature_confidence: Confidence score 0.0-1.0
+- feature_reasoning: Brief explanation of why this feature
+- business_purpose: What business problem does this class solve? (1-2 sentences)
+- summary: Short description for search (1 sentence)
+- layer: Architectural layer (Presentation, Application, Business, DataAccess, Infrastructure, CrossCutting)
+- architectural_role: Primary role (Controller, Service, Repository, Entity, DTO, Utility, Factory, Other)
+- complexity_level: Complexity (Low, Medium, High, VeryHigh)
+- design_patterns: Array of design patterns used
+- code_smells: Array of code smells detected
+- security_concerns: Array of security issues
+
+Return ONLY valid JSON, no markdown code blocks."#,
+            input.system_prompt,
+            input.class_name,
+            input.qualified_name,
+            input.file_path,
+            input.language,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    // =========================================================================
+    // TWO-PHASE ENRICHMENT METHODS (P5-023)
+    // =========================================================================
+
+    /// Enrich a class using two-phase approach
+    ///
+    /// **Phase 1**: Feature Discovery
+    /// - Uses tool-calling to discover the most appropriate feature
+    /// - Fixed prompt optimized for feature search
+    /// - Output: feature_code, feature_confidence, feature_reasoning
+    ///
+    /// **Phase 2**: Code Enrichment
+    /// - Uses user's custom prompt (system_prompt)
+    /// - No tool-calling, pure JSON output
+    /// - Output: business_purpose, layer, patterns, etc.
+    ///
+    /// This separation allows:
+    /// - Custom prompts without conflicting with tool instructions
+    /// - Better feature discovery with specialized prompt
+    /// - Full flexibility for enrichment customization
+    pub async fn enrich_class_two_phase(
+        &self,
+        project_id: &str,
+        input: ClassEnrichmentInput,
+    ) -> Result<EnrichmentResult<ClassEnrichmentOutput>, AppError> {
+        let start = Instant::now();
+
+        // Check cache first (combined cache for both phases)
+        if let Some(ref cache) = self.cache {
+            if let Ok(Some(cached)) = cache
+                .get::<ClassEnrichmentOutput>(
+                    project_id,
+                    "Class",
+                    &input.qualified_name,
+                    &input.source_code,
+                )
+                .await
+            {
+                self.cache_metrics.record_hit();
+                debug!("Cache hit for class (two-phase): {}", input.qualified_name);
+
+                if let Some(ref feature_code) = cached.data.feature_code {
+                    self.create_feature_relationship(
+                        project_id,
+                        &input.qualified_name,
+                        feature_code,
+                        cached.data.feature_confidence,
+                        cached.data.feature_reasoning.as_deref(),
+                    ).await?;
+                }
+                self.update_class_properties(project_id, &input.qualified_name, &cached.data).await?;
+
+                return Ok(EnrichmentResult {
+                    data: cached.data,
+                    qualified_name: input.qualified_name,
+                    entity_type: "Class".to_string(),
+                    tokens_used: cached.tokens_used,
+                    processing_time_ms: start.elapsed().as_millis() as u64,
+                    cache_hit: true,
+                });
+            }
+            self.cache_metrics.record_miss();
+        }
+
+        // =======================================================================
+        // PHASE 1: Feature Discovery (Tool-calling)
+        // =======================================================================
+        let feature_discovery = if self.config.use_tool_calling
+            && self.llm_provider.supports_tools()
+            && self.embedding_service.is_some()
+        {
+            debug!("Phase 1: Starting feature discovery for {}", input.qualified_name);
+            match self.discover_feature_for_class(project_id, &input).await {
+                Ok(discovery) => {
+                    debug!(
+                        "Phase 1 complete: feature={:?}, confidence={}",
+                        discovery.feature_code, discovery.feature_confidence
+                    );
+                    Some(discovery)
+                }
+                Err(e) => {
+                    warn!("Phase 1 feature discovery failed: {}, proceeding without feature", e);
+                    None
+                }
+            }
+        } else {
+            debug!("Skipping Phase 1: tool-calling not available or not configured");
+            None
+        };
+
+        // =======================================================================
+        // PHASE 2: Code Enrichment (Custom prompt)
+        // =======================================================================
+        debug!("Phase 2: Starting enrichment for {}", input.qualified_name);
+
+        let input_with_feature = ClassEnrichmentInputWithFeature {
+            system_prompt: input.system_prompt.clone(),
+            discovered_feature: feature_discovery.clone(),
+            class_name: input.class_name.clone(),
+            qualified_name: input.qualified_name.clone(),
+            file_path: input.file_path.clone(),
+            language: input.language.clone(),
+            source_code: input.source_code.clone(),
+            parent_class: input.parent_class.clone(),
+            interfaces: input.interfaces.clone(),
+            imports: input.imports.clone(),
+        };
+
+        let enrichment_output = self.enrich_class_phase2(project_id, &input_with_feature).await?;
+
+        // Combine Phase 1 + Phase 2 results
+        let combined_output = enrichment_output.with_feature(feature_discovery.clone());
+
+        let tokens_used = 0u32; // Would accumulate from both phases
+
+        // Store in cache
+        if let Some(ref cache) = self.cache {
+            if let Err(e) = cache
+                .set(
+                    project_id,
+                    "Class",
+                    &input.qualified_name,
+                    &input.source_code,
+                    &combined_output,
+                    Some(tokens_used),
+                )
+                .await
+            {
+                warn!("Failed to cache class enrichment: {}", e);
+            }
+        }
+
+        // Create feature relationship from Phase 1
+        if let Some(ref feature) = feature_discovery {
+            if let Some(ref feature_code) = feature.feature_code {
+                self.create_feature_relationship(
+                    project_id,
+                    &input.qualified_name,
+                    feature_code,
+                    feature.feature_confidence,
+                    feature.feature_reasoning.as_deref(),
+                ).await?;
+            }
+        }
+
+        // Update node properties with combined output
+        self.update_class_properties(project_id, &input.qualified_name, &combined_output).await?;
+
+        debug!(
+            "Two-phase enrichment complete for {} in {}ms",
+            input.qualified_name,
+            start.elapsed().as_millis()
+        );
+
+        Ok(EnrichmentResult {
+            data: combined_output,
+            qualified_name: input.qualified_name,
+            entity_type: "Class".to_string(),
+            tokens_used: Some(tokens_used),
+            processing_time_ms: start.elapsed().as_millis() as u64,
+            cache_hit: false,
+        })
+    }
+
+    /// Phase 1: Discover feature for a class using tool-calling
+    ///
+    /// This method uses a fixed prompt optimized for feature discovery.
+    /// The LLM uses tools (search_features, list_features, get_feature_details)
+    /// to find the most appropriate feature.
+    async fn discover_feature_for_class(
+        &self,
+        project_id: &str,
+        input: &ClassEnrichmentInput,
+    ) -> Result<FeatureDiscoveryOutput, AppError> {
+        let embedding_service = self.embedding_service.as_ref()
+            .ok_or_else(|| AppError::InternalError("Embedding service not configured".to_string()))?;
+
+        // Build fixed prompt for feature discovery (no custom content)
+        let prompt = self.build_feature_discovery_prompt_for_class(input)?;
+
+        // Get tool definitions
+        let tools = get_feature_tool_definitions();
+
+        // Create tool executor
+        let tool_executor = FeatureToolExecutor::new(
+            self.feature_service.clone(),
+            embedding_service.clone(),
+        );
+
+        // Initialize conversation
+        let mut messages = vec![
+            ChatMessageWithTools::system(
+                "You are a feature discovery assistant. Your ONLY task is to find the most \
+                 appropriate business feature for the given code entity. Use the available tools \
+                 to search and explore features. Return ONLY the feature assignment as JSON."
+            ),
+            ChatMessageWithTools::user(&prompt),
+        ];
+
+        let llm_config = LLMConfig {
+            model: String::new(),
+            temperature: Some(0.1),
+            max_tokens: Some(1024), // Smaller for feature discovery
+            ..Default::default()
+        };
+
+        // Tool-calling loop
+        let max_iterations = self.config.max_tool_iterations;
+        for iteration in 0..max_iterations {
+            let response = self.llm_provider
+                .chat_with_tools(messages.clone(), tools.clone(), Some(llm_config.clone()))
+                .await?;
+
+            // If no tool calls, parse the feature discovery result
+            if !response.has_tool_calls() {
+                debug!("Feature discovery completed after {} iterations", iteration + 1);
+
+                let content = response.content.trim();
+                let json_str = self.extract_json_from_response(content);
+
+                return serde_json::from_str(json_str)
+                    .map_err(|e| AppError::InternalError(format!(
+                        "Failed to parse feature discovery response: {}. Content: {}",
+                        e, json_str.chars().take(300).collect::<String>()
+                    )));
+            }
+
+            // Execute tool calls
+            debug!("Feature discovery iteration {}: {} tool calls", iteration + 1, response.tool_calls.len());
+
+            messages.push(ChatMessageWithTools::assistant_with_tools(
+                if response.content.is_empty() { None } else { Some(response.content.clone()) },
+                response.tool_calls.clone(),
+            ));
+
+            for tool_call in &response.tool_calls {
+                let result = tool_executor.execute(project_id, tool_call).await?;
+                messages.push(ChatMessageWithTools::tool_result(&result, &tool_call.name));
+            }
+        }
+
+        Err(AppError::InternalError(format!(
+            "Feature discovery exceeded max iterations ({})",
+            max_iterations
+        )))
+    }
+
+    /// Build prompt for Phase 1 feature discovery (fixed, optimized for tools)
+    fn build_feature_discovery_prompt_for_class(&self, input: &ClassEnrichmentInput) -> Result<String, AppError> {
+        let prompt = format!(r#"# Task: Find the appropriate business feature for this class
+
+## Class Information
+- **Name**: {}
+- **Qualified Name**: {}
+- **File**: {}
+- **Language**: {}
+
+```{}
+{}
+```
+
+## Instructions
+1. Use `search_features` to find features by keywords from the class (name, methods, imports)
+2. Use `get_feature_details` to verify the feature's scope matches this class
+3. Use `list_features` if search doesn't find good matches
+
+## Required Output (JSON only)
+{{
+  "feature_code": "FEATURE_CODE or null if no match",
+  "feature_confidence": 0.0-1.0,
+  "feature_reasoning": "Brief explanation"
+}}
+
+Return ONLY valid JSON."#,
+            input.class_name,
+            input.qualified_name,
+            input.file_path,
+            input.language,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    /// Phase 2: Enrich class with custom prompt (no tools)
+    ///
+    /// This method uses the user's custom prompt (system_prompt) for enrichment.
+    /// The discovered feature from Phase 1 is included as context, but the
+    /// prompt is fully customizable.
+    async fn enrich_class_phase2(
+        &self,
+        _project_id: &str,
+        input: &ClassEnrichmentInputWithFeature,
+    ) -> Result<ClassEnrichmentOutputNoFeature, AppError> {
+        let prompt = self.build_class_enrichment_prompt_phase2(input)?;
+
+        let llm_config = LLMConfig {
+            model: "gemini-2.0-flash".to_string(),
+            temperature: Some(0.1),
+            max_tokens: Some(2048),
+            ..Default::default()
+        };
+
+        let response: ClassEnrichmentOutputNoFeature = generate_json(
+            self.llm_provider.as_ref(),
+            &prompt,
+            None,
+            Some(llm_config),
+        ).await?;
+
+        Ok(response)
+    }
+
+    /// Build prompt for Phase 2 class enrichment (custom prompt)
+    fn build_class_enrichment_prompt_phase2(&self, input: &ClassEnrichmentInputWithFeature) -> Result<String, AppError> {
+        // Include discovered feature as context (if available)
+        let feature_context = match &input.discovered_feature {
+            Some(f) => {
+                let code = f.feature_code.as_deref().unwrap_or("(none)");
+                let reasoning = f.feature_reasoning.as_deref().unwrap_or("Not specified");
+                format!(
+                    "\n## Assigned Feature\n- **Code**: {}\n- **Confidence**: {:.2}\n- **Reason**: {}\n",
+                    code, f.feature_confidence, reasoning
+                )
+            }
+            None => String::new(),
+        };
+
+        // User's custom prompt is used here (full flexibility)
+        let prompt = format!(r#"# Task: Analyze the following class and extract metadata
+
+## Project Context
+{}
+{}
+## Class to Analyze
+- **Name**: {}
+- **Qualified Name**: {}
+- **File**: {}
+- **Language**: {}
+
+```{}
+{}
+```
+
+## Required Output (JSON)
+Analyze this class and return a JSON object with:
+- business_purpose: What business problem does this class solve? (1-2 sentences)
+- summary: Short description for search (1 sentence)
+- layer: Architectural layer (Presentation, Application, Business, DataAccess, Infrastructure, CrossCutting)
+- architectural_role: Primary role (Controller, Service, Repository, Entity, DTO, Utility, Factory, Other)
+- complexity_level: Complexity (Low, Medium, High, VeryHigh)
+- design_patterns: Array of design patterns used
+- code_smells: Array of code smells detected
+- security_concerns: Array of security issues
+- cohesion_level: Optional (High, Medium, Low)
+- refactoring_suggestions: Array of suggestions
+- test_recommendations: Array of test recommendations
+
+Return ONLY valid JSON, no markdown code blocks."#,
+            input.system_prompt,
+            feature_context,
+            input.class_name,
+            input.qualified_name,
+            input.file_path,
+            input.language,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    /// Enrich a method using two-phase approach
+    ///
+    /// Same as enrich_class_two_phase but for methods.
+    pub async fn enrich_method_two_phase(
+        &self,
+        project_id: &str,
+        input: MethodEnrichmentInput,
+    ) -> Result<EnrichmentResult<MethodEnrichmentOutput>, AppError> {
+        let start = Instant::now();
+
+        // Check cache first
+        if let Some(ref cache) = self.cache {
+            if let Ok(Some(cached)) = cache
+                .get::<MethodEnrichmentOutput>(
+                    project_id,
+                    "Method",
+                    &input.qualified_name,
+                    &input.source_code,
+                )
+                .await
+            {
+                self.cache_metrics.record_hit();
+                debug!("Cache hit for method (two-phase): {}", input.qualified_name);
+
+                if let Some(ref feature_code) = cached.data.feature_code {
+                    self.create_feature_relationship(
+                        project_id,
+                        &input.qualified_name,
+                        feature_code,
+                        cached.data.feature_confidence,
+                        cached.data.feature_reasoning.as_deref(),
+                    ).await?;
+                }
+                self.update_method_properties(project_id, &input.qualified_name, &cached.data).await?;
+
+                return Ok(EnrichmentResult {
+                    data: cached.data,
+                    qualified_name: input.qualified_name,
+                    entity_type: "Method".to_string(),
+                    tokens_used: cached.tokens_used,
+                    processing_time_ms: start.elapsed().as_millis() as u64,
+                    cache_hit: true,
+                });
+            }
+            self.cache_metrics.record_miss();
+        }
+
+        // =======================================================================
+        // PHASE 1: Feature Discovery
+        // =======================================================================
+        let feature_discovery = if self.config.use_tool_calling
+            && self.llm_provider.supports_tools()
+            && self.embedding_service.is_some()
+        {
+            debug!("Phase 1: Starting feature discovery for method {}", input.qualified_name);
+            match self.discover_feature_for_method(project_id, &input).await {
+                Ok(discovery) => {
+                    debug!(
+                        "Phase 1 complete: feature={:?}, confidence={}",
+                        discovery.feature_code, discovery.feature_confidence
+                    );
+                    Some(discovery)
+                }
+                Err(e) => {
+                    warn!("Phase 1 feature discovery failed: {}, proceeding without feature", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // =======================================================================
+        // PHASE 2: Code Enrichment
+        // =======================================================================
+        debug!("Phase 2: Starting enrichment for method {}", input.qualified_name);
+
+        let input_with_feature = MethodEnrichmentInputWithFeature {
+            system_prompt: input.system_prompt.clone(),
+            discovered_feature: feature_discovery.clone(),
+            method_name: input.method_name.clone(),
+            class_name: input.class_name.clone(),
+            qualified_name: input.qualified_name.clone(),
+            file_path: input.file_path.clone(),
+            language: input.language.clone(),
+            source_code: input.source_code.clone(),
+            signature: input.signature.clone(),
+            parameters: input.parameters.clone(),
+            return_type: input.return_type.clone(),
+            callees: input.callees.clone(),
+            callers: input.callers.clone(),
+        };
+
+        let enrichment_output = self.enrich_method_phase2(project_id, &input_with_feature).await?;
+
+        // Combine Phase 1 + Phase 2 results
+        let combined_output = enrichment_output.with_feature(feature_discovery.clone());
+
+        let tokens_used = 0u32;
+
+        // Store in cache
+        if let Some(ref cache) = self.cache {
+            if let Err(e) = cache
+                .set(
+                    project_id,
+                    "Method",
+                    &input.qualified_name,
+                    &input.source_code,
+                    &combined_output,
+                    Some(tokens_used),
+                )
+                .await
+            {
+                warn!("Failed to cache method enrichment: {}", e);
+            }
+        }
+
+        // Create feature relationship
+        if let Some(ref feature) = feature_discovery {
+            if let Some(ref feature_code) = feature.feature_code {
+                self.create_feature_relationship(
+                    project_id,
+                    &input.qualified_name,
+                    feature_code,
+                    feature.feature_confidence,
+                    feature.feature_reasoning.as_deref(),
+                ).await?;
+            }
+        }
+
+        // Update node properties
+        self.update_method_properties(project_id, &input.qualified_name, &combined_output).await?;
+
+        Ok(EnrichmentResult {
+            data: combined_output,
+            qualified_name: input.qualified_name,
+            entity_type: "Method".to_string(),
+            tokens_used: Some(tokens_used),
+            processing_time_ms: start.elapsed().as_millis() as u64,
+            cache_hit: false,
+        })
+    }
+
+    /// Phase 1: Discover feature for a method using tool-calling
+    async fn discover_feature_for_method(
+        &self,
+        project_id: &str,
+        input: &MethodEnrichmentInput,
+    ) -> Result<FeatureDiscoveryOutput, AppError> {
+        let embedding_service = self.embedding_service.as_ref()
+            .ok_or_else(|| AppError::InternalError("Embedding service not configured".to_string()))?;
+
+        let prompt = self.build_feature_discovery_prompt_for_method(input)?;
+        let tools = get_feature_tool_definitions();
+
+        let tool_executor = FeatureToolExecutor::new(
+            self.feature_service.clone(),
+            embedding_service.clone(),
+        );
+
+        let mut messages = vec![
+            ChatMessageWithTools::system(
+                "You are a feature discovery assistant. Your ONLY task is to find the most \
+                 appropriate business feature for the given method. Use the available tools \
+                 to search and explore features. Return ONLY the feature assignment as JSON."
+            ),
+            ChatMessageWithTools::user(&prompt),
+        ];
+
+        let llm_config = LLMConfig {
+            model: String::new(),
+            temperature: Some(0.1),
+            max_tokens: Some(1024),
+            ..Default::default()
+        };
+
+        let max_iterations = self.config.max_tool_iterations;
+        for iteration in 0..max_iterations {
+            let response = self.llm_provider
+                .chat_with_tools(messages.clone(), tools.clone(), Some(llm_config.clone()))
+                .await?;
+
+            if !response.has_tool_calls() {
+                debug!("Method feature discovery completed after {} iterations", iteration + 1);
+
+                let content = response.content.trim();
+                let json_str = self.extract_json_from_response(content);
+
+                return serde_json::from_str(json_str)
+                    .map_err(|e| AppError::InternalError(format!(
+                        "Failed to parse feature discovery response: {}",
+                        e
+                    )));
+            }
+
+            messages.push(ChatMessageWithTools::assistant_with_tools(
+                if response.content.is_empty() { None } else { Some(response.content.clone()) },
+                response.tool_calls.clone(),
+            ));
+
+            for tool_call in &response.tool_calls {
+                let result = tool_executor.execute(project_id, tool_call).await?;
+                messages.push(ChatMessageWithTools::tool_result(&result, &tool_call.name));
+            }
+        }
+
+        Err(AppError::InternalError(format!(
+            "Method feature discovery exceeded max iterations ({})",
+            max_iterations
+        )))
+    }
+
+    /// Build prompt for Phase 1 method feature discovery
+    fn build_feature_discovery_prompt_for_method(&self, input: &MethodEnrichmentInput) -> Result<String, AppError> {
+        let prompt = format!(r#"# Task: Find the appropriate business feature for this method
+
+## Method Information
+- **Name**: {}
+- **Class**: {}
+- **Qualified Name**: {}
+- **File**: {}
+
+```{}
+{}
+```
+
+## Instructions
+1. Use `search_features` with keywords from method name, class name, or functionality
+2. Use `get_feature_details` to verify the feature scope
+3. Use `list_features` if needed
+
+## Required Output (JSON only)
+{{
+  "feature_code": "FEATURE_CODE or null",
+  "feature_confidence": 0.0-1.0,
+  "feature_reasoning": "Brief explanation"
+}}
+
+Return ONLY valid JSON."#,
+            input.method_name,
+            input.class_name,
+            input.qualified_name,
+            input.file_path,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    /// Phase 2: Enrich method with custom prompt
+    async fn enrich_method_phase2(
+        &self,
+        _project_id: &str,
+        input: &MethodEnrichmentInputWithFeature,
+    ) -> Result<MethodEnrichmentOutputNoFeature, AppError> {
+        let prompt = self.build_method_enrichment_prompt_phase2(input)?;
+
+        let llm_config = LLMConfig {
+            model: "gemini-2.0-flash".to_string(),
+            temperature: Some(0.1),
+            max_tokens: Some(2048),
+            ..Default::default()
+        };
+
+        let response: MethodEnrichmentOutputNoFeature = generate_json(
+            self.llm_provider.as_ref(),
+            &prompt,
+            None,
+            Some(llm_config),
+        ).await?;
+
+        Ok(response)
+    }
+
+    /// Build prompt for Phase 2 method enrichment
+    fn build_method_enrichment_prompt_phase2(&self, input: &MethodEnrichmentInputWithFeature) -> Result<String, AppError> {
+        let feature_context = match &input.discovered_feature {
+            Some(f) => {
+                let code = f.feature_code.as_deref().unwrap_or("(none)");
+                let reasoning = f.feature_reasoning.as_deref().unwrap_or("Not specified");
+                format!(
+                    "\n## Assigned Feature\n- **Code**: {}\n- **Confidence**: {:.2}\n- **Reason**: {}\n",
+                    code, f.feature_confidence, reasoning
+                )
+            }
+            None => String::new(),
+        };
+
+        let prompt = format!(r#"# Task: Analyze the following method and extract metadata
+
+## Project Context
+{}
+{}
+## Method to Analyze
+- **Name**: {}
+- **Class**: {}
+- **Qualified Name**: {}
+- **File**: {}
+- **Language**: {}
+
+```{}
+{}
+```
+
+## Required Output (JSON)
+- business_purpose: What does this method do?
+- summary: Short description
+- logic_steps: Array of step-by-step logic
+- input_validation: How inputs are validated
+- error_scenarios: Possible error conditions
+- time_complexity: Big O time
+- space_complexity: Big O space
+- test_scenarios: Suggested test cases
+- edge_cases: Edge cases to test
+- security_concerns: Security issues
+
+Return ONLY valid JSON."#,
+            input.system_prompt,
+            feature_context,
+            input.method_name,
+            input.class_name,
+            input.qualified_name,
+            input.file_path,
+            input.language,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    /// Helper to extract JSON from LLM response (handles markdown blocks)
+    fn extract_json_from_response<'a>(&self, content: &'a str) -> &'a str {
+        let trimmed = content.trim();
+        if trimmed.starts_with("```json") {
+            trimmed
+                .strip_prefix("```json")
+                .and_then(|s| s.strip_suffix("```"))
+                .unwrap_or(trimmed)
+                .trim()
+        } else if trimmed.starts_with("```") {
+            trimmed
+                .strip_prefix("```")
+                .and_then(|s| s.strip_suffix("```"))
+                .unwrap_or(trimmed)
+                .trim()
+        } else {
+            trimmed
+        }
     }
 }
 

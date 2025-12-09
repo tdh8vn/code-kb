@@ -43,6 +43,9 @@ use crate::services::ProjectService;
 /// Default vector embedding dimension (UniXcoder/CodeBERT)
 const EMBEDDING_DIMENSION: usize = 768;
 
+/// Feature embedding dimension (OpenAI text-embedding-3-large via OpenRouter)
+const FEATURE_EMBEDDING_DIMENSION: usize = 3072;
+
 /// Tenant Graph Service for multi-tenant isolation.
 ///
 /// Manages FalkorDB graphs on a per-project (tenant) basis.
@@ -331,13 +334,14 @@ impl TenantGraphService {
 
     /// Create vector indexes for semantic search.
     fn create_vector_indexes(&self, graph_name: &str) -> Result<(), AppError> {
-        let vector_indexes = vec![
+        // Code entity embeddings (768-dim, UniXcoder/CodeBERT)
+        let code_vector_indexes = vec![
             ("func_embedding_idx", NodeType::Function),
             ("method_embedding_idx", NodeType::Method),
             ("class_embedding_idx", NodeType::Class),
         ];
 
-        for (index_name, node_type) in vector_indexes {
+        for (index_name, node_type) in code_vector_indexes {
             // FalkorDB vector index creation
             // Note: This uses HNSW algorithm with cosine similarity
             let query = format!(
@@ -355,6 +359,27 @@ impl TenantGraphService {
                     if !err_str.contains("already exists") {
                         log::debug!("Vector index creation note for {}: {}", index_name, e);
                     }
+                }
+            }
+        }
+
+        // Feature embeddings (3072-dim, OpenAI text-embedding-3-large)
+        // Used for tool-assisted feature discovery during enrichment
+        let feature_index_query = format!(
+            "CALL db.idx.vector.createNodeIndex('{}', '{}', 'embedding', {}, 'cosine')",
+            "feature_embedding_idx",
+            NodeType::Feature.as_str(),
+            FEATURE_EMBEDDING_DIMENSION
+        );
+
+        match self.falkordb_client.query(graph_name, &feature_index_query) {
+            Ok(_) => {
+                log::debug!("Created feature vector index for graph {}", graph_name);
+            }
+            Err(e) => {
+                let err_str = e.to_string();
+                if !err_str.contains("already exists") {
+                    log::debug!("Feature vector index creation note: {}", e);
                 }
             }
         }

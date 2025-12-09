@@ -19,6 +19,7 @@ pub mod agent_config_service;
 pub mod enrichment_rule_service;
 pub mod pattern_matcher;
 pub mod dynamic_node_type_service;
+pub mod feature_embedding_service;
 
 pub use auth_service::*;
 pub use project_service::*;
@@ -41,3 +42,4 @@ pub use agent_config_service::*;
 pub use enrichment_rule_service::*;
 pub use pattern_matcher::*;
 pub use dynamic_node_type_service::*;
+pub use feature_embedding_service::*;

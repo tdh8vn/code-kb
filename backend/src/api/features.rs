@@ -1,4 +1,4 @@
-//! Feature API endpoints (P5-018, P9-008)
+//! Feature API endpoints (P5-018, P9-008, P5-023)
 //!
 //! This module provides HTTP endpoints for feature management:
 //! - POST /api/projects/{id}/features - Create a new feature
@@ -11,6 +11,9 @@
 //! - GET /api/projects/{id}/features/analysis - Get clustering report
 //! - GET /api/projects/{id}/features/unassigned - Get unassigned entities
 //! - POST /api/projects/{id}/features/bulk-import - Bulk import features from text (P9-008)
+//! - POST /api/projects/{id}/features/embed - Embed all features (P5-023)
+//! - GET /api/projects/{id}/features/search - Semantic search features (P5-023)
+//! - GET /api/projects/{id}/features/embedding-stats - Get embedding statistics (P5-023)
 
 use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
@@ -19,7 +22,7 @@ use crate::error::AppError;
 use crate::models::{
     AssignFeatureRequest, CreateFeatureRequest, FeatureListResponse, UpdateFeatureRequest,
 };
-use crate::services::{FeatureService, FeatureParser, FeatureParseError};
+use crate::services::{FeatureService, FeatureParser, FeatureParseError, FeatureEmbeddingService};
 
 /// Path parameters for feature operations
 #[derive(Debug, Deserialize)]
@@ -68,6 +71,67 @@ pub struct BulkImportFeaturesRequest {
 
 fn default_indent_size() -> usize {
     2
+}
+
+/// Request to embed all features (P5-023)
+#[derive(Debug, Deserialize)]
+pub struct EmbedFeaturesRequest {
+    /// Force re-embedding even if already embedded
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Response for embedding operation
+#[derive(Debug, Serialize)]
+pub struct EmbedFeaturesResponse {
+    /// Total features processed
+    pub total: usize,
+    /// Successfully embedded
+    pub success: usize,
+    /// Failed to embed
+    pub failed: usize,
+    /// Skipped (already embedded)
+    pub skipped: usize,
+}
+
+/// Query parameters for feature search
+#[derive(Debug, Deserialize)]
+pub struct FeatureSearchQuery {
+    /// Search query text
+    pub q: String,
+    /// Maximum results (default: 10)
+    #[serde(default = "default_search_limit")]
+    pub limit: Option<usize>,
+}
+
+fn default_search_limit() -> Option<usize> {
+    Some(10)
+}
+
+/// Feature search result
+#[derive(Debug, Serialize)]
+pub struct FeatureSearchResultItem {
+    /// Feature code
+    pub code: String,
+    /// Feature name
+    pub name: String,
+    /// Feature description
+    pub description: String,
+    /// Keywords
+    pub keywords: Vec<String>,
+    /// Similarity score (0.0-1.0)
+    pub similarity: f32,
+}
+
+/// Response for feature search
+#[derive(Debug, Serialize)]
+pub struct FeatureSearchResponse {
+    /// Search query
+    pub query: String,
+    /// Number of results
+    pub count: usize,
+    /// Search results
+    pub results: Vec<FeatureSearchResultItem>,
 }
 
 /// Response for bulk feature import
@@ -365,6 +429,92 @@ pub async fn bulk_import_features(
     }
 }
 
+// =========================================================================
+// Feature Embedding Endpoints (P5-023)
+// =========================================================================
+
+/// POST /api/projects/{project_id}/features/embed
+///
+/// Trigger embedding generation for all features in a project.
+/// Uses OpenRouter's text-embedding-3-large model.
+pub async fn embed_features(
+    embedding_service: web::Data<FeatureEmbeddingService>,
+    path: web::Path<String>,
+    body: web::Json<EmbedFeaturesRequest>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    let stats = embedding_service
+        .embed_all_features(&project_id, body.force)
+        .await?;
+
+    let response = EmbedFeaturesResponse {
+        total: stats.total,
+        success: stats.success,
+        failed: stats.failed,
+        skipped: stats.skipped,
+    };
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
+/// GET /api/projects/{project_id}/features/search
+///
+/// Search features by semantic similarity.
+/// Uses vector search on feature embeddings.
+pub async fn search_features(
+    embedding_service: web::Data<FeatureEmbeddingService>,
+    path: web::Path<String>,
+    query: web::Query<FeatureSearchQuery>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let limit = query.limit.unwrap_or(10);
+
+    let results = embedding_service
+        .search_features(&project_id, &query.q, limit)
+        .await?;
+
+    let response = FeatureSearchResponse {
+        query: query.q.clone(),
+        count: results.len(),
+        results: results
+            .into_iter()
+            .map(|r| FeatureSearchResultItem {
+                code: r.code,
+                name: r.name,
+                description: r.description,
+                keywords: r.keywords,
+                similarity: r.similarity,
+            })
+            .collect(),
+    };
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
+/// GET /api/projects/{project_id}/features/embedding-stats
+///
+/// Get embedding statistics for a project.
+pub async fn get_embedding_stats(
+    embedding_service: web::Data<FeatureEmbeddingService>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    let stats = embedding_service
+        .get_embedding_stats(&project_id)
+        .await?;
+
+    let response = EmbedFeaturesResponse {
+        total: stats.total,
+        success: stats.success,
+        failed: stats.failed,
+        skipped: stats.skipped,
+    };
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
 /// Configure feature routes
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -374,6 +524,10 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/unassigned", web::get().to(get_unassigned_entities))
             // Bulk import endpoint (P9-008)
             .route("/bulk-import", web::post().to(bulk_import_features))
+            // Embedding endpoints (P5-023)
+            .route("/embed", web::post().to(embed_features))
+            .route("/search", web::get().to(search_features))
+            .route("/embedding-stats", web::get().to(get_embedding_stats))
             // CRUD endpoints
             .route("", web::post().to(create_feature))
             .route("", web::get().to(list_features))

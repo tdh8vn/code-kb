@@ -345,6 +345,7 @@ impl Default for FeatureCriticality {
 /// Represents a business feature/module for clustering code entities.
 /// Each project can define its own set of features to organize code by business functionality.
 /// Supports hierarchical structure with parent_code and depth fields (P9-006).
+/// Supports semantic embedding for tool-assisted feature discovery during enrichment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeatureProperties {
     /// UUID of tenant (for multi-tenancy)
@@ -373,6 +374,55 @@ pub struct FeatureProperties {
     pub created_at: i64,
     /// Last modification time
     pub modified_at: i64,
+
+    // ========================================================================
+    // Embedding fields for semantic search (Tool-Assisted Feature Discovery)
+    // ========================================================================
+
+    /// Semantic embedding vector (3072-dim for text-embedding-3-large)
+    /// Used for semantic search during enrichment to find relevant features
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedding: Option<Vec<f32>>,
+
+    /// Text used to generate the embedding
+    /// Typically: "{name}: {description}. Keywords: {keywords}"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedding_text: Option<String>,
+
+    /// Unix timestamp when embedding was generated
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedded_at: Option<i64>,
+}
+
+impl FeatureProperties {
+    /// Build the text representation for embedding generation
+    ///
+    /// Combines name, description, and keywords into a single text
+    /// that captures the semantic meaning of the feature.
+    pub fn build_embedding_text(&self) -> String {
+        let mut parts = vec![
+            format!("{}: {}", self.name, self.description),
+        ];
+
+        if let Some(keywords) = &self.keywords {
+            if !keywords.is_empty() {
+                parts.push(format!("Keywords: {}", keywords.join(", ")));
+            }
+        }
+
+        if let Some(patterns) = &self.package_patterns {
+            if !patterns.is_empty() {
+                parts.push(format!("Packages: {}", patterns.join(", ")));
+            }
+        }
+
+        parts.join(". ")
+    }
+
+    /// Check if the feature has a valid embedding
+    pub fn has_embedding(&self) -> bool {
+        self.embedding.is_some() && !self.embedding.as_ref().unwrap().is_empty()
+    }
 }
 
 // ============================================================================

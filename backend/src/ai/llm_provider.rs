@@ -96,6 +96,209 @@ pub struct TokenUsage {
     pub total_tokens: u32,
 }
 
+// ============================================================================
+// Tool-Calling Types (for feature discovery during enrichment)
+// ============================================================================
+
+/// Definition of a tool that the LLM can call
+///
+/// Follows OpenAI's function calling format for compatibility with most providers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolDefinition {
+    /// Tool name (e.g., "search_features")
+    pub name: String,
+    /// Human-readable description of what the tool does
+    pub description: String,
+    /// JSON Schema for the tool's parameters
+    pub parameters: serde_json::Value,
+}
+
+impl ToolDefinition {
+    /// Create a new tool definition
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        parameters: serde_json::Value,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        }
+    }
+}
+
+/// A tool call requested by the LLM
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// Unique ID for this tool call (used to match with results)
+    pub id: String,
+    /// Name of the tool to call
+    pub name: String,
+    /// Arguments as JSON (parsed from LLM response)
+    pub arguments: serde_json::Value,
+}
+
+impl ToolCall {
+    /// Create a new tool call
+    pub fn new(id: impl Into<String>, name: impl Into<String>, arguments: serde_json::Value) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+        }
+    }
+
+    /// Parse arguments into a specific type
+    pub fn parse_arguments<T: serde::de::DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
+        serde_json::from_value(self.arguments.clone())
+    }
+}
+
+/// Result of executing a tool
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolResult {
+    /// ID of the tool call this result corresponds to
+    pub tool_call_id: String,
+    /// Result content (typically JSON or text)
+    pub content: String,
+    /// Whether the tool execution was successful
+    #[serde(default = "default_true")]
+    pub success: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl ToolResult {
+    /// Create a successful tool result
+    pub fn success(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            tool_call_id: tool_call_id.into(),
+            content: content.into(),
+            success: true,
+        }
+    }
+
+    /// Create a failed tool result
+    pub fn error(tool_call_id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            tool_call_id: tool_call_id.into(),
+            content: error.into(),
+            success: false,
+        }
+    }
+}
+
+/// Response from LLM that may include tool calls
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LLMResponseWithTools {
+    /// Text content (may be empty if only tool calls)
+    pub content: String,
+    /// Tool calls requested by the LLM
+    pub tool_calls: Vec<ToolCall>,
+    /// Token usage statistics
+    pub usage: Option<TokenUsage>,
+    /// Model used
+    pub model: String,
+    /// Finish reason ("stop", "tool_calls", etc.)
+    pub finish_reason: Option<String>,
+}
+
+impl LLMResponseWithTools {
+    /// Check if the response has any tool calls
+    pub fn has_tool_calls(&self) -> bool {
+        !self.tool_calls.is_empty()
+    }
+
+    /// Convert to regular LLMResponse (ignoring tool calls)
+    pub fn into_response(self) -> LLMResponse {
+        LLMResponse {
+            content: self.content,
+            usage: self.usage,
+            model: self.model,
+            finish_reason: self.finish_reason,
+        }
+    }
+}
+
+/// Message with tool call content (for multi-turn tool conversations)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessageWithTools {
+    /// Role: "system", "user", "assistant", or "tool"
+    pub role: String,
+    /// Text content (may be None for tool calls/results)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// Tool calls (for assistant messages)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    /// Tool call ID (for tool result messages)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    /// Tool name (for tool result messages)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl ChatMessageWithTools {
+    /// Create a system message
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: "system".to_string(),
+            content: Some(content.into()),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        }
+    }
+
+    /// Create a user message
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: "user".to_string(),
+            content: Some(content.into()),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        }
+    }
+
+    /// Create an assistant message with tool calls
+    pub fn assistant_with_tools(content: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
+        Self {
+            role: "assistant".to_string(),
+            content,
+            tool_calls: Some(tool_calls),
+            tool_call_id: None,
+            name: None,
+        }
+    }
+
+    /// Create a tool result message
+    pub fn tool_result(result: &ToolResult, tool_name: &str) -> Self {
+        Self {
+            role: "tool".to_string(),
+            content: Some(result.content.clone()),
+            tool_calls: None,
+            tool_call_id: Some(result.tool_call_id.clone()),
+            name: Some(tool_name.to_string()),
+        }
+    }
+
+    /// Convert from regular ChatMessage
+    pub fn from_chat_message(msg: ChatMessage) -> Self {
+        Self {
+            role: msg.role,
+            content: Some(msg.content),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        }
+    }
+}
+
 /// Trait for LLM providers
 #[async_trait]
 pub trait LLMProvider: Send + Sync {
@@ -125,6 +328,46 @@ pub trait LLMProvider: Send + Sync {
         messages.push(ChatMessage::user(prompt));
 
         self.chat(messages, config).await
+    }
+
+    /// Check if this provider supports tool/function calling
+    ///
+    /// Returns false by default. Providers that support tools should override this.
+    fn supports_tools(&self) -> bool {
+        false
+    }
+
+    /// Generate a response with tool-calling support
+    ///
+    /// This method allows the LLM to call tools/functions during generation.
+    /// The conversation can be multi-turn: after tool calls, add tool results
+    /// to messages and call again until the LLM returns a final response.
+    ///
+    /// # Arguments
+    ///
+    /// * `messages` - Conversation history including tool calls and results
+    /// * `tools` - Available tool definitions the LLM can call
+    /// * `config` - Optional LLM configuration
+    ///
+    /// # Returns
+    ///
+    /// Response with optional tool calls. If `tool_calls` is non-empty,
+    /// execute the tools, add results to messages, and call again.
+    ///
+    /// # Default Implementation
+    ///
+    /// Returns an error indicating tools are not supported. Providers that
+    /// support tool-calling should override this method.
+    async fn chat_with_tools(
+        &self,
+        _messages: Vec<ChatMessageWithTools>,
+        _tools: Vec<ToolDefinition>,
+        _config: Option<LLMConfig>,
+    ) -> Result<LLMResponseWithTools, AppError> {
+        Err(AppError::InternalError(format!(
+            "Provider '{}' does not support tool calling",
+            self.name()
+        )))
     }
 }
 
