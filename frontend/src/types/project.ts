@@ -1,10 +1,14 @@
 // Project status state machine (matches backend ProjectStatus enum)
+// P9-038: Added 'configured', 'enriching', 'enriched' statuses for new workflow
 export type ProjectStatus =
   | 'created'
   | 'uploading'
   | 'uploaded'
   | 'indexing'
   | 'indexed'
+  | 'configured'  // P9-038: After indexed, before enriching
+  | 'enriching'
+  | 'enriched'
   | 'error'
   | 'deleted'
 

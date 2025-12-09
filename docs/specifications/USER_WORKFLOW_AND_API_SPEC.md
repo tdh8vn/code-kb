@@ -1,7 +1,7 @@
 # User Workflow and API Specification
 
-**Version**: 1.0
-**Date**: 2025-12-02
+**Version**: 2.0 (P9 Enhanced Workflow)
+**Date**: 2025-12-09
 **Status**: Complete
 **Authors**: System Architecture Team
 
@@ -36,9 +36,19 @@ This specification defines the complete user workflow from registration to query
 ### 1.2 User Journey Overview
 
 ```
-Registration → Login → Create Project → Configure (Optional)
-  → Upload Source → Trigger Indexing → Wait for Completion → Query Code
+Registration → Login → Create Project → Upload Source
+  → Index Plan Preview → Start Indexing (AST Parse)
+  → Post-Index Config (Features, Agent.md, Rules, Dynamic Nodes)
+  → Enrichment (Leaf-first LLM enrichment + Embedding)
+  → Explore (Query & Graph Visualization)
 ```
+
+**5-Step Workflow (P9 Enhanced)**:
+1. **Setup**: Create project & upload source
+2. **Index Plan & Parsing**: Review file tree, start AST indexing
+3. **Post-Index Config**: Configure Features, Agent.md, Enrichment Rules, Dynamic Nodes
+4. **Enrichment**: LLM enrichment (leaf-first: Methods → Classes → Modules) + Embedding
+5. **Explore**: Query and visualize the knowledge graph
 
 **Estimated Time**: 5-15 minutes (depending on project size and configuration)
 
@@ -2109,45 +2119,70 @@ GET /api/projects/proj-uuid-1/code/com.example.PaymentService.processPayment
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                  Project Status States                      │
+│                   (Enhanced Workflow P9)                    │
 └─────────────────────────────────────────────────────────────┘
 
   [created]
       │
-      │ User configures (optional)
+      │ User uploads source
       ▼
-  [configuring] ──────────────┐
-      │                        │
-      │ User uploads source    │ Skip configuration
-      ▼                        │
-  [uploaded] ◄─────────────────┘
+  [uploading]
       │
-      │ User triggers indexing
+      │ Upload complete
+      ▼
+  [uploaded]
+      │
+      │ User reviews Index Plan & starts indexing
       ▼
   [indexing]
       │
-      ├──► [failed] ───┐
-      │                │ Retry
-      │                └──────┐
-      │                       │
-      │                       ▼
-      └──────────────────► [ready]
-                            │
-                            │ User deletes or re-indexes
-                            ▼
-                         [deleted]
+      ├──► [error] ──────┐
+      │                  │ Retry
+      │                  └──────┐
+      │ AST Parsing done        │
+      ▼                         │
+  [indexed] ◄───────────────────┘
+      │
+      │ User configures (Features, Agent.md, Rules, Dynamic Nodes)
+      ▼
+  [configured]
+      │
+      │ User starts enrichment
+      ▼
+  [enriching]
+      │
+      ├──► [error] ──────► retry enrichment
+      │
+      │ Enrichment + Embedding complete
+      ▼
+  [enriched]
+      │
+      │ User deletes or re-indexes
+      ▼
+  [deleted]
 ```
 
 **State Definitions**:
 
 | State | Description | Valid Transitions |
 |-------|-------------|-------------------|
-| `created` | Project created, no configuration or source | → configuring, uploaded |
-| `configuring` | User is configuring system overview/features | → uploaded, created |
-| `uploaded` | Source code uploaded, ready to index | → indexing |
-| `indexing` | Indexing in progress | → ready, failed |
-| `failed` | Indexing failed | → indexing (retry), deleted |
-| `ready` | Indexed successfully, ready for queries | → indexing (re-index), deleted |
+| `created` | Project created, no source uploaded | → uploading |
+| `uploading` | Source upload in progress | → uploaded, error |
+| `uploaded` | Source code uploaded, Index Plan available | → indexing |
+| `indexing` | AST parsing in progress | → indexed, error |
+| `indexed` | AST parsed, ready for post-index config | → configured, enriching, deleted |
+| `configured` | Post-index config complete (features, agent.md, rules) | → enriching, deleted |
+| `enriching` | LLM enrichment + embedding in progress | → enriched, error |
+| `enriched` | All processing complete, ready for queries | → indexing (re-index), enriching (re-enrich), deleted |
+| `error` | Processing failed | → indexing (retry), enriching (retry), deleted |
 | `deleted` | Project deleted | (terminal state) |
+
+**5-Step Workflow (P9 Enhanced)**:
+1. **Setup**: Create project & upload source
+2. **Index Plan & Parsing**: Review file tree, start AST indexing
+3. **Post-Index Config**: Configure Features, Agent.md, Enrichment Rules, Dynamic Nodes
+4. **Enrichment**: LLM enrichment (leaf-first: Methods → Classes → Modules) + Embedding
+5. **Explore**: Query and visualize the knowledge graph
 
 ---
 
@@ -2195,11 +2230,18 @@ GET /api/projects/proj-uuid-1/code/com.example.PaymentService.processPayment
 | `queued` | Job queued, waiting for worker | 0-30 seconds |
 | `running` | Job started, no specific stage | 1-2 seconds |
 | `parsing` | AST parsing + call resolution | 30-120 seconds (10K files) |
-| `enriching` | LLM-based enrichment | 60-300 seconds (5K entities) |
+| `dynamic_nodes` | Process non-indexed files (HTML, JSP, config) using LLM | 30-60 seconds |
+| `enriching` | LLM-based enrichment (leaf-first order) | 60-300 seconds (5K entities) |
 | `embedding` | Vector generation | 5-30 seconds (5K entities, GPU) |
 | `finalizing` | Creating indexes, cleanup | 5-10 seconds |
 | `completed` | Job finished successfully | (terminal) |
 | `failed` | Job failed with error | (terminal, retriable) |
+
+**Enrichment Order (Leaf-First)**:
+1. **Methods/Functions** (depth 0) - No dependencies
+2. **Classes** (depth 1) - Can include method context
+3. **Modules** (depth 2) - Can include class context
+4. **DynamicNodes** (depth 3) - Processed after all indexed entities
 
 ---
 

@@ -18,7 +18,7 @@
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
 | Phase 7: Frontend | 🔄 In Progress | 85% | 29/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
-| Phase 9: Enhanced Project Workflow | 🔄 In Progress | 90% | 35/39 |
+| Phase 9: Enhanced Project Workflow | ✅ Complete | 100% | 39/39 |
 | **Total** | 🔄 In Progress | **70%** | **144/207** |
 
 ---
@@ -536,10 +536,10 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P9-036 | PostIndexConfigPage: tabbed UI | 🔴 CRITICAL | ⬜ | P9-009, P9-013, P9-020, P9-029 | Features | Agent.md | Rules | Dynamic |
-| P9-037 | Update ProjectDetailPage: new workflow steps | 🔴 CRITICAL | ⬜ | P9-005, P9-036 | 5-step workflow |
-| P9-038 | Project status: add 'configured' state | 🟡 HIGH | ⬜ | P3-003, P9-036 | Between 'indexed' and 'enriching' |
-| P9-039 | Workflow documentation | 🟢 MEDIUM | ⬜ | P9-037 | Update USER_WORKFLOW_AND_API_SPEC.md |
+| P9-036 | PostIndexConfigPage: tabbed UI | 🔴 CRITICAL | ✅ | P9-009, P9-013, P9-020, P9-029 | Features | Agent.md | Rules | Dynamic |
+| P9-037 | Update ProjectDetailPage: new workflow steps | 🔴 CRITICAL | ✅ | P9-005, P9-036 | 5-step workflow |
+| P9-038 | Project status: add 'configured' state | 🟡 HIGH | ✅ | P3-003, P9-036 | Between 'indexed' and 'enriching' |
+| P9-039 | Workflow documentation | 🟢 MEDIUM | ✅ | P9-037 | Update USER_WORKFLOW_AND_API_SPEC.md |
 
 ---
 

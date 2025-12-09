@@ -500,6 +500,7 @@ pub fn validate_status_transition(
     current: &ProjectStatus,
     new: &ProjectStatus,
 ) -> Result<(), AppError> {
+    // P9-038: Updated state transitions for new workflow
     let valid = match current {
         ProjectStatus::Created => matches!(
             new,
@@ -519,7 +520,19 @@ pub fn validate_status_transition(
         ),
         ProjectStatus::Indexed => matches!(
             new,
-            ProjectStatus::Indexing | ProjectStatus::Deleted
+            ProjectStatus::Configured | ProjectStatus::Enriching | ProjectStatus::Indexing | ProjectStatus::Deleted
+        ),
+        ProjectStatus::Configured => matches!(
+            new,
+            ProjectStatus::Enriching | ProjectStatus::Indexed | ProjectStatus::Deleted
+        ),
+        ProjectStatus::Enriching => matches!(
+            new,
+            ProjectStatus::Enriched | ProjectStatus::Error | ProjectStatus::Deleted
+        ),
+        ProjectStatus::Enriched => matches!(
+            new,
+            ProjectStatus::Enriching | ProjectStatus::Indexing | ProjectStatus::Deleted
         ),
         ProjectStatus::Error => matches!(
             new,

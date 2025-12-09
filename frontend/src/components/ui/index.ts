@@ -9,3 +9,5 @@ export { Modal, ModalTrigger } from './Modal'
 export { Skeleton, SkeletonCard, SkeletonTable } from './Skeleton'
 
 export { Toast, ToastProvider, ToastContextProvider, useToast } from './Toast'
+
+export { Tabs, TabsList, TabsTrigger, TabsContent } from './Tabs'

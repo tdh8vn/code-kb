@@ -117,4 +117,17 @@ export const projectsApi = {
     const response = await apiClient.get<IndexPlan>(`/projects/${id}/index-plan`)
     return response.data
   },
+
+  // Get enrichment templates for project
+  getEnrichmentTemplates: async (id: string): Promise<Array<{ id: string; template_name: string; entity_type: string }>> => {
+    try {
+      const response = await apiClient.get<{ templates: Array<{ id: string; template_name: string; entity_type: string }> }>(
+        `/projects/${id}/enrichment-templates`
+      )
+      return response.data.templates
+    } catch {
+      // Return empty array if templates endpoint doesn't exist
+      return []
+    }
+  },
 }

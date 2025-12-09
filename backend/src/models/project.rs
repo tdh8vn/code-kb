@@ -42,6 +42,7 @@ impl From<ProjectRow> for Project {
     }
 }
 
+/// Project status state machine (P9-038: Added Configured, Enriching, Enriched)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectStatus {
@@ -50,6 +51,9 @@ pub enum ProjectStatus {
     Uploaded,
     Indexing,
     Indexed,
+    Configured,  // P9-038: After indexed, before enriching
+    Enriching,
+    Enriched,
     Error,
     Deleted,
 }
@@ -62,6 +66,9 @@ impl ProjectStatus {
             ProjectStatus::Uploaded => "uploaded",
             ProjectStatus::Indexing => "indexing",
             ProjectStatus::Indexed => "indexed",
+            ProjectStatus::Configured => "configured",
+            ProjectStatus::Enriching => "enriching",
+            ProjectStatus::Enriched => "enriched",
             ProjectStatus::Error => "error",
             ProjectStatus::Deleted => "deleted",
         }
@@ -74,6 +81,9 @@ impl ProjectStatus {
             "uploaded" => ProjectStatus::Uploaded,
             "indexing" => ProjectStatus::Indexing,
             "indexed" => ProjectStatus::Indexed,
+            "configured" => ProjectStatus::Configured,
+            "enriching" => ProjectStatus::Enriching,
+            "enriched" => ProjectStatus::Enriched,
             "error" => ProjectStatus::Error,
             "deleted" => ProjectStatus::Deleted,
             _ => ProjectStatus::Created, // Default

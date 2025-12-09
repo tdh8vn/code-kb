@@ -18,6 +18,7 @@ const FeaturesPage = lazy(() => import('./pages/project/features/FeaturesPage').
 const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/SystemPromptPage').then(m => ({ default: m.SystemPromptPage })))
 const ProjectConfigPage = lazy(() => import('./pages/project/config/ProjectConfigPage').then(m => ({ default: m.ProjectConfigPage })))
 const IndexPlanPage = lazy(() => import('./pages/project/IndexPlanPage').then(m => ({ default: m.IndexPlanPage })))
+const PostIndexConfigPage = lazy(() => import('./pages/project/PostIndexConfigPage').then(m => ({ default: m.PostIndexConfigPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -155,6 +156,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <ProjectConfigPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/post-index-config"
+                element={
+                  <ProtectedRoute>
+                    <PostIndexConfigPage />
                   </ProtectedRoute>
                 }
               />
