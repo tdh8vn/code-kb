@@ -32,7 +32,7 @@ interface TabStatus {
 }
 
 export function PostIndexConfigPage() {
-  const { projectId } = useParams<{ projectId: string }>()
+  const { id: projectId } = useParams<{ id: string }>()
   const navigate = useNavigate()
 
   const [activeTab, setActiveTab] = useState<TabId>('features')

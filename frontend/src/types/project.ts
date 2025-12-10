@@ -161,12 +161,17 @@ export interface LanguageStats {
   processor?: string
 }
 
+// by_language can be either new format (LanguageStats) or old format (just count)
+export type LanguageStatsValue = LanguageStats | number
+
 export interface IndexPlanStats {
   total_files: number
   indexable_files: number
   non_indexable_files: number
-  total_bytes: number
-  by_language: Record<string, LanguageStats>
+  total_bytes?: number
+  total_size_bytes?: number // backward compatibility
+  total_size_mb?: number    // backward compatibility
+  by_language: Record<string, LanguageStatsValue>
   by_extension?: Record<string, number>
 }
 

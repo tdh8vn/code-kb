@@ -536,14 +536,26 @@ export function DynamicNodeTypeEditor({
                   <textarea
                     value={editingType.extraction_prompt}
                     onChange={(e) => setEditingType({ ...editingType, extraction_prompt: e.target.value })}
-                    placeholder="Describe what information to extract from the file..."
-                    rows={4}
-                    className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-purple-500 focus:border-purple-500"
+                    placeholder={`Analyze the following file and extract:
+
+{{code_snippet}}
+
+Based on the code above, provide the following fields in JSON format:`}
+                    rows={8}
+                    className="w-full font-mono text-sm border border-gray-300 rounded-md px-3 py-2 focus:ring-purple-500 focus:border-purple-500"
                   />
-                  <p className="text-xs text-gray-500 mt-1">
-                    The LLM will use this prompt to extract structured data from each file.
-                    Be specific about what fields to extract.
-                  </p>
+                  <div className="mt-2 p-2 bg-gray-50 border border-gray-200 rounded text-xs">
+                    <p className="font-medium text-gray-700 mb-1">Available Placeholders:</p>
+                    <ul className="space-y-1 text-gray-600">
+                      <li><code className="bg-gray-200 px-1 rounded">{'{{code_snippet}}'}</code> - File content (use to control where code appears in prompt)</li>
+                      <li><code className="bg-gray-200 px-1 rounded">{'{{file_path}}'}</code> - Full file path</li>
+                      <li><code className="bg-gray-200 px-1 rounded">{'{{file_name}}'}</code> - File name only</li>
+                      <li><code className="bg-gray-200 px-1 rounded">{'{{file_extension}}'}</code> - File extension</li>
+                    </ul>
+                    <p className="mt-2 text-gray-500">
+                      If <code className="bg-gray-200 px-1 rounded">{'{{code_snippet}}'}</code> is not included, the file content will be appended at the end of the prompt.
+                    </p>
+                  </div>
                 </div>
 
                 {/* Output fields */}

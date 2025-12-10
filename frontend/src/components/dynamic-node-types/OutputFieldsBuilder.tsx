@@ -1,12 +1,38 @@
 // P9-029: OutputFieldsBuilder - Builder for output field definitions
 import { useState } from 'react'
-import { Plus, Trash2, GripVertical, AlertCircle } from 'lucide-react'
+import { Plus, Trash2, GripVertical, AlertCircle, FileJson, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import type { OutputFieldDef, OutputFieldType } from '@/types/dynamic-node-type'
 
 interface OutputFieldsBuilderProps {
   fields: OutputFieldDef[]
   onChange: (fields: OutputFieldDef[]) => void
+}
+
+// Helper function to infer field type from JSON value
+function inferFieldType(value: unknown): OutputFieldType {
+  if (value === null || value === undefined) return 'string'
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? 'integer' : 'string' // float -> string for simplicity
+  }
+  if (Array.isArray(value)) {
+    // Check if array of strings
+    if (value.every(v => typeof v === 'string')) return 'string_array'
+    return 'object' // Complex array -> object
+  }
+  if (typeof value === 'object') return 'object'
+  return 'string'
+}
+
+// Convert JSON sample to OutputFieldDef array
+function jsonSampleToFields(json: Record<string, unknown>): OutputFieldDef[] {
+  return Object.entries(json).map(([key, value]) => ({
+    name: key,
+    field_type: inferFieldType(value),
+    description: `Extracted from sample: ${JSON.stringify(value).substring(0, 50)}`,
+    required: false,
+  }))
 }
 
 const FIELD_TYPES: { value: OutputFieldType; label: string; example: string }[] = [
@@ -36,6 +62,34 @@ const DEFAULT_FIELD: EditingField = {
 export function OutputFieldsBuilder({ fields, onChange }: OutputFieldsBuilderProps) {
   const [editingField, setEditingField] = useState<EditingField | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [showJsonImport, setShowJsonImport] = useState(false)
+  const [jsonInput, setJsonInput] = useState('')
+  const [jsonError, setJsonError] = useState<string | null>(null)
+
+  // Handle JSON import
+  const handleImportJson = () => {
+    setJsonError(null)
+    try {
+      const parsed = JSON.parse(jsonInput)
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        setJsonError('JSON must be an object (not array or primitive)')
+        return
+      }
+      const newFields = jsonSampleToFields(parsed)
+      if (newFields.length === 0) {
+        setJsonError('No fields found in JSON sample')
+        return
+      }
+      // Merge with existing fields, avoiding duplicates
+      const existingNames = new Set(fields.map(f => f.name))
+      const fieldsToAdd = newFields.filter(f => !existingNames.has(f.name))
+      onChange([...fields, ...fieldsToAdd])
+      setShowJsonImport(false)
+      setJsonInput('')
+    } catch (e) {
+      setJsonError('Invalid JSON format')
+    }
+  }
 
   // Add or update field
   const handleSaveField = () => {
@@ -198,6 +252,76 @@ export function OutputFieldsBuilder({ fields, onChange }: OutputFieldsBuilderPro
         </div>
       )}
 
+      {/* JSON Import form */}
+      {showJsonImport && (
+        <div className="border border-blue-200 bg-blue-50 rounded-md p-3 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-medium text-blue-700">
+              <FileJson className="h-4 w-4" />
+              Import from JSON Sample
+            </div>
+            <button
+              onClick={() => {
+                setShowJsonImport(false)
+                setJsonInput('')
+                setJsonError(null)
+              }}
+              className="text-blue-500 hover:text-blue-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {jsonError && (
+            <div className="flex items-center gap-2 text-sm text-red-600">
+              <AlertCircle className="h-4 w-4" />
+              {jsonError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              Paste JSON Sample (expected LLM output)
+            </label>
+            <textarea
+              value={jsonInput}
+              onChange={(e) => setJsonInput(e.target.value)}
+              placeholder={`{
+  "title": "Page Title",
+  "description": "Description text",
+  "form_fields": ["field1", "field2"],
+  "has_validation": true,
+  "field_count": 5
+}`}
+              rows={8}
+              className="w-full font-mono text-xs border border-gray-300 rounded px-2 py-1.5 focus:ring-blue-500 focus:border-blue-500 bg-gray-900 text-green-400"
+              spellCheck={false}
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              Paste a sample JSON that represents the expected output. Field types will be auto-detected.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={handleImportJson} disabled={!jsonInput.trim()}>
+              <FileJson className="h-4 w-4 mr-1" />
+              Import Fields
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setShowJsonImport(false)
+                setJsonInput('')
+                setJsonError(null)
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Add field form */}
       {editingField ? (
         <div className="border border-purple-200 bg-white rounded-md p-3 space-y-3">
@@ -287,17 +411,27 @@ export function OutputFieldsBuilder({ fields, onChange }: OutputFieldsBuilderPro
             </Button>
           </div>
         </div>
-      ) : (
-        <Button variant="outline" onClick={handleAddField} className="w-full">
-          <Plus className="h-4 w-4 mr-1" />
-          Add Output Field
-        </Button>
-      )}
+      ) : !showJsonImport ? (
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={handleAddField} className="flex-1">
+            <Plus className="h-4 w-4 mr-1" />
+            Add Field
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setShowJsonImport(true)}
+            className="flex-1"
+          >
+            <FileJson className="h-4 w-4 mr-1" />
+            Import from JSON
+          </Button>
+        </div>
+      ) : null}
 
       {/* Empty state */}
-      {fields.length === 0 && !editingField && (
+      {fields.length === 0 && !editingField && !showJsonImport && (
         <p className="text-sm text-gray-500 text-center py-2">
-          No output fields defined. Add fields to specify what data the LLM should extract.
+          No output fields defined. Add fields manually or import from a JSON sample.
         </p>
       )}
     </div>

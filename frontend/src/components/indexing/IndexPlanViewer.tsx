@@ -44,21 +44,21 @@ const LANGUAGE_COLORS: Record<string, string> = {
   php: 'bg-indigo-100 text-indigo-800',
 }
 
-// Processor display names and colors
+// Processor display names and colors (keys match backend TreeSitter* names)
 const PROCESSOR_DISPLAY: Record<string, { name: string; color: string }> = {
-  python_processor: { name: 'Python', color: 'text-blue-600' },
-  javascript_processor: { name: 'JavaScript', color: 'text-yellow-600' },
-  typescript_processor: { name: 'TypeScript', color: 'text-blue-500' },
-  java_processor: { name: 'Java', color: 'text-orange-600' },
-  rust_processor: { name: 'Rust', color: 'text-orange-500' },
-  go_processor: { name: 'Go', color: 'text-cyan-600' },
-  cpp_processor: { name: 'C++', color: 'text-purple-600' },
-  c_processor: { name: 'C', color: 'text-gray-600' },
-  csharp_processor: { name: 'C#', color: 'text-green-600' },
-  ruby_processor: { name: 'Ruby', color: 'text-red-600' },
-  php_processor: { name: 'PHP', color: 'text-indigo-600' },
-  swift_processor: { name: 'Swift', color: 'text-orange-500' },
-  kotlin_processor: { name: 'Kotlin', color: 'text-purple-500' },
+  TreeSitterPython: { name: 'Python', color: 'text-blue-600' },
+  TreeSitterJavaScript: { name: 'JavaScript', color: 'text-yellow-600' },
+  TreeSitterTypeScript: { name: 'TypeScript', color: 'text-blue-500' },
+  TreeSitterJava: { name: 'Java', color: 'text-orange-600' },
+  TreeSitterRust: { name: 'Rust', color: 'text-orange-500' },
+  TreeSitterGo: { name: 'Go', color: 'text-cyan-600' },
+  TreeSitterCpp: { name: 'C++', color: 'text-purple-600' },
+  TreeSitterC: { name: 'C', color: 'text-gray-600' },
+  TreeSitterCSharp: { name: 'C#', color: 'text-green-600' },
+  TreeSitterRuby: { name: 'Ruby', color: 'text-red-600' },
+  TreeSitterPhp: { name: 'PHP', color: 'text-indigo-600' },
+  TreeSitterSwift: { name: 'Swift', color: 'text-orange-500' },
+  TreeSitterKotlin: { name: 'Kotlin', color: 'text-purple-500' },
 }
 
 interface TreeNodeProps {
@@ -213,24 +213,45 @@ interface StatsCardProps {
   stats: IndexPlanStats
 }
 
+// Helper to check if value is LanguageStats object or just a number (old format)
+function isLanguageStats(value: unknown): value is { files: number; bytes: number; processor?: string } {
+  return typeof value === 'object' && value !== null && 'files' in value
+}
+
 function StatsCard({ stats }: StatsCardProps) {
   const formatBytes = (bytes: number): string => {
+    if (!bytes || isNaN(bytes)) return '0 B'
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   }
 
-  const sortedLanguages = useMemo(() => {
-    return Object.entries(stats.by_language)
-      .sort(([, a], [, b]) => b.files - a.files)
-      .slice(0, 8)
+  // Get total bytes - handle both old and new field names
+  const totalBytes = stats.total_bytes ?? stats.total_size_bytes ?? 0
+
+  // Normalize language stats to handle both old (number) and new (LanguageStats) formats
+  const normalizedLanguages = useMemo(() => {
+    return Object.entries(stats.by_language).map(([lang, value]) => {
+      if (isLanguageStats(value)) {
+        return { lang, files: value.files, bytes: value.bytes, processor: value.processor }
+      } else {
+        // Old format: value is just the file count
+        return { lang, files: value as number, bytes: 0, processor: undefined }
+      }
+    })
   }, [stats.by_language])
+
+  const sortedLanguages = useMemo(() => {
+    return normalizedLanguages
+      .sort((a, b) => b.files - a.files)
+      .slice(0, 8)
+  }, [normalizedLanguages])
 
   // Calculate files with/without processor
   const { withProcessor, withoutProcessor } = useMemo(() => {
     let with_proc = 0
     let without_proc = 0
-    Object.values(stats.by_language).forEach((langStats) => {
+    normalizedLanguages.forEach((langStats) => {
       if (langStats.processor) {
         with_proc += langStats.files
       } else {
@@ -238,7 +259,7 @@ function StatsCard({ stats }: StatsCardProps) {
       }
     })
     return { withProcessor: with_proc, withoutProcessor: without_proc }
-  }, [stats.by_language])
+  }, [normalizedLanguages])
 
   return (
     <div className="bg-white rounded-lg border border-gray-200 px-3 py-2">
@@ -269,23 +290,23 @@ function StatsCard({ stats }: StatsCardProps) {
             </>
           )}
         </div>
-        <span className="text-gray-500">{formatBytes(stats.total_bytes)}</span>
+        <span className="text-gray-500">{formatBytes(totalBytes)}</span>
       </div>
 
       {/* Compact language tags */}
       {sortedLanguages.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-gray-100">
-          {sortedLanguages.map(([lang, langStats]) => {
+          {sortedLanguages.map((langStats) => {
             const hasProcessor = !!langStats.processor
             return (
               <span
-                key={lang}
+                key={langStats.lang}
                 className={`inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded ${
-                  LANGUAGE_COLORS[lang] || 'bg-gray-100 text-gray-600'
+                  LANGUAGE_COLORS[langStats.lang] || 'bg-gray-100 text-gray-600'
                 } ${!hasProcessor ? 'ring-1 ring-amber-400' : ''}`}
-                title={hasProcessor ? `${lang}: ${langStats.files} files (${langStats.processor})` : `${lang}: ${langStats.files} files (no parser)`}
+                title={hasProcessor ? `${langStats.lang}: ${langStats.files} files (${langStats.processor})` : `${langStats.lang}: ${langStats.files} files (no parser)`}
               >
-                {LANGUAGE_ICONS[lang] || lang.slice(0, 3)}
+                {LANGUAGE_ICONS[langStats.lang] || langStats.lang.slice(0, 3)}
                 <span className="font-medium">{langStats.files}</span>
                 {!hasProcessor && <span className="text-amber-600">!</span>}
               </span>

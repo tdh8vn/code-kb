@@ -3,6 +3,71 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import type { ProjectConfig, UpdateProjectConfigRequest } from '@/types/project'
 
+// Tag input component - defined outside to prevent re-creation on each render
+interface TagInputProps {
+  label: string
+  placeholder: string
+  value: string
+  onChange: (v: string) => void
+  tags: string[]
+  onAddTag: () => void
+  onRemoveTag: (tag: string) => void
+  onKeyDown: (e: React.KeyboardEvent) => void
+}
+
+function TagInput({
+  label,
+  placeholder,
+  value,
+  onChange,
+  tags,
+  onAddTag,
+  onRemoveTag,
+  onKeyDown,
+}: TagInputProps) {
+  return (
+    <div className="space-y-3">
+      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+        {label}
+      </label>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={placeholder}
+          className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+        />
+        <Button type="button" variant="outline" onClick={onAddTag}>
+          Add
+        </Button>
+      </div>
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {tags.map((tag) => (
+            <span
+              key={tag}
+              className="inline-flex items-center gap-1 px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 rounded-full text-sm"
+            >
+              {tag}
+              <button
+                type="button"
+                onClick={() => onRemoveTag(tag)}
+                className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface SystemOverviewWizardProps {
   initialConfig?: ProjectConfig | null
   onSave: (data: UpdateProjectConfigRequest) => Promise<void>
@@ -99,67 +164,6 @@ export function SystemOverviewWizard({
       addTag(value, list, setList, setInput)
     }
   }
-
-  // Tag input component
-  const TagInput = ({
-    label,
-    placeholder,
-    value,
-    onChange,
-    tags,
-    onAddTag,
-    onRemoveTag,
-    onKeyDown,
-  }: {
-    label: string
-    placeholder: string
-    value: string
-    onChange: (v: string) => void
-    tags: string[]
-    onAddTag: () => void
-    onRemoveTag: (tag: string) => void
-    onKeyDown: (e: React.KeyboardEvent) => void
-  }) => (
-    <div className="space-y-3">
-      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-        {label}
-      </label>
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={placeholder}
-          className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-        />
-        <Button type="button" variant="outline" onClick={onAddTag}>
-          Add
-        </Button>
-      </div>
-      {tags.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {tags.map((tag) => (
-            <span
-              key={tag}
-              className="inline-flex items-center gap-1 px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 rounded-full text-sm"
-            >
-              {tag}
-              <button
-                type="button"
-                onClick={() => onRemoveTag(tag)}
-                className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200"
-              >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  )
 
   const renderStepContent = () => {
     switch (currentStep) {

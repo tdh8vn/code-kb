@@ -19,6 +19,8 @@ const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/System
 const ProjectConfigPage = lazy(() => import('./pages/project/config/ProjectConfigPage').then(m => ({ default: m.ProjectConfigPage })))
 const IndexPlanPage = lazy(() => import('./pages/project/IndexPlanPage').then(m => ({ default: m.IndexPlanPage })))
 const PostIndexConfigPage = lazy(() => import('./pages/project/PostIndexConfigPage').then(m => ({ default: m.PostIndexConfigPage })))
+const EnrichmentRulesPage = lazy(() => import('./pages/project/enrichment-rules/EnrichmentRulesPage').then(m => ({ default: m.EnrichmentRulesPage })))
+const DynamicNodeTypesPage = lazy(() => import('./pages/project/dynamic-node-types/DynamicNodeTypesPage').then(m => ({ default: m.DynamicNodeTypesPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -164,6 +166,22 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <PostIndexConfigPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/enrichment-rules"
+                element={
+                  <ProtectedRoute>
+                    <EnrichmentRulesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/dynamic-node-types"
+                element={
+                  <ProtectedRoute>
+                    <DynamicNodeTypesPage />
                   </ProtectedRoute>
                 }
               />
