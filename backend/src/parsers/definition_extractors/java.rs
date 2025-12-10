@@ -582,6 +582,116 @@ mod tests {
         let signature = build_method_signature("foo", &params);
         assert_eq!(signature, "foo(int,String)");
     }
+
+    // ==================== Inheritance Tests ====================
+
+    #[test]
+    fn test_extract_base_classes_simple_extends() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public class Dog extends Animal {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        // Find class_declaration node
+        let class_node = root.child(0).unwrap();
+        assert_eq!(class_node.kind(), "class_declaration");
+
+        let bases = extract_base_classes(class_node, code);
+        assert_eq!(bases, vec!["Animal"]);
+    }
+
+    #[test]
+    fn test_extract_base_classes_implements_single() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public class Task implements Runnable {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert_eq!(bases, vec!["Runnable"]);
+    }
+
+    #[test]
+    fn test_extract_base_classes_implements_multiple() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public class Task implements Runnable, Serializable {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert!(bases.contains(&"Runnable".to_string()));
+        assert!(bases.contains(&"Serializable".to_string()));
+    }
+
+    #[test]
+    fn test_extract_base_classes_extends_and_implements() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public class MyThread extends Thread implements Runnable {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert!(bases.contains(&"Thread".to_string()));
+        assert!(bases.contains(&"Runnable".to_string()));
+    }
+
+    #[test]
+    fn test_extract_base_classes_generic_type() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public interface UserRepo extends JpaRepository<User, Long> {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let interface_node = root.child(0).unwrap();
+        assert_eq!(interface_node.kind(), "interface_declaration");
+
+        let bases = extract_base_classes(interface_node, code);
+        // Should extract the full generic type
+        assert_eq!(bases.len(), 1);
+        assert!(bases[0].contains("JpaRepository"));
+    }
+
+    #[test]
+    fn test_extract_base_classes_interface_extends_multiple() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public interface MyInterface extends InterfaceA, InterfaceB {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let interface_node = root.child(0).unwrap();
+        let bases = extract_base_classes(interface_node, code);
+        assert!(bases.contains(&"InterfaceA".to_string()));
+        assert!(bases.contains(&"InterfaceB".to_string()));
+    }
+
+    #[test]
+    fn test_extract_base_classes_no_inheritance() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_java::LANGUAGE.into()).unwrap();
+
+        let code = b"public class SimpleClass {}";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert!(bases.is_empty());
+    }
 }
 
 /// Extract all methods from Java classes.

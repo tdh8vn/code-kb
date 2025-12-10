@@ -599,10 +599,101 @@ mod tests {
         assert!(query.contains("@class"));
     }
 
+    // ==================== Inheritance Tests ====================
+
     #[test]
-    fn test_extract_base_classes() {
-        // This would need actual Tree-sitter setup to test properly
-        // Placeholder for now
-        assert!(true);
+    fn test_extract_base_classes_single() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+
+        let code = b"class Dog(Animal):
+    pass";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        assert_eq!(class_node.kind(), "class_definition");
+
+        let bases = extract_base_classes(class_node, code);
+        assert_eq!(bases, vec!["Animal"]);
+    }
+
+    #[test]
+    fn test_extract_base_classes_multiple() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+
+        let code = b"class MyClass(Base1, Base2, Base3):
+    pass";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert_eq!(bases.len(), 3);
+        assert!(bases.contains(&"Base1".to_string()));
+        assert!(bases.contains(&"Base2".to_string()));
+        assert!(bases.contains(&"Base3".to_string()));
+    }
+
+    #[test]
+    fn test_extract_base_classes_no_inheritance() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+
+        let code = b"class SimpleClass:
+    pass";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert!(bases.is_empty());
+    }
+
+    #[test]
+    fn test_extract_base_classes_with_module_path() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+
+        let code = b"class MyRepo(django.db.models.Model):
+    pass";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert_eq!(bases.len(), 1);
+        assert!(bases[0].contains("Model") || bases[0].contains("django"));
+    }
+
+    #[test]
+    fn test_extract_base_classes_generic_type() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+
+        let code = b"class MyList(List[int]):
+    pass";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert!(!bases.is_empty());
+    }
+
+    #[test]
+    fn test_extract_base_classes_abc() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+
+        let code = b"class MyAbstract(ABC):
+    pass";
+        let tree = parser.parse(code, None).unwrap();
+        let root = tree.root_node();
+
+        let class_node = root.child(0).unwrap();
+        let bases = extract_base_classes(class_node, code);
+        assert_eq!(bases, vec!["ABC"]);
     }
 }

@@ -1442,7 +1442,22 @@ impl DefinitionProcessorImpl {
         let inheritance = self.class_inheritance.read().unwrap();
 
         for (child_qn, base_classes) in inheritance.iter() {
+            // Get module QN from child class QN (e.g., "com.app.models.User" → "com.app.models")
+            let module_qn = child_qn
+                .rfind('.')
+                .map(|i| &child_qn[..i])
+                .unwrap_or(child_qn);
+
             for base_class in base_classes {
+                // Extract simple type name from generic type (e.g., "JpaRepository<User, Long>" → "JpaRepository")
+                let simple_name = extract_simple_type_name(base_class);
+
+                // Resolve to FQN using imports
+                let resolved_type = self.resolve_type_to_fqn(&simple_name, module_qn, Language::Java);
+
+                // Track for external package resolution
+                self.track_referenced_type(&resolved_type);
+
                 // Create INHERITS relationship
                 // Note: We use "Class" as the parent type, but it could also be an interface
                 // This will be refined when we implement interface detection
@@ -1450,7 +1465,7 @@ impl DefinitionProcessorImpl {
                 self.ingestor.add_relationship(
                     child_qn,
                     "INHERITS",
-                    base_class,
+                    &resolved_type,
                 );
 
                 result.relationships_count += 1;
@@ -1458,5 +1473,20 @@ impl DefinitionProcessorImpl {
         }
 
         Ok(())
+    }
+}
+
+/// Extract simple type name from a generic type string.
+/// Examples:
+/// - "JpaRepository<User, Long>" → "JpaRepository"
+/// - "Comparable<T>" → "Comparable"
+/// - "HashMap" → "HashMap"
+/// - "java.util.List<String>" → "java.util.List"
+fn extract_simple_type_name(type_str: &str) -> String {
+    // Find first '<' and take everything before it
+    if let Some(idx) = type_str.find('<') {
+        type_str[..idx].to_string()
+    } else {
+        type_str.to_string()
     }
 }
