@@ -35,6 +35,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::models::{
     CreateProjectRequest, Project, ProjectResponse, ProjectRow, ProjectStatus, UpdateProjectRequest,
+    ProjectConfigRow, ProjectConfigResponse, UpdateProjectConfigRequest,
 };
 
 /// Query parameters for listing projects.
@@ -483,6 +484,98 @@ impl ProjectService {
         .map_err(|e| AppError::Database(format!("Failed to count projects: {}", e)))?;
 
         Ok(result.0)
+    }
+
+    // ==================== Project Config Methods ====================
+
+    /// Get project configuration.
+    ///
+    /// # Arguments
+    ///
+    /// * `user_id` - The ID of the user (for ownership check)
+    /// * `project_id` - The ID of the project
+    ///
+    /// # Returns
+    ///
+    /// The project config response if found.
+    pub async fn get_config(
+        &self,
+        user_id: &str,
+        project_id: &str,
+    ) -> Result<ProjectConfigResponse, AppError> {
+        // First check project exists and user owns it
+        let _ = self.get_project(user_id, project_id).await?;
+
+        // Try to get existing config
+        let config = sqlx::query_as::<_, ProjectConfigRow>(
+            "SELECT project_id, system_overview, tech_stack, domains, feature_mapping, critical_components, created_at, updated_at FROM project_configs WHERE project_id = ?",
+        )
+        .bind(project_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch config: {}", e)))?;
+
+        match config {
+            Some(row) => Ok(ProjectConfigResponse::from(row)),
+            None => Err(AppError::NotFound(format!(
+                "Config for project {} not found",
+                project_id
+            ))),
+        }
+    }
+
+    /// Update or create project configuration.
+    ///
+    /// # Arguments
+    ///
+    /// * `user_id` - The ID of the user (for ownership check)
+    /// * `project_id` - The ID of the project
+    /// * `request` - The config update request
+    ///
+    /// # Returns
+    ///
+    /// The updated project config response.
+    pub async fn update_config(
+        &self,
+        user_id: &str,
+        project_id: &str,
+        request: UpdateProjectConfigRequest,
+    ) -> Result<ProjectConfigResponse, AppError> {
+        // First check project exists and user owns it
+        let _ = self.get_project(user_id, project_id).await?;
+
+        // Convert request fields to JSON values
+        let system_overview_json = request.system_overview.map(|s| serde_json::json!(s));
+        let tech_stack_json = request.tech_stack.map(|v| serde_json::json!(v));
+        let domains_json = request.business_domains.map(|v| serde_json::json!(v));
+        let critical_components_json = request.critical_components.map(|v| serde_json::json!(v));
+
+        // Use INSERT ... ON DUPLICATE KEY UPDATE for upsert
+        sqlx::query(
+            r#"
+            INSERT INTO project_configs (project_id, system_overview, tech_stack, domains, critical_components, feature_mapping)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+                system_overview = COALESCE(VALUES(system_overview), system_overview),
+                tech_stack = COALESCE(VALUES(tech_stack), tech_stack),
+                domains = COALESCE(VALUES(domains), domains),
+                critical_components = COALESCE(VALUES(critical_components), critical_components),
+                feature_mapping = COALESCE(VALUES(feature_mapping), feature_mapping),
+                updated_at = NOW()
+            "#,
+        )
+        .bind(project_id)
+        .bind(&system_overview_json)
+        .bind(&tech_stack_json)
+        .bind(&domains_json)
+        .bind(&critical_components_json)
+        .bind(&request.feature_mapping)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to update config: {}", e)))?;
+
+        // Return updated config
+        self.get_config(user_id, project_id).await
     }
 }
 

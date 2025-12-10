@@ -388,18 +388,33 @@ pub async fn bulk_import_features(
         }
     }
 
-    // Convert to create requests
-    let create_requests = parser.to_create_requests(&parse_result.features);
-
-    // Create features in order (parents first)
+    // Create features using create_feature_with_depth to skip parent validation
+    // The parser has already validated the hierarchy, and we pass depth directly
     let mut created_count = 0;
     let mut failed_count = 0;
     let mut create_errors: Vec<CreateErrorInfo> = Vec::new();
     let mut created_features: Vec<String> = Vec::new();
 
-    for create_req in create_requests {
+    // Sort features by depth to ensure parents are created before children
+    let mut sorted_features = parse_result.features.clone();
+    sorted_features.sort_by_key(|f| f.depth);
+
+    for parsed_feature in sorted_features {
+        let create_req = CreateFeatureRequest {
+            code: parsed_feature.code.clone(),
+            name: parsed_feature.name.clone(),
+            description: parsed_feature.description.clone(),
+            criticality: parsed_feature.criticality.clone(),
+            owner_team: None,
+            package_patterns: Vec::new(),
+            keywords: Vec::new(),
+            parent_code: parsed_feature.parent_code.clone(),
+        };
+
         let code = create_req.code.clone();
-        match feature_service.create_feature(&project_id, create_req).await {
+        let depth = parsed_feature.depth as i32;
+
+        match feature_service.create_feature_with_depth(&project_id, create_req, depth).await {
             Ok(_) => {
                 created_count += 1;
                 created_features.push(code);
@@ -516,26 +531,10 @@ pub async fn get_embedding_stats(
 }
 
 /// Configure feature routes
-pub fn configure(cfg: &mut web::ServiceConfig) {
-    cfg.service(
-        web::scope("/projects/{project_id}/features")
-            // Analysis endpoints (must come before /{feature_code})
-            .route("/analysis", web::get().to(get_clustering_report))
-            .route("/unassigned", web::get().to(get_unassigned_entities))
-            // Bulk import endpoint (P9-008)
-            .route("/bulk-import", web::post().to(bulk_import_features))
-            // Embedding endpoints (P5-023)
-            .route("/embed", web::post().to(embed_features))
-            .route("/search", web::get().to(search_features))
-            .route("/embedding-stats", web::get().to(get_embedding_stats))
-            // CRUD endpoints
-            .route("", web::post().to(create_feature))
-            .route("", web::get().to(list_features))
-            .route("/{feature_code}", web::get().to(get_feature))
-            .route("/{feature_code}", web::put().to(update_feature))
-            .route("/{feature_code}", web::delete().to(delete_feature))
-            // Assignment endpoints
-            .route("/{feature_code}/assign", web::post().to(assign_entity_to_feature))
-            .route("/{feature_code}/assign", web::delete().to(remove_entity_from_feature))
-    );
+/// NOTE: Feature routes are now configured in configure_projects() to avoid
+/// route conflicts with the /projects scope. This function is kept for backward
+/// compatibility but no longer registers any routes.
+#[allow(dead_code)]
+pub fn configure_features(_cfg: &mut web::ServiceConfig) {
+    // Routes moved to configure_projects() in projects.rs
 }

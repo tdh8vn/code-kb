@@ -11,7 +11,7 @@ use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
-use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest};
+use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest, UpdateProjectConfigRequest};
 use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService};
 
 /// Query parameters for listing projects (from URL query string).
@@ -221,6 +221,55 @@ pub async fn get_project_status(
     })))
 }
 
+/// GET /api/projects/{id}/config
+///
+/// Get project configuration.
+///
+/// Response: 200 OK with ProjectConfigResponse, or 404 Not Found
+pub async fn get_project_config(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let config = project_service.get_config(&user_id, &project_id).await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "config": config
+    })))
+}
+
+/// PUT /api/projects/{id}/config
+///
+/// Update or create project configuration.
+///
+/// Request body:
+/// ```json
+/// {
+///     "system_overview": "System description",
+///     "tech_stack": ["React", "Rust"],
+///     "business_domains": ["Auth", "Payments"],
+///     "critical_components": ["AuthService"]
+/// }
+/// ```
+///
+/// Response: 200 OK with updated ProjectConfigResponse
+pub async fn update_project_config(
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+    request: web::Json<UpdateProjectConfigRequest>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+    let config = project_service
+        .update_config(&user_id, &project_id, request.into_inner())
+        .await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "config": config
+    })))
+}
+
 /// Configure project routes.
 ///
 /// Registers the following routes under /projects:
@@ -251,6 +300,27 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
     use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate, get_index_plan};
     use crate::api::graph::{get_nodes, get_node, get_edges, get_call_graph, get_stats, execute_query};
+    use crate::api::features::{
+        list_features, get_feature, create_feature, update_feature, delete_feature,
+        assign_entity_to_feature, remove_entity_from_feature,
+        get_clustering_report, get_unassigned_entities, bulk_import_features,
+        embed_features, search_features, get_embedding_stats,
+    };
+    use crate::api::enrichment_templates::{
+        list_enrichment_templates, get_enrichment_template, create_template, update_template, delete_template,
+        create_from_default, get_active_template, activate_template, get_template_schema,
+    };
+    use crate::api::enrichment_rules::{
+        list_rules, create_rule, get_rule, update_rule, delete_rule, delete_all_rules,
+        test_match, preview_matches, suggest_rules, toggle_rule,
+    };
+    use crate::api::dynamic_node_types::{
+        list_types, create_type, get_type, update_type, delete_type, delete_all_types,
+        preview_matches as preview_node_type_matches, toggle_type,
+    };
+    use crate::api::agent_config::{
+        get_agent_config, update_agent_config,
+    };
 
     cfg.service(
         web::scope("/projects")
@@ -260,6 +330,9 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}", web::put().to(update_project))
             .route("/{id}", web::delete().to(delete_project))
             .route("/{id}/status", web::get().to(get_project_status))
+            // Config routes
+            .route("/{id}/config", web::get().to(get_project_config))
+            .route("/{id}/config", web::put().to(update_project_config))
             // Upload routes
             .route("/{id}/upload", web::post().to(upload_source))
             .route("/{id}/upload/git", web::post().to(clone_git))
@@ -279,7 +352,54 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/graph/edges", web::get().to(get_edges))
             .route("/{id}/graph/call-graph/{qname:.*}", web::get().to(get_call_graph))
             .route("/{id}/graph/stats", web::get().to(get_stats))
-            .route("/{id}/graph/query", web::post().to(execute_query)),
+            .route("/{id}/graph/query", web::post().to(execute_query))
+            // Feature routes (P9-008) - must be in same scope to avoid conflict
+            .route("/{id}/features", web::get().to(list_features))
+            .route("/{id}/features", web::post().to(create_feature))
+            .route("/{id}/features/analysis", web::get().to(get_clustering_report))
+            .route("/{id}/features/unassigned", web::get().to(get_unassigned_entities))
+            .route("/{id}/features/bulk-import", web::post().to(bulk_import_features))
+            .route("/{id}/features/embed", web::post().to(embed_features))
+            .route("/{id}/features/search", web::get().to(search_features))
+            .route("/{id}/features/embedding-stats", web::get().to(get_embedding_stats))
+            .route("/{id}/features/{feature_code}", web::get().to(get_feature))
+            .route("/{id}/features/{feature_code}", web::put().to(update_feature))
+            .route("/{id}/features/{feature_code}", web::delete().to(delete_feature))
+            .route("/{id}/features/{feature_code}/assign", web::post().to(assign_entity_to_feature))
+            .route("/{id}/features/{feature_code}/assign", web::delete().to(remove_entity_from_feature))
+            // Enrichment template routes - must be in same scope to avoid conflict
+            .route("/{id}/enrichment-templates", web::get().to(list_enrichment_templates))
+            .route("/{id}/enrichment-templates", web::post().to(create_template))
+            .route("/{id}/enrichment-templates/from-default", web::post().to(create_from_default))
+            .route("/{id}/enrichment-templates/active/{entity_type}", web::get().to(get_active_template))
+            .route("/{id}/enrichment-templates/{template_id}", web::get().to(get_enrichment_template))
+            .route("/{id}/enrichment-templates/{template_id}", web::put().to(update_template))
+            .route("/{id}/enrichment-templates/{template_id}", web::delete().to(delete_template))
+            .route("/{id}/enrichment-templates/{template_id}/activate", web::post().to(activate_template))
+            .route("/{id}/enrichment-templates/{template_id}/schema", web::get().to(get_template_schema))
+            // Enrichment rules routes (P9-019, P9-021)
+            .route("/{id}/enrichment-rules", web::get().to(list_rules))
+            .route("/{id}/enrichment-rules", web::post().to(create_rule))
+            .route("/{id}/enrichment-rules", web::delete().to(delete_all_rules))
+            .route("/{id}/enrichment-rules/match", web::post().to(test_match))
+            .route("/{id}/enrichment-rules/preview", web::post().to(preview_matches))
+            .route("/{id}/enrichment-rules/suggest", web::post().to(suggest_rules))
+            .route("/{id}/enrichment-rules/{rule_id}", web::get().to(get_rule))
+            .route("/{id}/enrichment-rules/{rule_id}", web::put().to(update_rule))
+            .route("/{id}/enrichment-rules/{rule_id}", web::delete().to(delete_rule))
+            .route("/{id}/enrichment-rules/{rule_id}/toggle", web::post().to(toggle_rule))
+            // Dynamic node types routes
+            .route("/{id}/dynamic-node-types", web::get().to(list_types))
+            .route("/{id}/dynamic-node-types", web::post().to(create_type))
+            .route("/{id}/dynamic-node-types", web::delete().to(delete_all_types))
+            .route("/{id}/dynamic-node-types/preview", web::post().to(preview_node_type_matches))
+            .route("/{id}/dynamic-node-types/{type_id}", web::get().to(get_type))
+            .route("/{id}/dynamic-node-types/{type_id}", web::put().to(update_type))
+            .route("/{id}/dynamic-node-types/{type_id}", web::delete().to(delete_type))
+            .route("/{id}/dynamic-node-types/{type_id}/toggle", web::post().to(toggle_type))
+            // Agent config routes (P9-012)
+            .route("/{id}/agent-config", web::get().to(get_agent_config))
+            .route("/{id}/agent-config", web::put().to(update_agent_config)),
     );
 }
 

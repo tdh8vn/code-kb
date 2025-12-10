@@ -205,7 +205,7 @@ pub async fn activate_version(
 /// GET /api/system-prompt/templates
 ///
 /// List available system prompt templates.
-pub async fn list_templates(
+pub async fn list_system_prompt_templates(
     system_prompt_service: web::Data<SystemPromptService>,
 ) -> Result<impl Responder, AppError> {
     let templates = system_prompt_service.list_templates().await?;
@@ -222,7 +222,7 @@ pub async fn list_templates(
 /// GET /api/system-prompt/templates/{template_id}
 ///
 /// Get a template by ID.
-pub async fn get_template(
+pub async fn get_system_prompt_template(
     system_prompt_service: web::Data<SystemPromptService>,
     path: web::Path<TemplatePath>,
 ) -> Result<impl Responder, AppError> {
@@ -300,12 +300,12 @@ pub async fn check_staleness(
 }
 
 /// Configure system prompt routes
-pub fn configure(cfg: &mut web::ServiceConfig) {
+pub fn configure_system_prompts(cfg: &mut web::ServiceConfig) {
     // Template routes (no project context required)
     cfg.service(
         web::scope("/system-prompt/templates")
-            .route("", web::get().to(list_templates))
-            .route("/{template_id}", web::get().to(get_template)),
+            .route("", web::get().to(list_system_prompt_templates))
+            .route("/{template_id}", web::get().to(get_system_prompt_template)),
     );
 
     // Project-specific routes

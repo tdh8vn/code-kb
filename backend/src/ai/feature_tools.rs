@@ -50,6 +50,16 @@ pub struct GetFeatureDetailsArgs {
     pub code: String,
 }
 
+/// Get the names of all feature tools
+pub fn get_feature_tool_names() -> Vec<&'static str> {
+    vec!["search_features", "list_features", "get_feature_details"]
+}
+
+/// Check if a tool name is a feature tool
+pub fn is_feature_tool(name: &str) -> bool {
+    matches!(name, "search_features" | "list_features" | "get_feature_details")
+}
+
 /// Get all feature tool definitions for LLM
 ///
 /// Returns three tools:

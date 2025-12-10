@@ -113,7 +113,7 @@ pub async fn get_default_template(
 /// GET /api/projects/{project_id}/enrichment-templates
 ///
 /// List all enrichment templates for a project.
-pub async fn list_templates(
+pub async fn list_enrichment_templates(
     service: web::Data<EnrichmentTemplateService>,
     path: web::Path<String>,
     query: web::Query<ListTemplatesQuery>,
@@ -133,7 +133,7 @@ pub async fn list_templates(
 /// GET /api/projects/{project_id}/enrichment-templates/{template_id}
 ///
 /// Get a specific template by ID.
-pub async fn get_template(
+pub async fn get_enrichment_template(
     service: web::Data<EnrichmentTemplateService>,
     path: web::Path<EnrichmentTemplatePath>,
 ) -> Result<impl Responder, AppError> {
@@ -284,27 +284,14 @@ pub async fn get_template_schema(
 // ============================================================================
 
 /// Configure enrichment template routes
-pub fn configure(cfg: &mut web::ServiceConfig) {
-    // Default templates routes (no project context)
+/// NOTE: Project-specific routes (/{project_id}/enrichment-templates/*) are now configured
+/// in configure_projects() to avoid route conflicts with the /projects scope.
+/// This function only configures non-project routes (default templates).
+pub fn configure_enrichment_templates(cfg: &mut web::ServiceConfig) {
+    // Default templates routes (no project context) - these don't conflict
     cfg.service(
         web::scope("/enrichment-templates/defaults")
             .route("", web::get().to(list_default_templates))
             .route("/{template_id}", web::get().to(get_default_template)),
-    );
-
-    // Project-specific routes
-    cfg.service(
-        web::scope("/projects/{project_id}/enrichment-templates")
-            // Special routes (must come before /{template_id})
-            .route("/from-default", web::post().to(create_from_default))
-            .route("/active/{entity_type}", web::get().to(get_active_template))
-            // CRUD endpoints
-            .route("", web::get().to(list_templates))
-            .route("", web::post().to(create_template))
-            .route("/{template_id}", web::get().to(get_template))
-            .route("/{template_id}", web::put().to(update_template))
-            .route("/{template_id}", web::delete().to(delete_template))
-            .route("/{template_id}/activate", web::post().to(activate_template))
-            .route("/{template_id}/schema", web::get().to(get_template_schema)),
     );
 }

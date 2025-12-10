@@ -166,6 +166,100 @@ impl FeatureService {
         })
     }
 
+    /// Create a feature with explicit depth (for bulk imports)
+    /// This method skips parent validation since we trust the parser has validated the hierarchy
+    pub async fn create_feature_with_depth(
+        &self,
+        project_id: &str,
+        request: CreateFeatureRequest,
+        depth: i32,
+    ) -> Result<FeatureResponse, AppError> {
+        // Validate feature code format (uppercase, underscores, alphanumeric)
+        if !is_valid_feature_code(&request.code) {
+            return Err(AppError::BadRequest(
+                "Feature code must be uppercase alphanumeric with underscores (e.g., USER_AUTH)".to_string(),
+            ));
+        }
+
+        let graph_name = get_graph_name(project_id);
+        let now = Utc::now().timestamp();
+
+        // Create feature node (skip parent validation since depth is provided)
+        let package_patterns_json = serde_json::to_string(&request.package_patterns)
+            .unwrap_or_else(|_| "[]".to_string());
+        let keywords_json = serde_json::to_string(&request.keywords)
+            .unwrap_or_else(|_| "[]".to_string());
+
+        let create_query = format!(
+            r#"CREATE (f:{} {{
+                tenant_id: '{}',
+                code: '{}',
+                name: '{}',
+                description: '{}',
+                criticality: '{}',
+                owner_team: {},
+                package_patterns: '{}',
+                keywords: '{}',
+                display_order: 0,
+                parent_code: {},
+                depth: {},
+                created_at: {},
+                modified_at: {}
+            }}) RETURN f"#,
+            NodeType::Feature.as_str(),
+            escape_cypher_string(project_id),
+            escape_cypher_string(&request.code),
+            escape_cypher_string(&request.name),
+            escape_cypher_string(&request.description),
+            request.criticality.as_str(),
+            request.owner_team.as_ref()
+                .map(|t| format!("'{}'", escape_cypher_string(t)))
+                .unwrap_or_else(|| "null".to_string()),
+            escape_cypher_string(&package_patterns_json),
+            escape_cypher_string(&keywords_json),
+            request.parent_code.as_ref()
+                .map(|p| format!("'{}'", escape_cypher_string(p)))
+                .unwrap_or_else(|| "null".to_string()),
+            depth,
+            now,
+            now
+        );
+
+        self.falkordb_client
+            .query(&graph_name, &create_query)
+            .map_err(|e| AppError::InternalError(format!("Failed to create feature: {}", e)))?;
+
+        // Create HAS_FEATURE relationship from Project to Feature
+        let rel_query = format!(
+            r#"MATCH (p:{} {{tenant_id: '{}'}}), (f:{} {{code: '{}', tenant_id: '{}'}})
+            CREATE (p)-[:{}]->(f)"#,
+            NodeType::Project.as_str(),
+            escape_cypher_string(project_id),
+            NodeType::Feature.as_str(),
+            escape_cypher_string(&request.code),
+            escape_cypher_string(project_id),
+            RelationshipType::HasFeature.as_str()
+        );
+
+        let _ = self.falkordb_client.query(&graph_name, &rel_query);
+
+        Ok(FeatureResponse {
+            code: request.code,
+            name: request.name,
+            description: request.description,
+            criticality: request.criticality.as_str().to_string(),
+            owner_team: request.owner_team,
+            package_patterns: request.package_patterns,
+            keywords: request.keywords,
+            display_order: 0,
+            parent_code: request.parent_code,
+            depth,
+            children: vec![],
+            created_at: now,
+            modified_at: now,
+        })
+    }
+
     /// List all features for a project (with hierarchy)
     pub async fn list_features(
         &self,
