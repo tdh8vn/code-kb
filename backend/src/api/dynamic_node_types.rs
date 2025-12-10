@@ -68,9 +68,10 @@ pub async fn create_type(
 }
 
 /// Path parameters for type operations
+/// Note: `id` matches the route param `/{id}/dynamic-node-types/{type_id}`
 #[derive(serde::Deserialize)]
 pub struct TypePath {
-    pub project_id: String,
+    pub id: String,  // project_id from route /{id}/...
     pub type_id: String,
 }
 
@@ -86,13 +87,13 @@ pub async fn get_type(
     let params = path.into_inner();
 
     // Validate project exists and user owns it
-    let _ = project_service.get_project(&user_id, &params.project_id).await?;
+    let _ = project_service.get_project(&user_id, &params.id).await?;
 
     // Get type
     let node_type = type_service.get(&params.type_id).await?;
 
     // Verify type belongs to project
-    if node_type.project_id != params.project_id {
+    if node_type.project_id != params.id {
         return Err(AppError::NotFound(format!("Dynamic node type not found: {}", params.type_id)));
     }
 
@@ -114,11 +115,11 @@ pub async fn update_type(
     let params = path.into_inner();
 
     // Validate project exists and user owns it
-    let _ = project_service.get_project(&user_id, &params.project_id).await?;
+    let _ = project_service.get_project(&user_id, &params.id).await?;
 
     // Verify type exists and belongs to project
     let existing = type_service.get(&params.type_id).await?;
-    if existing.project_id != params.project_id {
+    if existing.project_id != params.id {
         return Err(AppError::NotFound(format!("Dynamic node type not found: {}", params.type_id)));
     }
 
@@ -142,11 +143,11 @@ pub async fn delete_type(
     let params = path.into_inner();
 
     // Validate project exists and user owns it
-    let _ = project_service.get_project(&user_id, &params.project_id).await?;
+    let _ = project_service.get_project(&user_id, &params.id).await?;
 
     // Verify type exists and belongs to project
     let existing = type_service.get(&params.type_id).await?;
-    if existing.project_id != params.project_id {
+    if existing.project_id != params.id {
         return Err(AppError::NotFound(format!("Dynamic node type not found: {}", params.type_id)));
     }
 
@@ -190,11 +191,11 @@ pub async fn toggle_type(
     let params = path.into_inner();
 
     // Validate project exists and user owns it
-    let _ = project_service.get_project(&user_id, &params.project_id).await?;
+    let _ = project_service.get_project(&user_id, &params.id).await?;
 
     // Verify type exists and belongs to project
     let existing = type_service.get(&params.type_id).await?;
-    if existing.project_id != params.project_id {
+    if existing.project_id != params.id {
         return Err(AppError::NotFound(format!("Dynamic node type not found: {}", params.type_id)));
     }
 

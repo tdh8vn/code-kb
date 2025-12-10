@@ -1,4 +1,4 @@
-//! AI/LLM integration module (P5-001, P5-002, P5-004, P5-006, P5-009, P5-010, P5-023, P5-035, P9-026, P9-027, P9-031)
+//! AI/LLM integration module (P5-001, P5-002, P5-004, P5-006, P5-009, P5-010, P5-023, P5-035, P5-061-071, P9-026, P9-027, P9-031)
 //!
 //! This module provides:
 //! - LLMProvider trait for different LLM backends
@@ -12,6 +12,7 @@
 //! - Embedding input builder with custom enrichment support (P5-035)
 //! - DynamicNodeProcessor for non-indexed file extraction (P9-026, P9-027)
 //! - EnrichmentOrderService for leaf-first ordering (P9-031)
+//! - Node Discovery Tools for LLM (P5-061-071)
 
 pub mod llm_provider;
 pub mod gemini_client;
@@ -27,6 +28,9 @@ pub mod dynamic_node_processor;
 pub mod enrichment_order;
 pub mod feature_tools;
 pub mod feature_tool_executor;
+pub mod node_discovery_models;
+pub mod node_discovery_tools;
+pub mod node_discovery_tool_executor;
 
 pub use llm_provider::*;
 pub use gemini_client::*;
@@ -42,3 +46,6 @@ pub use dynamic_node_processor::*;
 pub use enrichment_order::*;
 pub use feature_tools::*;
 pub use feature_tool_executor::*;
+pub use node_discovery_models::*;
+pub use node_discovery_tools::*;
+pub use node_discovery_tool_executor::*;

@@ -84,8 +84,12 @@ impl DynamicNodeTypeService {
     /// Get a single dynamic node type by ID.
     pub async fn get(&self, id: &str) -> Result<DynamicNodeTypeResponse, AppError> {
         let row = sqlx::query_as::<_, DynamicNodeTypeRow>(
-            r#"SELECT id, project_id, rule_name, description, file_patterns, target_node_type,
-                      extraction_prompt, output_fields, edge_rules, priority, is_active, created_at, updated_at
+            r#"SELECT id, project_id, rule_name, description,
+                      CAST(file_patterns AS CHAR) AS file_patterns, target_node_type,
+                      extraction_prompt,
+                      CAST(output_fields AS CHAR) AS output_fields,
+                      CAST(edge_rules AS CHAR) AS edge_rules,
+                      priority, is_active, created_at, updated_at
                FROM dynamic_node_types
                WHERE id = ?"#
         )
@@ -106,8 +110,12 @@ impl DynamicNodeTypeService {
         query: ListDynamicNodeTypesQuery,
     ) -> Result<Vec<DynamicNodeTypeResponse>, AppError> {
         let mut sql = String::from(
-            r#"SELECT id, project_id, rule_name, description, file_patterns, target_node_type,
-                      extraction_prompt, output_fields, edge_rules, priority, is_active, created_at, updated_at
+            r#"SELECT id, project_id, rule_name, description,
+                      CAST(file_patterns AS CHAR) AS file_patterns, target_node_type,
+                      extraction_prompt,
+                      CAST(output_fields AS CHAR) AS output_fields,
+                      CAST(edge_rules AS CHAR) AS edge_rules,
+                      priority, is_active, created_at, updated_at
                FROM dynamic_node_types
                WHERE project_id = ?"#
         );
@@ -145,8 +153,12 @@ impl DynamicNodeTypeService {
         query: ListDynamicNodeTypesQuery,
     ) -> Result<Vec<DynamicNodeTypeInfo>, AppError> {
         let mut sql = String::from(
-            r#"SELECT id, project_id, rule_name, description, file_patterns, target_node_type,
-                      extraction_prompt, output_fields, edge_rules, priority, is_active, created_at, updated_at
+            r#"SELECT id, project_id, rule_name, description,
+                      CAST(file_patterns AS CHAR) AS file_patterns, target_node_type,
+                      extraction_prompt,
+                      CAST(output_fields AS CHAR) AS output_fields,
+                      CAST(edge_rules AS CHAR) AS edge_rules,
+                      priority, is_active, created_at, updated_at
                FROM dynamic_node_types
                WHERE project_id = ?"#
         );
