@@ -2,9 +2,14 @@
 //!
 //! Stores customizable enrichment prompt templates for Class, Method, Module entities.
 //! These templates define what fields the LLM should extract during code enrichment.
+//!
+//! P9-030: Added output_fields and edge_rules for edge creation from enriched nodes.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+
+// Re-use types from dynamic_node_type for consistency
+use crate::models::dynamic_node_type::{OutputFieldDef, EdgeRule};
 
 // ============================================================================
 // ENTITY TYPE ENUM
@@ -136,6 +141,10 @@ pub struct EnrichmentTemplateRow {
     pub required_fields: serde_json::Value,
     pub custom_fields: Option<serde_json::Value>,
     pub validation_rules: Option<serde_json::Value>,
+    /// P9-030: Additional output fields for LLM extraction (for edge creation)
+    pub output_fields: Option<String>,
+    /// P9-030: Edge creation rules
+    pub edge_rules: Option<String>,
     pub is_active: bool,
     pub is_system: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
@@ -174,6 +183,10 @@ pub struct EnrichmentTemplateResponse {
     pub required_fields: Vec<FieldDefinition>,
     pub custom_fields: Option<Vec<FieldDefinition>>,
     pub validation_rules: Option<Vec<ValidationRule>>,
+    /// P9-030: Additional output fields for edge creation
+    pub output_fields: Option<Vec<OutputFieldDef>>,
+    /// P9-030: Edge creation rules
+    pub edge_rules: Option<Vec<EdgeRule>>,
     pub is_active: bool,
     pub is_system: bool,
     pub created_at: String,
@@ -193,6 +206,17 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             .validation_rules
             .map(|v| serde_json::from_value(v))
             .transpose()?;
+        // P9-030: Parse output_fields and edge_rules
+        let output_fields: Option<Vec<OutputFieldDef>> = row
+            .output_fields
+            .as_ref()
+            .map(|s| serde_json::from_str(s))
+            .transpose()?;
+        let edge_rules: Option<Vec<EdgeRule>> = row
+            .edge_rules
+            .as_ref()
+            .map(|s| serde_json::from_str(s))
+            .transpose()?;
 
         Ok(EnrichmentTemplateResponse {
             id: row.id,
@@ -205,6 +229,8 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             required_fields,
             custom_fields,
             validation_rules,
+            output_fields,
+            edge_rules,
             is_active: row.is_active,
             is_system: row.is_system,
             created_at: row.created_at.to_rfc3339(),
@@ -307,6 +333,10 @@ pub struct CreateEnrichmentTemplateRequest {
     pub custom_fields: Option<Vec<FieldDefinition>>,
     /// Validation rules
     pub validation_rules: Option<Vec<ValidationRule>>,
+    /// P9-030: Additional output fields for edge creation
+    pub output_fields: Option<Vec<OutputFieldDef>>,
+    /// P9-030: Edge creation rules
+    pub edge_rules: Option<Vec<EdgeRule>>,
     /// Should this be the active template?
     #[serde(default = "default_true")]
     pub is_active: bool,
@@ -337,6 +367,10 @@ pub struct UpdateEnrichmentTemplateRequest {
     pub custom_fields: Option<Vec<FieldDefinition>>,
     /// Validation rules
     pub validation_rules: Option<Vec<ValidationRule>>,
+    /// P9-030: Additional output fields for edge creation
+    pub output_fields: Option<Vec<OutputFieldDef>>,
+    /// P9-030: Edge creation rules
+    pub edge_rules: Option<Vec<EdgeRule>>,
 }
 
 /// Request to create from default template

@@ -240,6 +240,19 @@ impl EnrichmentTemplateService {
             .map(|r| serde_json::to_value(r))
             .transpose()
             .map_err(|e| AppError::BadRequest(format!("Invalid validation_rules: {}", e)))?;
+        // P9-030: Serialize output_fields and edge_rules as JSON strings
+        let output_fields_json = request
+            .output_fields
+            .as_ref()
+            .map(|f| serde_json::to_string(f))
+            .transpose()
+            .map_err(|e| AppError::BadRequest(format!("Invalid output_fields: {}", e)))?;
+        let edge_rules_json = request
+            .edge_rules
+            .as_ref()
+            .map(|r| serde_json::to_string(r))
+            .transpose()
+            .map_err(|e| AppError::BadRequest(format!("Invalid edge_rules: {}", e)))?;
 
         // Insert template
         sqlx::query(
@@ -247,8 +260,8 @@ impl EnrichmentTemplateService {
             INSERT INTO enrichment_templates
             (id, project_id, entity_type, template_name, template_version,
              system_prompt, prompt_template, required_fields, custom_fields,
-             validation_rules, is_active, is_system)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+             validation_rules, output_fields, edge_rules, is_active, is_system)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
             "#,
         )
         .bind(&template_id)
@@ -261,6 +274,8 @@ impl EnrichmentTemplateService {
         .bind(&required_fields_json)
         .bind(&custom_fields_json)
         .bind(&validation_rules_json)
+        .bind(&output_fields_json)
+        .bind(&edge_rules_json)
         .bind(request.is_active)
         .execute(&self.db_pool)
         .await
@@ -311,6 +326,13 @@ impl EnrichmentTemplateService {
         if request.validation_rules.is_some() {
             updates.push("validation_rules = ?");
         }
+        // P9-030: Handle output_fields and edge_rules
+        if request.output_fields.is_some() {
+            updates.push("output_fields = ?");
+        }
+        if request.edge_rules.is_some() {
+            updates.push("edge_rules = ?");
+        }
 
         if updates.is_empty() {
             return Ok(existing);
@@ -351,6 +373,17 @@ impl EnrichmentTemplateService {
         if let Some(ref rules) = request.validation_rules {
             let json = serde_json::to_value(rules)
                 .map_err(|e| AppError::BadRequest(format!("Invalid validation_rules: {}", e)))?;
+            query = query.bind(json);
+        }
+        // P9-030: Bind output_fields and edge_rules as JSON strings
+        if let Some(ref fields) = request.output_fields {
+            let json = serde_json::to_string(fields)
+                .map_err(|e| AppError::BadRequest(format!("Invalid output_fields: {}", e)))?;
+            query = query.bind(json);
+        }
+        if let Some(ref rules) = request.edge_rules {
+            let json = serde_json::to_string(rules)
+                .map_err(|e| AppError::BadRequest(format!("Invalid edge_rules: {}", e)))?;
             query = query.bind(json);
         }
 
@@ -460,6 +493,8 @@ impl EnrichmentTemplateService {
             required_fields,
             custom_fields: None,
             validation_rules: None,
+            output_fields: None,
+            edge_rules: None,
             is_active: true,
         };
 
@@ -606,6 +641,8 @@ impl EnrichmentTemplateService {
             required_fields: default.required_fields,
             custom_fields: None,
             validation_rules: None,
+            output_fields: None,
+            edge_rules: None,
             is_active: true,
             is_system: true,
             created_at: chrono::Utc::now().to_rfc3339(),

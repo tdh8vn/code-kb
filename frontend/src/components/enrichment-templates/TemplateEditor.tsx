@@ -1,13 +1,18 @@
 // P7-036: TemplateEditor - Edit enrichment templates (JSON/Visual mode)
+// P9-030: Added output_fields and edge_rules for edge creation
 import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { FieldDefinitionBuilder } from './FieldDefinitionBuilder'
 import { TemplatePreviewPanel } from './TemplatePreviewPanel'
+import { OutputFieldsBuilder } from '@/components/dynamic-node-types/OutputFieldsBuilder'
+import { EdgeRuleBuilder } from '@/components/dynamic-node-types/EdgeRuleBuilder'
 import type {
   EnrichmentTemplate,
   FieldDefinition,
   EnrichmentEntityType,
+  OutputFieldDef,
+  EdgeRule,
 } from '@/types/enrichment-template'
 
 interface TemplateEditorProps {
@@ -26,6 +31,10 @@ export interface TemplateFormData {
   prompt_template: string
   required_fields: FieldDefinition[]
   custom_fields?: FieldDefinition[]
+  /** P9-030: Additional output fields for edge creation */
+  output_fields?: OutputFieldDef[]
+  /** P9-030: Edge creation rules */
+  edge_rules?: EdgeRule[]
 }
 
 type EditorMode = 'visual' | 'json' | 'preview'
@@ -46,6 +55,8 @@ export function TemplateEditor({
     prompt_template: template?.prompt_template || getDefaultPromptTemplate(entityType),
     required_fields: template?.required_fields || [],
     custom_fields: template?.custom_fields || [],
+    output_fields: template?.output_fields || [],
+    edge_rules: template?.edge_rules || [],
   })
   const [jsonValue, setJsonValue] = useState('')
   const [jsonError, setJsonError] = useState<string | null>(null)
@@ -198,6 +209,36 @@ export function TemplateEditor({
             <FieldDefinitionBuilder
               fields={formData.custom_fields || []}
               onChange={(fields) => setFormData({ ...formData, custom_fields: fields })}
+            />
+          </div>
+
+          {/* P9-030: Output Fields for Edge Creation */}
+          <div className="border-t border-gray-200 dark:border-gray-700 pt-6 mt-6">
+            <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              Output Fields for Edge Creation (Optional)
+            </h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Define additional fields to extract that will be used for creating edges to other nodes.
+              These fields should return identifiers (qualified names, file paths, etc.) of related entities.
+            </p>
+            <OutputFieldsBuilder
+              fields={formData.output_fields || []}
+              onChange={(fields) => setFormData({ ...formData, output_fields: fields })}
+            />
+          </div>
+
+          {/* P9-030: Edge Rules */}
+          <div className="border-t border-gray-200 dark:border-gray-700 pt-6 mt-6">
+            <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              Edge Creation Rules (Optional)
+            </h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Define rules for creating edges from extracted output fields to existing nodes in the graph.
+            </p>
+            <EdgeRuleBuilder
+              rules={formData.edge_rules || []}
+              outputFields={formData.output_fields || []}
+              onChange={(rules) => setFormData({ ...formData, edge_rules: rules })}
             />
           </div>
         </div>

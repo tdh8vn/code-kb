@@ -1,4 +1,9 @@
 // Enrichment Template Types (P7-035 to P7-038)
+// P9-030: Added output_fields and edge_rules for edge creation
+
+// Re-export types from dynamic-node-type for consistency
+export type { OutputFieldDef, OutputFieldType, EdgeRule, MatchStrategy } from './dynamic-node-type'
+import type { OutputFieldDef, EdgeRule } from './dynamic-node-type'
 
 export type EnrichmentEntityType = 'Class' | 'Method' | 'Module'
 
@@ -44,6 +49,10 @@ export interface EnrichmentTemplate {
   required_fields: FieldDefinition[]
   custom_fields: FieldDefinition[] | null
   validation_rules: ValidationRule[] | null
+  /** P9-030: Additional output fields for edge creation */
+  output_fields: OutputFieldDef[] | null
+  /** P9-030: Edge creation rules */
+  edge_rules: EdgeRule[] | null
   is_active: boolean
   is_system: boolean
   created_at: string
@@ -82,6 +91,10 @@ export interface CreateEnrichmentTemplateRequest {
   required_fields: FieldDefinition[]
   custom_fields?: FieldDefinition[]
   validation_rules?: ValidationRule[]
+  /** P9-030: Additional output fields for edge creation */
+  output_fields?: OutputFieldDef[]
+  /** P9-030: Edge creation rules */
+  edge_rules?: EdgeRule[]
   is_active?: boolean
 }
 
@@ -93,6 +106,10 @@ export interface UpdateEnrichmentTemplateRequest {
   required_fields?: FieldDefinition[]
   custom_fields?: FieldDefinition[]
   validation_rules?: ValidationRule[]
+  /** P9-030: Additional output fields for edge creation */
+  output_fields?: OutputFieldDef[]
+  /** P9-030: Edge creation rules */
+  edge_rules?: EdgeRule[]
 }
 
 export interface CreateFromDefaultRequest {

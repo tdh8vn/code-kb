@@ -16,7 +16,7 @@ import { getEntityTypeDisplayName } from '@/types/enrichment-template'
 type TabType = 'all' | 'Class' | 'Method' | 'Module'
 
 export function EnrichmentTemplatesPage() {
-  const { projectId } = useParams<{ projectId: string }>()
+  const { id: projectId } = useParams<{ id: string }>()
 
   const [templates, setTemplates] = useState<EnrichmentTemplate[]>([])
   const [defaultTemplates, setDefaultTemplates] = useState<DefaultEnrichmentTemplate[]>([])
@@ -94,6 +94,9 @@ export function EnrichmentTemplatesPage() {
           prompt_template: data.prompt_template,
           required_fields: data.required_fields,
           custom_fields: data.custom_fields,
+          // P9-030: Include output_fields and edge_rules
+          output_fields: data.output_fields,
+          edge_rules: data.edge_rules,
         })
         setShowEditModal(false)
       } else {
@@ -225,6 +228,7 @@ export function EnrichmentTemplatesPage() {
         open={showCreateModal}
         onOpenChange={setShowCreateModal}
         title="Create Enrichment Template"
+        className="max-w-4xl w-[90vw]"
       >
         <TemplateEditor
           entityType={selectedEntityType}
@@ -242,6 +246,7 @@ export function EnrichmentTemplatesPage() {
           if (!open) setEditingTemplate(null)
         }}
         title="Edit Enrichment Template"
+        className="max-w-4xl w-[90vw]"
       >
         {editingTemplate && (
           <TemplateEditor
@@ -306,7 +311,7 @@ interface TemplateCardProps {
 }
 
 function TemplateCard({ template, onEdit, onActivate, onDelete }: TemplateCardProps) {
-  const fieldCount = template.required_fields.length + (template.custom_fields?.length || 0)
+  const fieldCount = (template.required_fields?.length || 0) + (template.custom_fields?.length || 0)
 
   return (
     <div className="p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
