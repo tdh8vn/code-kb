@@ -127,6 +127,15 @@ impl FalkorDBClient {
 }
 
 /// Parse FalkorDB query result into structured format.
+///
+/// FalkorDB returns results in the format:
+/// [
+///   [header_col1, header_col2, ...],        // Header row
+///   [[row1_val1, row1_val2, ...], [row2_val1, ...]],  // Data rows (nested)
+///   "stats string 1",
+///   "stats string 2",
+///   ...
+/// ]
 fn parse_query_result(value: Value) -> QueryResult {
     let mut result = QueryResult {
         data: Vec::new(),
@@ -137,18 +146,31 @@ fn parse_query_result(value: Value) -> QueryResult {
         for item in arr {
             match item {
                 Value::Array(row) => {
-                    // Parse data rows
-                    let string_row: Vec<String> = row
-                        .into_iter()
-                        .filter_map(|v| match v {
-                            Value::BulkString(b) => String::from_utf8(b).ok(),
-                            Value::SimpleString(s) => Some(s),
-                            Value::Int(i) => Some(i.to_string()),
-                            _ => None,
-                        })
-                        .collect();
-                    if !string_row.is_empty() {
-                        result.data.push(string_row);
+                    // Check if this is a nested array of rows (data section)
+                    if !row.is_empty() {
+                        if let Some(Value::Array(_)) = row.first() {
+                            // This is an array of arrays - data rows are nested
+                            for nested_row in row {
+                                if let Value::Array(actual_row) = nested_row {
+                                    let string_row: Vec<String> = actual_row
+                                        .into_iter()
+                                        .map(|v| value_to_string(v))
+                                        .collect();
+                                    if !string_row.is_empty() {
+                                        result.data.push(string_row);
+                                    }
+                                }
+                            }
+                        } else {
+                            // This is a flat array - single row (could be header or single data row)
+                            let string_row: Vec<String> = row
+                                .into_iter()
+                                .map(|v| value_to_string(v))
+                                .collect();
+                            if !string_row.is_empty() {
+                                result.data.push(string_row);
+                            }
+                        }
                     }
                 }
                 Value::BulkString(b) => {
@@ -166,6 +188,24 @@ fn parse_query_result(value: Value) -> QueryResult {
     }
 
     result
+}
+
+/// Convert a Redis Value to String
+fn value_to_string(v: Value) -> String {
+    match v {
+        Value::BulkString(b) => String::from_utf8(b).unwrap_or_default(),
+        Value::SimpleString(s) => s,
+        Value::Int(i) => i.to_string(),
+        Value::Nil => String::new(), // NULL values become empty strings
+        Value::Array(arr) => {
+            // If we get a nested array, try to extract first element
+            arr.into_iter()
+                .next()
+                .map(|v| value_to_string(v))
+                .unwrap_or_default()
+        }
+        _ => String::new(),
+    }
 }
 
 /// Parse a single line of FalkorDB statistics.

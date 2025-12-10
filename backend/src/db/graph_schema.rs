@@ -594,6 +594,134 @@ pub struct DefinedInProperties {
 }
 
 // ============================================================================
+// VIEW/TEMPLATE RELATIONSHIP TYPES (P5-071)
+// ============================================================================
+
+/// Relationship types for views/templates to code connections
+/// Used by Node Discovery Tools for cross-file relationship discovery
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum ViewRelationshipType {
+    /// View renders data from a controller method (JSP → Controller.listUsers)
+    RendersFrom,
+    /// View has a link/button to an endpoint (href="/user/edit")
+    LinksTo,
+    /// Form submits to an endpoint (form action="/user/save")
+    SubmitsTo,
+    /// View includes another view/fragment (jsp:include, ng-include)
+    Includes,
+    /// View uses a model/entity class (EL expression ${user.name})
+    Uses,
+    /// View binds to a form backing object (modelAttribute)
+    BindsTo,
+}
+
+impl ViewRelationshipType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::RendersFrom => "RENDERS_FROM",
+            Self::LinksTo => "LINKS_TO",
+            Self::SubmitsTo => "SUBMITS_TO",
+            Self::Includes => "INCLUDES",
+            Self::Uses => "USES",
+            Self::BindsTo => "BINDS_TO",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_uppercase().as_str() {
+            "RENDERS_FROM" => Some(Self::RendersFrom),
+            "LINKS_TO" => Some(Self::LinksTo),
+            "SUBMITS_TO" => Some(Self::SubmitsTo),
+            "INCLUDES" => Some(Self::Includes),
+            "USES" => Some(Self::Uses),
+            "BINDS_TO" => Some(Self::BindsTo),
+            _ => None,
+        }
+    }
+
+    /// Get all view relationship types
+    pub fn all() -> Vec<Self> {
+        vec![
+            Self::RendersFrom,
+            Self::LinksTo,
+            Self::SubmitsTo,
+            Self::Includes,
+            Self::Uses,
+            Self::BindsTo,
+        ]
+    }
+}
+
+/// Node types for non-parseable files processed via LLM extraction
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum ViewNodeType {
+    /// JSP page (Java Server Pages)
+    JspPage,
+    /// JSP fragment/include
+    JspFragment,
+    /// HTML template (Angular, Thymeleaf, etc.)
+    HtmlTemplate,
+    /// Vue.js single-file component
+    VueComponent,
+    /// Angular component template
+    AngularTemplate,
+    /// Configuration file (application.yml, etc.)
+    ConfigFile,
+    /// SQL script file
+    SqlScript,
+    /// GraphQL schema file
+    GraphqlSchema,
+    /// Protocol Buffer definition
+    ProtobufSchema,
+}
+
+impl ViewNodeType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::JspPage => "JspPage",
+            Self::JspFragment => "JspFragment",
+            Self::HtmlTemplate => "HtmlTemplate",
+            Self::VueComponent => "VueComponent",
+            Self::AngularTemplate => "AngularTemplate",
+            Self::ConfigFile => "ConfigFile",
+            Self::SqlScript => "SqlScript",
+            Self::GraphqlSchema => "GraphqlSchema",
+            Self::ProtobufSchema => "ProtobufSchema",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "JspPage" => Some(Self::JspPage),
+            "JspFragment" => Some(Self::JspFragment),
+            "HtmlTemplate" => Some(Self::HtmlTemplate),
+            "VueComponent" => Some(Self::VueComponent),
+            "AngularTemplate" => Some(Self::AngularTemplate),
+            "ConfigFile" => Some(Self::ConfigFile),
+            "SqlScript" => Some(Self::SqlScript),
+            "GraphqlSchema" => Some(Self::GraphqlSchema),
+            "ProtobufSchema" => Some(Self::ProtobufSchema),
+            _ => None,
+        }
+    }
+
+    /// Detect view node type from file extension
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        match ext.to_lowercase().as_str() {
+            "jsp" => Some(Self::JspPage),
+            "jspf" => Some(Self::JspFragment),
+            "vue" => Some(Self::VueComponent),
+            "html" | "htm" => Some(Self::HtmlTemplate),
+            "sql" => Some(Self::SqlScript),
+            "graphql" | "gql" => Some(Self::GraphqlSchema),
+            "proto" => Some(Self::ProtobufSchema),
+            "yml" | "yaml" | "properties" | "xml" => Some(Self::ConfigFile),
+            _ => None,
+        }
+    }
+}
+
+// ============================================================================
 // GRAPH UTILITIES
 // ============================================================================
 
