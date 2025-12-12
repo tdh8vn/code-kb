@@ -207,6 +207,18 @@ pub struct EmbeddingConfig {
 }
 
 impl Config {
+    /// Get API key with fallback chain - returns first non-empty value found
+    fn get_api_key_with_fallback(keys: &[&str]) -> String {
+        for key in keys {
+            if let Ok(value) = env::var(key) {
+                if !value.is_empty() {
+                    return value;
+                }
+            }
+        }
+        String::new()
+    }
+
     pub fn from_env() -> Result<Self, config::ConfigError> {
         Ok(Config {
             server: ServerConfig {
@@ -403,19 +415,29 @@ impl Config {
                 },
             },
             // Legacy LLM Config (deprecated - for backward compatibility)
+            // Falls back to provider-specific keys if legacy keys not set or empty
             llm: LlmConfig {
                 orchestrator_provider: env::var("ORCHESTRATOR_PROVIDER")
                     .unwrap_or_else(|_| "openrouter".to_string()),
                 orchestrator_model: env::var("ORCHESTRATOR_MODEL")
                     .unwrap_or_else(|_| "anthropic/claude-3.5-sonnet".to_string()),
-                orchestrator_api_key: env::var("ORCHESTRATOR_API_KEY")
-                    .unwrap_or_else(|_| String::new()),
+                orchestrator_api_key: Self::get_api_key_with_fallback(&[
+                    "ORCHESTRATOR_API_KEY",
+                    "OPENROUTER_API_KEY",
+                    "GOOGLE_API_KEY",
+                    "OPENAI_API_KEY",
+                    "ANTHROPIC_API_KEY",
+                ]),
                 cypher_provider: env::var("CYPHER_PROVIDER")
                     .unwrap_or_else(|_| "openrouter".to_string()),
                 cypher_model: env::var("CYPHER_MODEL")
                     .unwrap_or_else(|_| "openai/gpt-4o".to_string()),
-                cypher_api_key: env::var("CYPHER_API_KEY")
-                    .unwrap_or_else(|_| String::new()),
+                cypher_api_key: Self::get_api_key_with_fallback(&[
+                    "CYPHER_API_KEY",
+                    "OPENROUTER_API_KEY",
+                    "GOOGLE_API_KEY",
+                    "OPENAI_API_KEY",
+                ]),
             },
             embedding: EmbeddingConfig {
                 model_path: env::var("EMBEDDING_MODEL_PATH")

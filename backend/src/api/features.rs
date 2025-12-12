@@ -27,7 +27,8 @@ use crate::services::{FeatureService, FeatureParser, FeatureParseError, FeatureE
 /// Path parameters for feature operations
 #[derive(Debug, Deserialize)]
 pub struct FeaturePath {
-    /// Project ID
+    /// Project ID (maps to {id} in route)
+    #[serde(rename = "id")]
     pub project_id: String,
     /// Feature code
     pub feature_code: String,

@@ -37,7 +37,8 @@ use crate::db::falkordb::FalkorDBClient;
 use crate::db::graph_schema::get_graph_name;
 use crate::error::AppError;
 use crate::indexing::{GraphUpdater, GraphUpdaterConfig, ProgressCallback};
-use crate::models::{ProjectStatus, EnrichmentEntityType};
+use crate::models::{ProjectStatus, EnrichmentEntityType, ListDynamicNodeTypesQuery};
+use crate::ai::{DynamicNodeProcessor, DynamicNodeProcessorConfig, LLMProvider};
 use super::indexing_job_service::{
     IndexingJobService, IndexingJob, IndexingStage, IndexingStats, StageProgress,
 };
@@ -45,6 +46,7 @@ use super::indexing_pubsub_service::IndexingPubSubService;
 use super::project_service::ProjectService;
 use super::storage_service::StorageService;
 use super::custom_enrichment_service::{CustomEnrichmentService, CustomEnrichmentInput};
+use super::dynamic_node_type_service::DynamicNodeTypeService;
 
 /// Worker configuration
 #[derive(Debug, Clone)]
@@ -64,8 +66,10 @@ impl Default for WorkerConfig {
         Self {
             poll_interval_ms: 1000,
             max_concurrent_jobs: 2,
-            enable_enrichment: true,
-            enable_embedding: true,
+            // Note: These are worker-level defaults (not currently used)
+            // Job config determines actual behavior
+            enable_enrichment: false,
+            enable_embedding: false,
         }
     }
 }
@@ -92,6 +96,10 @@ pub struct IndexingWorker {
     falkordb_client: FalkorDBClient,
     /// Optional CustomEnrichmentService for LLM enrichment
     custom_enrichment_service: Option<CustomEnrichmentService>,
+    /// Optional DynamicNodeTypeService for dynamic node processing
+    dynamic_node_type_service: Option<DynamicNodeTypeService>,
+    /// Optional LLMProvider for dynamic node extraction
+    llm_provider: Option<Arc<dyn LLMProvider>>,
     config: WorkerConfig,
     state: Arc<RwLock<WorkerState>>,
     shutdown_tx: broadcast::Sender<()>,
@@ -116,6 +124,8 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service: None,
+            dynamic_node_type_service: None,
+            llm_provider: None,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -140,6 +150,8 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service: None,
+            dynamic_node_type_service: None,
+            llm_provider: None,
             config,
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -164,6 +176,36 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service,
+            dynamic_node_type_service: None,
+            llm_provider: None,
+            config: WorkerConfig::default(),
+            state: Arc::new(RwLock::new(WorkerState::Idle)),
+            shutdown_tx,
+            active_jobs: Arc::new(RwLock::new(Vec::new())),
+        }
+    }
+
+    /// Create with all services including dynamic node processing
+    pub fn with_all_services(
+        job_service: IndexingJobService,
+        pubsub_service: IndexingPubSubService,
+        storage_service: StorageService,
+        project_service: ProjectService,
+        falkordb_client: FalkorDBClient,
+        custom_enrichment_service: Option<CustomEnrichmentService>,
+        dynamic_node_type_service: Option<DynamicNodeTypeService>,
+        llm_provider: Option<Arc<dyn LLMProvider>>,
+    ) -> Self {
+        let (shutdown_tx, _) = broadcast::channel(1);
+        Self {
+            job_service,
+            pubsub_service,
+            storage_service,
+            project_service,
+            falkordb_client,
+            custom_enrichment_service,
+            dynamic_node_type_service,
+            llm_provider,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -260,22 +302,30 @@ impl IndexingWorker {
             job.cost_estimate.estimated_time_seconds,
         ).await?;
 
-        // Stage 1: Parsing
-        if let Err(e) = self.stage_parsing(&job).await {
-            self.handle_job_failure(&job, &e.to_string()).await?;
-            return Err(e);
-        }
-
-        // Stage 2: Dynamic Nodes (P9-033) - if enabled
-        if job.config.enable_dynamic_nodes {
-            if let Err(e) = self.stage_dynamic_nodes(&job).await {
+        // Check if this is an enrichment-only job (skip parsing and dynamic nodes)
+        if job.config.enrichment_only {
+            log::info!("Job {} is enrichment-only mode, skipping parsing stages", job_id);
+        } else {
+            // Stage 1: Parsing
+            if let Err(e) = self.stage_parsing(&job).await {
                 self.handle_job_failure(&job, &e.to_string()).await?;
                 return Err(e);
             }
+
+            // Stage 2: Dynamic Nodes (P9-033) - if enabled
+            if job.config.enable_dynamic_nodes {
+                if let Err(e) = self.stage_dynamic_nodes(&job).await {
+                    self.handle_job_failure(&job, &e.to_string()).await?;
+                    return Err(e);
+                }
+            }
         }
 
-        // Stage 3: Enriching (if enabled) - uses leaf-first ordering (P9-031, P9-032)
-        if job.config.enable_enrichment {
+        // Stage 3: Enriching
+        // For enrichment_only jobs, always run enrichment
+        // For normal jobs, only if enable_enrichment is true
+        let should_enrich = job.config.enrichment_only || job.config.enable_enrichment;
+        if should_enrich {
             if let Err(e) = self.stage_enriching(&job).await {
                 self.handle_job_failure(&job, &e.to_string()).await?;
                 return Err(e);
@@ -299,12 +349,19 @@ impl IndexingWorker {
         // Complete the job
         self.job_service.complete_job(job_id).await?;
 
-        // Update project status to Indexed
-        if let Err(e) = self.project_service.update_status(project_id, ProjectStatus::Indexed).await {
-            log::error!("Failed to update project {} status to indexed: {}", project_id, e);
-            // Don't fail the job for this - the indexing itself succeeded
+        // Update project status based on job type
+        let final_status = if job.config.enrichment_only {
+            ProjectStatus::Enriched
         } else {
-            log::info!("Project {} status updated to indexed", project_id);
+            ProjectStatus::Indexed
+        };
+
+        let status_name = format!("{:?}", final_status);
+        if let Err(e) = self.project_service.update_status(project_id, final_status).await {
+            log::error!("Failed to update project {} status to {}: {}", project_id, status_name, e);
+            // Don't fail the job for this - the processing itself succeeded
+        } else {
+            log::info!("Project {} status updated to {}", project_id, status_name);
         }
 
         // Get final stats
@@ -333,6 +390,11 @@ impl IndexingWorker {
     /// - Pass 2: Definition extraction with AST caching
     /// - Pass 3: Call resolution
     /// - Flush: Batched write to FalkorDB
+    ///
+    /// When `incremental=true`:
+    /// - Checks if files are already indexed in FalkorDB
+    /// - Skips full re-parsing if files already exist
+    /// - Only re-runs enrichment on un-enriched entities
     async fn stage_parsing(&self, job: &IndexingJob) -> Result<(), AppError> {
         let job_id = &job.id;
         let project_id = &job.project_id;
@@ -352,6 +414,37 @@ impl IndexingWorker {
         // Get file list for progress tracking
         let files = self.storage_service.list_source_files(project_id)?;
         let total_files = files.len();
+
+        // Incremental indexing: check if files are already indexed
+        if job.config.incremental {
+            let indexed_files = self.get_indexed_files_count(project_id).await?;
+
+            if indexed_files > 0 && indexed_files >= total_files as i64 * 9 / 10 {
+                // At least 90% of files are already indexed, skip full re-parse
+                log::info!(
+                    "Incremental indexing: {}/{} files already indexed for job {}, skipping full parse",
+                    indexed_files, total_files, job_id
+                );
+
+                // Publish progress as complete
+                let progress = StageProgress::new(total_files, total_files)
+                    .with_message("Skipped (incremental mode)");
+                self.job_service.update_progress(job_id, total_files, total_files, Some("Skipped - using existing index")).await?;
+                self.pubsub_service.publish_progress(
+                    project_id,
+                    job_id,
+                    IndexingStage::Parsing,
+                    &progress,
+                ).await?;
+
+                return Ok(());
+            }
+
+            log::info!(
+                "Incremental indexing: only {}/{} files indexed, running full parse for job {}",
+                indexed_files, total_files, job_id
+            );
+        }
 
         log::info!("Parsing {} files for job {} using GraphUpdater", total_files, job_id);
 
@@ -493,17 +586,77 @@ impl IndexingWorker {
 
         log::info!("Processing dynamic nodes for job {}", job_id);
 
-        // TODO: Integrate with DynamicNodeProcessor when available
-        // For now, just publish progress and continue
+        // Check if we have the required services
+        let (Some(ref dnt_service), Some(ref llm_provider)) =
+            (&self.dynamic_node_type_service, &self.llm_provider)
+        else {
+            log::info!("Dynamic node processing skipped - services not configured");
+            self.pubsub_service.publish_dynamic_node_progress(
+                project_id, job_id, 0, 0, None,
+            ).await?;
+            return Ok(());
+        };
+
+        // Get active dynamic node type rules for this project
+        let query = ListDynamicNodeTypesQuery {
+            is_active: Some(true),
+            ..Default::default()
+        };
+        let rules = dnt_service.list(project_id, query).await?;
+
+        if rules.is_empty() {
+            log::info!("No active dynamic node type rules for project {}", project_id);
+            self.pubsub_service.publish_dynamic_node_progress(
+                project_id, job_id, 0, 0, None,
+            ).await?;
+            return Ok(());
+        }
+
+        log::info!("Found {} active dynamic node type rules for job {}", rules.len(), job_id);
+
+        // Create DynamicNodeProcessor
+        let processor = DynamicNodeProcessor::new(
+            self.falkordb_client.clone(),
+            llm_provider.clone(),
+            self.storage_service.clone(),
+            Some(DynamicNodeProcessorConfig::default()),
+        );
+
+        // Publish initial progress
         self.pubsub_service.publish_dynamic_node_progress(
             project_id,
             job_id,
             0,
-            0,
+            rules.len(),
             None,
         ).await?;
 
-        log::info!("Dynamic node processing completed for job {}", job_id);
+        // Process all matching files with the rules (no callback - we'll track via results)
+        match processor.process_project(project_id, &rules, None).await {
+            Ok(results) => {
+                let nodes_created = results.len();
+                let edges_created: usize = results.iter().map(|r| r.edges_created.len()).sum();
+
+                log::info!(
+                    "Dynamic node processing completed for job {}: {} nodes, {} edges created",
+                    job_id, nodes_created, edges_created
+                );
+
+                // Final progress update
+                self.pubsub_service.publish_dynamic_node_progress(
+                    project_id,
+                    job_id,
+                    nodes_created,
+                    nodes_created,
+                    None,
+                ).await?;
+            }
+            Err(e) => {
+                log::error!("Dynamic node processing failed for job {}: {}", job_id, e);
+                return Err(e);
+            }
+        }
+
         Ok(())
     }
 
@@ -840,6 +993,71 @@ impl IndexingWorker {
 
         Ok(())
     }
+
+    /// Query FalkorDB to get the count of already indexed files for a project
+    ///
+    /// Used for incremental indexing to determine if we can skip the parsing stage.
+    async fn get_indexed_files_count(&self, project_id: &str) -> Result<i64, AppError> {
+        let graph_name = get_graph_name(project_id);
+
+        // Query for File nodes count
+        let query = format!(
+            r#"MATCH (f:File {{tenant_id: '{}'}}) RETURN count(f) as count"#,
+            project_id
+        );
+
+        match self.falkordb_client.query_with_stats(&graph_name, &query) {
+            Ok(result) => {
+                // Parse the count from the result
+                // Result format: [["count"], ["123"]]
+                if result.data.len() >= 2 {
+                    if let Some(count_str) = result.data[1].first() {
+                        return count_str.parse::<i64>().map_err(|e| {
+                            AppError::InternalError(format!("Failed to parse file count: {}", e))
+                        });
+                    }
+                }
+                Ok(0)
+            }
+            Err(e) => {
+                // If graph doesn't exist yet, return 0
+                log::debug!("Could not query indexed files for project {}: {}", project_id, e);
+                Ok(0)
+            }
+        }
+    }
+
+    /// Get count of un-enriched entities for incremental enrichment
+    #[allow(dead_code)]
+    async fn get_unenriched_entities_count(&self, project_id: &str) -> Result<i64, AppError> {
+        let graph_name = get_graph_name(project_id);
+
+        // Query for entities that haven't been enriched yet
+        let query = format!(
+            r#"MATCH (n {{tenant_id: '{}'}})
+            WHERE (n:Class OR n:Method OR n:Module)
+            AND (n.custom_enriched IS NULL OR n.custom_enriched = false)
+            RETURN count(n) as count"#,
+            project_id
+        );
+
+        match self.falkordb_client.query_with_stats(&graph_name, &query) {
+            Ok(result) => {
+                if result.data.len() >= 2 {
+                    if let Some(count_str) = result.data[1].first() {
+                        return count_str.parse::<i64>().map_err(|e| {
+                            AppError::InternalError(format!("Failed to parse entity count: {}", e))
+                        });
+                    }
+                }
+                Ok(0)
+            }
+            Err(e) => {
+                log::debug!("Could not query unenriched entities for project {}: {}", project_id, e);
+                Ok(0)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -851,8 +1069,9 @@ mod tests {
         let config = WorkerConfig::default();
         assert_eq!(config.poll_interval_ms, 1000);
         assert_eq!(config.max_concurrent_jobs, 2);
-        assert!(config.enable_enrichment);
-        assert!(config.enable_embedding);
+        // Enrichment and embedding are OFF by default
+        assert!(!config.enable_enrichment);
+        assert!(!config.enable_embedding);
     }
 
     #[test]

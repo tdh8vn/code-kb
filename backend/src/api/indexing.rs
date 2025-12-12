@@ -39,6 +39,9 @@ pub struct StartIndexingRequest {
     pub enrichment_batch_size: usize,
     /// Embedding model to use (optional)
     pub embedding_model: Option<String>,
+    /// Incremental indexing - only process files not yet indexed or that had errors (default: false)
+    #[serde(default)]
+    pub incremental: bool,
 }
 
 fn default_true() -> bool { true }
@@ -48,12 +51,15 @@ fn default_batch_size() -> usize { 5 }
 impl Default for StartIndexingRequest {
     fn default() -> Self {
         Self {
-            enable_enrichment: true,
-            enable_embedding: true,
+            // Enrichment and embedding are OFF by default
+            // User must explicitly enable them or use separate API endpoints
+            enable_enrichment: false,
+            enable_embedding: false,
             enable_dynamic_nodes: true,
             max_enrichment_cost: Some(100.0),
             enrichment_batch_size: 5,
             embedding_model: None,
+            incremental: false,
         }
     }
 }
@@ -67,6 +73,9 @@ impl From<StartIndexingRequest> for IndexingJobConfig {
             max_enrichment_cost: req.max_enrichment_cost,
             enrichment_batch_size: req.enrichment_batch_size,
             embedding_model: req.embedding_model,
+            incremental: req.incremental,
+            enrichment_only: false, // Always false for normal indexing
+            enrichment_entity_types: Vec::new(), // Default to all types
         }
     }
 }
@@ -86,6 +95,13 @@ pub struct IndexingJobApiResponse {
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub created_at: String,
+    // Detailed progress fields (for real-time updates)
+    /// Current file being processed (during parsing)
+    pub current_file: Option<String>,
+    /// Progress message
+    pub progress_message: Option<String>,
+    /// Progress percentage (0-100)
+    pub progress_percentage: Option<f64>,
 }
 
 impl From<IndexingJob> for IndexingJobApiResponse {
@@ -127,6 +143,15 @@ impl From<IndexingJob> for IndexingJobApiResponse {
             job.stats.classes_found + job.stats.functions_found + job.stats.methods_found
         );
 
+        // Extract detailed progress info
+        let current_file = job.progress.message.clone();
+        let progress_message = job.progress.message.clone();
+        let progress_percentage = if job.progress.total > 0 {
+            Some(job.progress.percentage)
+        } else {
+            None
+        };
+
         Self {
             id: job.id,
             project_id: job.project_id,
@@ -140,6 +165,9 @@ impl From<IndexingJob> for IndexingJobApiResponse {
             started_at,
             completed_at,
             created_at,
+            current_file,
+            progress_message,
+            progress_percentage,
         }
     }
 }
@@ -187,19 +215,40 @@ pub async fn start_indexing(
     // Validate project exists and user owns it
     let project = project_service.get_project(&user_id, &project_id).await?;
 
-    // Check project status - must be Uploaded
+    // Check project status - allow indexing for projects with source code
+    // Allowed: Uploaded, Indexed, Configured, Enriched (re-indexing after config changes)
+    // Not allowed: Created (no source), Uploading (in progress), Indexing (already running), Enriching (in progress), Deleted
     match project.status {
-        ProjectStatus::Uploaded => {}
+        ProjectStatus::Uploaded | ProjectStatus::Indexed | ProjectStatus::Configured | ProjectStatus::Enriched => {}
         ProjectStatus::Indexing => {
             return Err(AppError::BadRequest(
                 "Project is already being indexed".to_string()
             ));
         }
-        _ => {
-            return Err(AppError::BadRequest(format!(
-                "Cannot index project in '{}' status. Project must have source code uploaded.",
-                format!("{:?}", project.status).to_lowercase()
-            )));
+        ProjectStatus::Enriching => {
+            return Err(AppError::BadRequest(
+                "Project is currently being enriched. Please wait for enrichment to complete.".to_string()
+            ));
+        }
+        ProjectStatus::Created => {
+            return Err(AppError::BadRequest(
+                "Project has no source code uploaded yet. Please upload source code first.".to_string()
+            ));
+        }
+        ProjectStatus::Uploading => {
+            return Err(AppError::BadRequest(
+                "Source code is still being uploaded. Please wait for upload to complete.".to_string()
+            ));
+        }
+        ProjectStatus::Deleted => {
+            return Err(AppError::BadRequest(
+                "Project has been deleted.".to_string()
+            ));
+        }
+        ProjectStatus::Error => {
+            return Err(AppError::BadRequest(
+                "Project is in error state. Please resolve the error first.".to_string()
+            ));
         }
     }
 
@@ -478,8 +527,9 @@ mod tests {
     #[test]
     fn test_start_indexing_request_default() {
         let req = StartIndexingRequest::default();
-        assert!(req.enable_enrichment);
-        assert!(req.enable_embedding);
+        // Enrichment and embedding are OFF by default
+        assert!(!req.enable_enrichment);
+        assert!(!req.enable_embedding);
         assert_eq!(req.max_enrichment_cost, Some(100.0));
         assert_eq!(req.enrichment_batch_size, 5);
     }
@@ -507,6 +557,7 @@ mod tests {
             max_enrichment_cost: Some(25.0),
             enrichment_batch_size: 10,
             embedding_model: Some("custom-model".to_string()),
+            incremental: true,
         };
 
         let config: IndexingJobConfig = req.into();
@@ -515,6 +566,7 @@ mod tests {
         assert_eq!(config.max_enrichment_cost, Some(25.0));
         assert_eq!(config.enrichment_batch_size, 10);
         assert_eq!(config.embedding_model, Some("custom-model".to_string()));
+        assert!(config.incremental);
     }
 
     #[test]

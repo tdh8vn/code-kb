@@ -1,8 +1,10 @@
 // P9-029: OutputFieldsBuilder - Builder for output field definitions
+// P9-033: Updated to support new field types (float, integer_array, object_array)
 import { useState } from 'react'
 import { Plus, Trash2, GripVertical, AlertCircle, FileJson, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
-import type { OutputFieldDef, OutputFieldType } from '@/types/dynamic-node-type'
+import type { OutputFieldDef, OutputFieldType, SimpleOutputFieldType } from '@/types/dynamic-node-type'
+import { getFieldTypeDisplayName, hasSchema, getNestedFields } from '@/types/dynamic-node-type'
 
 interface OutputFieldsBuilderProps {
   fields: OutputFieldDef[]
@@ -14,11 +16,15 @@ function inferFieldType(value: unknown): OutputFieldType {
   if (value === null || value === undefined) return 'string'
   if (typeof value === 'boolean') return 'boolean'
   if (typeof value === 'number') {
-    return Number.isInteger(value) ? 'integer' : 'string' // float -> string for simplicity
+    return Number.isInteger(value) ? 'integer' : 'float' // P9-033: float support
   }
   if (Array.isArray(value)) {
     // Check if array of strings
     if (value.every(v => typeof v === 'string')) return 'string_array'
+    // Check if array of integers
+    if (value.every(v => typeof v === 'number' && Number.isInteger(v))) return 'integer_array'
+    // Check if array of objects
+    if (value.every(v => typeof v === 'object' && v !== null && !Array.isArray(v))) return 'object_array'
     return 'object' // Complex array -> object
   }
   if (typeof value === 'object') return 'object'
@@ -35,18 +41,30 @@ function jsonSampleToFields(json: Record<string, unknown>): OutputFieldDef[] {
   }))
 }
 
-const FIELD_TYPES: { value: OutputFieldType; label: string; example: string }[] = [
+// P9-033: Extended FIELD_TYPES with new types
+const FIELD_TYPES: { value: SimpleOutputFieldType; label: string; example: string }[] = [
   { value: 'string', label: 'String', example: '"text value"' },
   { value: 'integer', label: 'Integer', example: '42' },
+  { value: 'float', label: 'Float', example: '3.14' },
   { value: 'boolean', label: 'Boolean', example: 'true/false' },
   { value: 'string_array', label: 'String Array', example: '["a", "b"]' },
+  { value: 'integer_array', label: 'Integer Array', example: '[1, 2, 3]' },
+  { value: 'object_array', label: 'Object Array', example: '[{...}, {...}]' },
   { value: 'object', label: 'Object', example: '{ ... }' },
 ]
+
+/** Get simple field type string for select dropdown */
+function getSimpleFieldType(fieldType: OutputFieldType): SimpleOutputFieldType {
+  if (typeof fieldType === 'string') return fieldType
+  if ('object_with_schema' in fieldType) return 'object'
+  if ('object_array_with_schema' in fieldType) return 'object_array'
+  return 'object'
+}
 
 interface EditingField {
   index: number | null // null = new field
   name: string
-  field_type: OutputFieldType
+  field_type: SimpleOutputFieldType  // P9-033: Use simple type for editing
   description: string
   required: boolean
 }
@@ -148,7 +166,7 @@ export function OutputFieldsBuilder({ fields, onChange }: OutputFieldsBuilderPro
     setEditingField({
       index,
       name: field.name,
-      field_type: field.field_type,
+      field_type: getSimpleFieldType(field.field_type),  // P9-033: Convert to simple type
       description: field.description || '',
       required: field.required || false,
     })
@@ -194,8 +212,13 @@ export function OutputFieldsBuilder({ fields, onChange }: OutputFieldsBuilderPro
                     {field.name}
                   </span>
                   <span className="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">
-                    {field.field_type}
+                    {getFieldTypeDisplayName(field.field_type)}
                   </span>
+                  {hasSchema(field.field_type) && (
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-blue-100 text-blue-600">
+                      nested ({getNestedFields(field.field_type)?.length || 0} fields)
+                    </span>
+                  )}
                   {field.required && (
                     <span className="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-600">
                       required
@@ -354,7 +377,7 @@ export function OutputFieldsBuilder({ fields, onChange }: OutputFieldsBuilderPro
               </label>
               <select
                 value={editingField.field_type}
-                onChange={(e) => setEditingField({ ...editingField, field_type: e.target.value as OutputFieldType })}
+                onChange={(e) => setEditingField({ ...editingField, field_type: e.target.value as SimpleOutputFieldType })}
                 className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:ring-purple-500 focus:border-purple-500"
               >
                 {FIELD_TYPES.map((t) => (

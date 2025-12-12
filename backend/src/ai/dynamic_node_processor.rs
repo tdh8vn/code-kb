@@ -196,7 +196,7 @@ impl DynamicNodeProcessor {
         &self,
         project_id: &str,
         rules: &[DynamicNodeTypeResponse],
-        progress_callback: Option<&dyn Fn(&DynamicNodeProcessingProgress)>,
+        progress_callback: Option<Arc<dyn Fn(&DynamicNodeProcessingProgress) + Send + Sync>>,
     ) -> Result<Vec<DynamicNodeResult>, AppError> {
         let mut all_results = Vec::new();
         let mut progress = DynamicNodeProcessingProgress {
@@ -240,7 +240,7 @@ impl DynamicNodeProcessor {
             // Process each matching file
             for file_path in matching_files {
                 progress.current_file = Some(file_path.clone());
-                if let Some(cb) = progress_callback {
+                if let Some(ref cb) = progress_callback {
                     cb(&progress);
                 }
 
@@ -261,14 +261,14 @@ impl DynamicNodeProcessor {
                 }
 
                 progress.processed_files += 1;
-                if let Some(cb) = progress_callback {
+                if let Some(ref cb) = progress_callback {
                     cb(&progress);
                 }
             }
         }
 
         progress.current_file = None;
-        if let Some(cb) = progress_callback {
+        if let Some(ref cb) = progress_callback {
             cb(&progress);
         }
 
@@ -525,16 +525,43 @@ Example format:
 
             if let Some(value) = obj.get(&field.name) {
                 // Type validation
-                let valid = match field.field_type {
+                let valid = match &field.field_type {
                     OutputFieldType::String => value.is_string(),
                     OutputFieldType::Integer => value.is_i64() || value.is_u64(),
+                    OutputFieldType::Float => value.is_f64() || value.is_i64() || value.is_u64(),
                     OutputFieldType::Boolean => value.is_boolean(),
                     OutputFieldType::StringArray => {
                         value.as_array().map(|arr| {
                             arr.iter().all(|v| v.is_string())
                         }).unwrap_or(false)
                     }
+                    OutputFieldType::IntegerArray => {
+                        value.as_array().map(|arr| {
+                            arr.iter().all(|v| v.is_i64() || v.is_u64())
+                        }).unwrap_or(false)
+                    }
                     OutputFieldType::Object => value.is_object(),
+                    OutputFieldType::ObjectArray => {
+                        value.as_array().map(|arr| {
+                            arr.iter().all(|v| v.is_object())
+                        }).unwrap_or(false)
+                    }
+                    OutputFieldType::ObjectWithSchema(nested_fields) => {
+                        if !value.is_object() {
+                            false
+                        } else {
+                            // Recursively validate nested schema
+                            self.validate_extracted_data(value, nested_fields).is_ok()
+                        }
+                    }
+                    OutputFieldType::ObjectArrayWithSchema(nested_fields) => {
+                        value.as_array().map(|arr| {
+                            arr.iter().all(|item| {
+                                item.is_object() &&
+                                self.validate_extracted_data(item, nested_fields).is_ok()
+                            })
+                        }).unwrap_or(false)
+                    }
                 };
 
                 if !valid && !value.is_null() {
@@ -1895,18 +1922,8 @@ mod tests {
     fn test_build_extraction_prompt() {
         // Test that output fields are properly formatted
         let fields = vec![
-            OutputFieldDef {
-                name: "title".to_string(),
-                field_type: OutputFieldType::String,
-                description: Some("Page title".to_string()),
-                required: true,
-            },
-            OutputFieldDef {
-                name: "imports".to_string(),
-                field_type: OutputFieldType::StringArray,
-                description: Some("Java imports used".to_string()),
-                required: false,
-            },
+            OutputFieldDef::string("title", Some("Page title"), true),
+            OutputFieldDef::string_array("imports", Some("Java imports used"), false),
         ];
 
         assert_eq!(fields.len(), 2);

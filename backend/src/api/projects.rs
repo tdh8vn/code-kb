@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest, UpdateProjectConfigRequest};
-use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService};
+use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService, EnrichmentPlanService};
+use crate::models::enrichment_plan::EnrichmentPlanResponse;
 
 /// Query parameters for listing projects (from URL query string).
 #[derive(Debug, Deserialize)]
@@ -270,6 +271,33 @@ pub async fn update_project_config(
     })))
 }
 
+/// GET /api/projects/{id}/enrichment-plan
+///
+/// Get enrichment plan for a project.
+///
+/// Response: 200 OK with EnrichmentPlanResponse
+pub async fn get_enrichment_plan(
+    project_service: web::Data<ProjectService>,
+    enrichment_plan_service: web::Data<EnrichmentPlanService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    // Verify user owns the project
+    let _project = project_service.get_project(&user_id, &project_id).await?;
+
+    // Generate enrichment plan
+    let plan = enrichment_plan_service
+        .generate_enrichment_plan(&project_id)
+        .await?;
+
+    Ok(HttpResponse::Ok().json(EnrichmentPlanResponse {
+        success: true,
+        data: plan,
+    }))
+}
+
 /// Configure project routes.
 ///
 /// Registers the following routes under /projects:
@@ -342,6 +370,8 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             // Indexing routes
             .route("/{id}/index", web::post().to(start_indexing))
             .route("/{id}/index-plan", web::get().to(get_index_plan))
+            // Enrichment plan route
+            .route("/{id}/enrichment-plan", web::get().to(get_enrichment_plan))
             .route("/{id}/indexing/status", web::get().to(get_indexing_status))
             .route("/{id}/indexing/job/{job_id}", web::get().to(get_indexing_job))
             .route("/{id}/indexing/cancel", web::post().to(cancel_indexing))

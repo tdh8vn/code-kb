@@ -68,8 +68,13 @@ Source Code:
         ],
         custom_fields: None,
         validation_rules: None,
+        output_fields: None,
+        edge_rules: None,
         is_active: true,
         is_system: false,
+        priority: 50,
+        match_condition: None,
+        description: None,
         created_at: "2024-01-01T00:00:00Z".to_string(),
         updated_at: "2024-01-01T00:00:00Z".to_string(),
     }

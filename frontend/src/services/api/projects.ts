@@ -118,6 +118,12 @@ export const projectsApi = {
     return response.data
   },
 
+  // Get enrichment plan for project
+  getEnrichmentPlan: async (id: string) => {
+    const response = await apiClient.get(`/projects/${id}/enrichment-plan`)
+    return response.data.data
+  },
+
   // Get enrichment templates for project
   getEnrichmentTemplates: async (id: string): Promise<Array<{ id: string; template_name: string; entity_type: string }>> => {
     try {
@@ -130,4 +136,73 @@ export const projectsApi = {
       return []
     }
   },
+
+  // Start enrichment process (standalone enrichment, separate from indexing)
+  // DEPRECATED: Use startEnrichmentJob for background processing
+  startEnrichment: async (id: string, options?: EnrichmentRequest): Promise<EnrichmentResponse> => {
+    const response = await apiClient.post<EnrichmentResponse>(`/projects/${id}/enrich`, options || {})
+    return response.data
+  },
+
+  // ==========================================================================
+  // Background Enrichment Job API (P9-035 Enhancement)
+  // ==========================================================================
+
+  // Start enrichment as a background job (like indexing)
+  startEnrichmentJob: async (id: string, options?: StartEnrichmentJobRequest): Promise<IndexingJob> => {
+    const response = await apiClient.post<IndexingJobResponse>(`/projects/${id}/enrichment/start`, options || {})
+    return response.data.job
+  },
+
+  // Get current enrichment job status (alias for indexing status)
+  getEnrichmentStatus: async (id: string): Promise<IndexingJob | null> => {
+    const response = await apiClient.get<{ job: IndexingJob | null }>(`/projects/${id}/enrichment/status`)
+    return response.data.job
+  },
+
+  // Cancel enrichment job
+  cancelEnrichmentJob: async (id: string): Promise<void> => {
+    await apiClient.post(`/projects/${id}/enrichment/cancel`)
+  },
+}
+
+// ==========================================================================
+// Request/Response Types
+// ==========================================================================
+
+// Request type for standalone enrichment (synchronous - deprecated)
+export interface EnrichmentRequest {
+  entity_types?: string[]
+  only_unenriched?: boolean
+  max_entities?: number
+  max_cost?: number
+  batch_size?: number
+}
+
+// Response type for synchronous enrichment (deprecated)
+export interface EnrichmentResponse {
+  success: boolean
+  job_id: string
+  message: string
+  stats: {
+    entities_processed: number
+    entities_enriched: number
+    entities_skipped: number
+    errors: number
+    cost_spent: number
+  }
+}
+
+// Request type for background enrichment job
+export interface StartEnrichmentJobRequest {
+  /** Entity types to enrich (Class, Method, Module). Empty = all */
+  entity_types?: string[]
+  /** Only enrich entities that haven't been enriched yet */
+  only_unenriched?: boolean
+  /** Maximum cost limit in USD */
+  max_cost?: number
+  /** Batch size for enrichment requests */
+  batch_size?: number
+  /** Enable embedding generation after enrichment */
+  enable_embedding?: boolean
 }

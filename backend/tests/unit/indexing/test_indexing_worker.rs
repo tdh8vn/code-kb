@@ -23,8 +23,9 @@ fn test_worker_config_default() {
 
     assert_eq!(config.poll_interval_ms, 1000);
     assert_eq!(config.max_concurrent_jobs, 2);
-    assert!(config.enable_enrichment);
-    assert!(config.enable_embedding);
+    // Enrichment and embedding are OFF by default
+    assert!(!config.enable_enrichment);
+    assert!(!config.enable_embedding);
 }
 
 #[test]
@@ -44,6 +45,7 @@ fn test_worker_config_custom() {
 
 #[test]
 fn test_worker_config_enrichment_only() {
+    // Test explicitly enabling just enrichment
     let config = WorkerConfig {
         enable_enrichment: true,
         enable_embedding: false,

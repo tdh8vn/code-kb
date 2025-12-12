@@ -143,6 +143,7 @@ fn test_custom_enrichment_result_success() {
         enrichment_text: "business_purpose: Manages user data and operations | layer: Service".to_string(),
         validation_passed: true,
         validation_errors: vec![],
+        edges_created: vec![],
         processing_time_ms: 150,
     };
 
@@ -167,6 +168,7 @@ fn test_custom_enrichment_result_with_validation_errors() {
             "Missing required field: layer".to_string(),
             "Missing required field: patterns".to_string(),
         ],
+        edges_created: vec![],
         processing_time_ms: 100,
     };
 
@@ -188,6 +190,7 @@ fn test_custom_enrichment_result_serialization() {
         enrichment_text: "business_purpose: Test purpose | layer: Service".to_string(),
         validation_passed: true,
         validation_errors: vec![],
+        edges_created: vec![],
         processing_time_ms: 100,
     };
 
@@ -219,6 +222,7 @@ fn test_batch_enrichment_result_all_success() {
                 enrichment_text: String::new(),
                 validation_passed: true,
                 validation_errors: vec![],
+                edges_created: vec![],
                 processing_time_ms: 100,
             },
             CustomEnrichmentResult {
@@ -230,6 +234,7 @@ fn test_batch_enrichment_result_all_success() {
                 enrichment_text: String::new(),
                 validation_passed: true,
                 validation_errors: vec![],
+                edges_created: vec![],
                 processing_time_ms: 100,
             },
         ],
@@ -256,6 +261,7 @@ fn test_batch_enrichment_result_partial_failure() {
                 enrichment_text: String::new(),
                 validation_passed: true,
                 validation_errors: vec![],
+                edges_created: vec![],
                 processing_time_ms: 100,
             },
             CustomEnrichmentResult {
@@ -267,6 +273,7 @@ fn test_batch_enrichment_result_partial_failure() {
                 enrichment_text: String::new(),
                 validation_passed: false,
                 validation_errors: vec!["LLM error".to_string()],
+                edges_created: vec![],
                 processing_time_ms: 50,
             },
         ],

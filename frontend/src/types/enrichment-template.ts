@@ -55,6 +55,8 @@ export interface EnrichmentTemplate {
   edge_rules: EdgeRule[] | null
   is_active: boolean
   is_system: boolean
+  /** P9-031: Priority for template ordering (higher = higher priority) */
+  priority?: number
   created_at: string
   updated_at: string
 }
@@ -110,6 +112,8 @@ export interface UpdateEnrichmentTemplateRequest {
   output_fields?: OutputFieldDef[]
   /** P9-030: Edge creation rules */
   edge_rules?: EdgeRule[]
+  /** P9-031: Priority for template ordering (higher = higher priority) */
+  priority?: number
 }
 
 export interface CreateFromDefaultRequest {

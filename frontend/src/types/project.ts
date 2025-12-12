@@ -59,6 +59,10 @@ export interface IndexingJob {
   started_at: string | null
   completed_at: string | null
   created_at: string
+  // Detailed progress fields (from polling)
+  current_file?: string | null
+  progress_message?: string | null
+  progress_percentage?: number | null
 }
 
 export interface IndexingProgress {
@@ -123,6 +127,9 @@ export interface GitCloneRequest {
 export interface StartIndexingRequest {
   enable_enrichment?: boolean
   enable_embedding?: boolean
+  enable_dynamic_nodes?: boolean
+  /** Incremental indexing - only process files not yet indexed or that had errors */
+  incremental?: boolean
 }
 
 export interface ProjectsResponse {

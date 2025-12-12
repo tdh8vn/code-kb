@@ -320,12 +320,15 @@ function StatsCard({ stats }: StatsCardProps) {
 
 interface IndexPlanViewerProps {
   plan: IndexPlan
-  onStartIndexing?: () => void
+  onStartIndexing?: (options?: { incremental?: boolean }) => void
   isStartingIndex?: boolean
+  /** Show incremental option (for re-indexing already indexed projects) */
+  showIncrementalOption?: boolean
 }
 
-export function IndexPlanViewer({ plan, onStartIndexing, isStartingIndex }: IndexPlanViewerProps) {
+export function IndexPlanViewer({ plan, onStartIndexing, isStartingIndex, showIncrementalOption }: IndexPlanViewerProps) {
   const [showNonIndexable, setShowNonIndexable] = useState(false)
+  const [incremental, setIncremental] = useState(true) // Default to incremental for re-indexing
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => {
     // Start with root expanded
     return new Set([plan.root.path])
@@ -412,11 +415,32 @@ export function IndexPlanViewer({ plan, onStartIndexing, isStartingIndex }: Inde
         </div>
       </div>
 
-      {/* Action button */}
+      {/* Action button with options */}
       {onStartIndexing && (
-        <div className="flex justify-end">
-          <Button onClick={onStartIndexing} loading={isStartingIndex}>
-            Start Indexing
+        <div className="flex items-center justify-between bg-gray-50 rounded-lg p-4">
+          {/* Incremental option - only show for re-indexing */}
+          {showIncrementalOption && (
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={incremental}
+                onChange={(e) => setIncremental(e.target.checked)}
+                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                <strong>Incremental indexing</strong>
+                <span className="text-gray-500 ml-1">
+                  - Only process un-enriched entities (faster)
+                </span>
+              </span>
+            </label>
+          )}
+          {!showIncrementalOption && <div />}
+          <Button
+            onClick={() => onStartIndexing(showIncrementalOption ? { incremental } : undefined)}
+            loading={isStartingIndex}
+          >
+            {showIncrementalOption ? (incremental ? 'Start Incremental Index' : 'Start Full Re-index') : 'Start Indexing'}
           </Button>
         </div>
       )}

@@ -4,12 +4,47 @@
 //! These templates define what fields the LLM should extract during code enrichment.
 //!
 //! P9-030: Added output_fields and edge_rules for edge creation from enriched nodes.
+//! P9-031: Added multi-template support with priority and match conditions.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use std::collections::HashMap;
 
 // Re-use types from dynamic_node_type for consistency
 use crate::models::dynamic_node_type::{OutputFieldDef, EdgeRule};
+
+// ============================================================================
+// MATCH CONDITION - Determines which entities a template applies to
+// ============================================================================
+
+/// Condition for matching entities to templates
+/// Multiple conditions are AND-ed together
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MatchCondition {
+    /// Regex pattern for entity name (e.g., ".*Controller$")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_pattern: Option<String>,
+
+    /// Glob pattern for file path (e.g., "**/controller/**")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_pattern: Option<String>,
+
+    /// Annotations the entity must have (e.g., ["@Controller", "@RestController"])
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_annotation: Option<Vec<String>>,
+
+    /// Parent class the entity must extend
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends_class: Option<String>,
+
+    /// Interface the entity must implement
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implements_interface: Option<String>,
+
+    /// Custom node properties to match (from graph database)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_properties: Option<HashMap<String, String>>,
+}
 
 // ============================================================================
 // ENTITY TYPE ENUM
@@ -142,11 +177,17 @@ pub struct EnrichmentTemplateRow {
     pub custom_fields: Option<serde_json::Value>,
     pub validation_rules: Option<serde_json::Value>,
     /// P9-030: Additional output fields for LLM extraction (for edge creation)
-    pub output_fields: Option<String>,
+    pub output_fields: Option<serde_json::Value>,
     /// P9-030: Edge creation rules
-    pub edge_rules: Option<String>,
+    pub edge_rules: Option<serde_json::Value>,
     pub is_active: bool,
     pub is_system: bool,
+    /// P9-031: Priority for template ordering (higher number = higher priority)
+    pub priority: i32,
+    /// P9-031: Conditions for matching entities
+    pub match_condition: Option<serde_json::Value>,
+    /// P9-031: Human-readable description
+    pub description: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -161,6 +202,10 @@ pub struct DefaultEnrichmentTemplateRow {
     pub description: String,
     pub prompt_template: String,
     pub required_fields: serde_json::Value,
+    /// Additional output fields for LLM extraction (for edge creation)
+    pub output_fields: Option<serde_json::Value>,
+    /// Edge creation rules for BELONGS_TO_FEATURE etc.
+    pub edge_rules: Option<serde_json::Value>,
     pub display_order: i32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
@@ -189,6 +234,12 @@ pub struct EnrichmentTemplateResponse {
     pub edge_rules: Option<Vec<EdgeRule>>,
     pub is_active: bool,
     pub is_system: bool,
+    /// P9-031: Priority for template ordering (higher number = higher priority)
+    pub priority: i32,
+    /// P9-031: Conditions for matching entities
+    pub match_condition: Option<MatchCondition>,
+    /// P9-031: Human-readable description
+    pub description: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -210,12 +261,18 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
         let output_fields: Option<Vec<OutputFieldDef>> = row
             .output_fields
             .as_ref()
-            .map(|s| serde_json::from_str(s))
+            .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
         let edge_rules: Option<Vec<EdgeRule>> = row
             .edge_rules
             .as_ref()
-            .map(|s| serde_json::from_str(s))
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        // P9-031: Parse match_condition
+        let match_condition: Option<MatchCondition> = row
+            .match_condition
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
 
         Ok(EnrichmentTemplateResponse {
@@ -233,6 +290,9 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             edge_rules,
             is_active: row.is_active,
             is_system: row.is_system,
+            priority: row.priority,
+            match_condition,
+            description: row.description,
             created_at: row.created_at.to_rfc3339(),
             updated_at: row.updated_at.to_rfc3339(),
         })
@@ -249,6 +309,10 @@ pub struct DefaultEnrichmentTemplateResponse {
     pub description: String,
     pub prompt_template: String,
     pub required_fields: Vec<FieldDefinition>,
+    /// Additional output fields for LLM extraction (for edge creation)
+    pub output_fields: Option<Vec<OutputFieldDef>>,
+    /// Edge creation rules for BELONGS_TO_FEATURE etc.
+    pub edge_rules: Option<Vec<EdgeRule>>,
     pub display_order: i32,
 }
 
@@ -257,6 +321,16 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
 
     fn try_from(row: DefaultEnrichmentTemplateRow) -> Result<Self, Self::Error> {
         let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)?;
+        let output_fields: Option<Vec<OutputFieldDef>> = row
+            .output_fields
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        let edge_rules: Option<Vec<EdgeRule>> = row
+            .edge_rules
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
 
         Ok(DefaultEnrichmentTemplateResponse {
             id: row.id,
@@ -266,6 +340,8 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
             description: row.description,
             prompt_template: row.prompt_template,
             required_fields,
+            output_fields,
+            edge_rules,
             display_order: row.display_order,
         })
     }
@@ -281,6 +357,12 @@ pub struct EnrichmentTemplateInfo {
     pub is_active: bool,
     pub is_system: bool,
     pub field_count: usize,
+    /// P9-031: Priority for template ordering
+    pub priority: i32,
+    /// P9-031: Whether this template has match conditions
+    pub has_conditions: bool,
+    /// P9-031: Human-readable description
+    pub description: Option<String>,
     pub created_at: String,
 }
 
@@ -295,6 +377,7 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
             .transpose()?;
 
         let field_count = required_fields.len() + custom_fields.map(|f| f.len()).unwrap_or(0);
+        let has_conditions = row.match_condition.is_some();
 
         Ok(EnrichmentTemplateInfo {
             id: row.id,
@@ -304,6 +387,9 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
             is_active: row.is_active,
             is_system: row.is_system,
             field_count,
+            priority: row.priority,
+            has_conditions,
+            description: row.description,
             created_at: row.created_at.to_rfc3339(),
         })
     }
@@ -340,6 +426,17 @@ pub struct CreateEnrichmentTemplateRequest {
     /// Should this be the active template?
     #[serde(default = "default_true")]
     pub is_active: bool,
+    /// P9-031: Priority for template ordering (higher number = higher priority, default: 50)
+    #[serde(default = "default_priority")]
+    pub priority: i32,
+    /// P9-031: Conditions for matching entities
+    pub match_condition: Option<MatchCondition>,
+    /// P9-031: Human-readable description
+    pub description: Option<String>,
+}
+
+fn default_priority() -> i32 {
+    50
 }
 
 fn default_version() -> String {
@@ -371,6 +468,14 @@ pub struct UpdateEnrichmentTemplateRequest {
     pub output_fields: Option<Vec<OutputFieldDef>>,
     /// P9-030: Edge creation rules
     pub edge_rules: Option<Vec<EdgeRule>>,
+    /// P9-031: Priority for template ordering
+    pub priority: Option<i32>,
+    /// P9-031: Conditions for matching entities
+    pub match_condition: Option<MatchCondition>,
+    /// P9-031: Human-readable description
+    pub description: Option<String>,
+    /// P9-031: Set is_active status
+    pub is_active: Option<bool>,
 }
 
 /// Request to create from default template

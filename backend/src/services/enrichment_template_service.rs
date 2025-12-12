@@ -207,6 +207,7 @@ impl EnrichmentTemplateService {
     }
 
     /// Create a new enrichment template.
+    /// P9-031: Now supports multiple active templates per entity type with conditions.
     pub async fn create_template(
         &self,
         project_id: &str,
@@ -215,11 +216,8 @@ impl EnrichmentTemplateService {
         // Validate request
         self.validate_template_request(&request)?;
 
-        // If this template should be active, deactivate others of same type
-        if request.is_active {
-            self.deactivate_templates_for_entity(project_id, request.entity_type)
-                .await?;
-        }
+        // P9-031: Removed deactivate_templates_for_entity - now supports multiple active templates
+        // Templates are selected based on match_condition and priority
 
         // Generate template ID
         let template_id = Uuid::new_v4().to_string();
@@ -240,19 +238,26 @@ impl EnrichmentTemplateService {
             .map(|r| serde_json::to_value(r))
             .transpose()
             .map_err(|e| AppError::BadRequest(format!("Invalid validation_rules: {}", e)))?;
-        // P9-030: Serialize output_fields and edge_rules as JSON strings
+        // P9-030: Serialize output_fields and edge_rules as JSON values (for JSON column type)
         let output_fields_json = request
             .output_fields
             .as_ref()
-            .map(|f| serde_json::to_string(f))
+            .map(|f| serde_json::to_value(f))
             .transpose()
             .map_err(|e| AppError::BadRequest(format!("Invalid output_fields: {}", e)))?;
         let edge_rules_json = request
             .edge_rules
             .as_ref()
-            .map(|r| serde_json::to_string(r))
+            .map(|r| serde_json::to_value(r))
             .transpose()
             .map_err(|e| AppError::BadRequest(format!("Invalid edge_rules: {}", e)))?;
+        // P9-031: Serialize match_condition
+        let match_condition_json = request
+            .match_condition
+            .as_ref()
+            .map(|c| serde_json::to_value(c))
+            .transpose()
+            .map_err(|e| AppError::BadRequest(format!("Invalid match_condition: {}", e)))?;
 
         // Insert template
         sqlx::query(
@@ -260,8 +265,9 @@ impl EnrichmentTemplateService {
             INSERT INTO enrichment_templates
             (id, project_id, entity_type, template_name, template_version,
              system_prompt, prompt_template, required_fields, custom_fields,
-             validation_rules, output_fields, edge_rules, is_active, is_system)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+             validation_rules, output_fields, edge_rules, is_active, is_system,
+             priority, match_condition, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?)
             "#,
         )
         .bind(&template_id)
@@ -277,6 +283,9 @@ impl EnrichmentTemplateService {
         .bind(&output_fields_json)
         .bind(&edge_rules_json)
         .bind(request.is_active)
+        .bind(request.priority)
+        .bind(&match_condition_json)
+        .bind(&request.description)
         .execute(&self.db_pool)
         .await
         .map_err(|e| AppError::Database(format!("Failed to create template: {}", e)))?;
@@ -333,6 +342,19 @@ impl EnrichmentTemplateService {
         if request.edge_rules.is_some() {
             updates.push("edge_rules = ?");
         }
+        // P9-031: Handle priority, match_condition, description, is_active
+        if request.priority.is_some() {
+            updates.push("priority = ?");
+        }
+        if request.match_condition.is_some() {
+            updates.push("match_condition = ?");
+        }
+        if request.description.is_some() {
+            updates.push("description = ?");
+        }
+        if request.is_active.is_some() {
+            updates.push("is_active = ?");
+        }
 
         if updates.is_empty() {
             return Ok(existing);
@@ -375,16 +397,31 @@ impl EnrichmentTemplateService {
                 .map_err(|e| AppError::BadRequest(format!("Invalid validation_rules: {}", e)))?;
             query = query.bind(json);
         }
-        // P9-030: Bind output_fields and edge_rules as JSON strings
+        // P9-030: Bind output_fields and edge_rules as JSON values (for JSON column type)
         if let Some(ref fields) = request.output_fields {
-            let json = serde_json::to_string(fields)
+            let json = serde_json::to_value(fields)
                 .map_err(|e| AppError::BadRequest(format!("Invalid output_fields: {}", e)))?;
             query = query.bind(json);
         }
         if let Some(ref rules) = request.edge_rules {
-            let json = serde_json::to_string(rules)
+            let json = serde_json::to_value(rules)
                 .map_err(|e| AppError::BadRequest(format!("Invalid edge_rules: {}", e)))?;
             query = query.bind(json);
+        }
+        // P9-031: Bind priority, match_condition, description, is_active
+        if let Some(priority) = request.priority {
+            query = query.bind(priority);
+        }
+        if let Some(ref condition) = request.match_condition {
+            let json = serde_json::to_value(condition)
+                .map_err(|e| AppError::BadRequest(format!("Invalid match_condition: {}", e)))?;
+            query = query.bind(json);
+        }
+        if let Some(ref desc) = request.description {
+            query = query.bind(desc);
+        }
+        if let Some(is_active) = request.is_active {
+            query = query.bind(is_active);
         }
 
         query = query.bind(template_id).bind(project_id);
@@ -431,22 +468,15 @@ impl EnrichmentTemplateService {
         Ok(())
     }
 
-    /// Activate a template (deactivates others of same entity type).
+    /// Activate a template.
+    /// P9-031: No longer deactivates others - multiple templates can be active per entity type.
     pub async fn activate_template(
         &self,
         project_id: &str,
         template_id: &str,
     ) -> Result<EnrichmentTemplateResponse, AppError> {
-        // Get template to find entity type
-        let template = self.get_template_by_id(project_id, template_id).await?;
-        let entity_type: EnrichmentEntityType = template
-            .entity_type
-            .parse()
-            .map_err(|e| AppError::InternalError(format!("Invalid entity type: {}", e)))?;
-
-        // Deactivate all templates of same entity type
-        self.deactivate_templates_for_entity(project_id, entity_type)
-            .await?;
+        // Verify template exists
+        let _template = self.get_template_by_id(project_id, template_id).await?;
 
         // Activate this template
         sqlx::query(
@@ -459,6 +489,59 @@ impl EnrichmentTemplateService {
         .map_err(|e| AppError::Database(format!("Failed to activate template: {}", e)))?;
 
         self.get_template_by_id(project_id, template_id).await
+    }
+
+    /// Deactivate a template.
+    /// P9-031: New method to deactivate a single template.
+    pub async fn deactivate_template(
+        &self,
+        project_id: &str,
+        template_id: &str,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        // Verify template exists
+        let _template = self.get_template_by_id(project_id, template_id).await?;
+
+        // Deactivate this template
+        sqlx::query(
+            "UPDATE enrichment_templates SET is_active = FALSE, updated_at = NOW() WHERE id = ? AND project_id = ?",
+        )
+        .bind(template_id)
+        .bind(project_id)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to deactivate template: {}", e)))?;
+
+        self.get_template_by_id(project_id, template_id).await
+    }
+
+    /// Get all active templates for an entity type, ordered by priority.
+    /// P9-031: Returns multiple templates that can match an entity.
+    pub async fn get_active_templates_for_entity(
+        &self,
+        project_id: &str,
+        entity_type: EnrichmentEntityType,
+    ) -> Result<Vec<EnrichmentTemplateResponse>, AppError> {
+        let entity_type_str = entity_type.to_string();
+
+        let rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM enrichment_templates
+            WHERE project_id = ? AND entity_type = ? AND is_active = TRUE
+            ORDER BY priority DESC, created_at ASC
+            "#,
+        )
+        .bind(project_id)
+        .bind(&entity_type_str)
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch templates: {}", e)))?;
+
+        rows.into_iter()
+            .map(|row| {
+                EnrichmentTemplateResponse::try_from(row)
+                    .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))
+            })
+            .collect()
     }
 
     /// Create a project template from a default template.
@@ -496,6 +579,10 @@ impl EnrichmentTemplateService {
             output_fields: None,
             edge_rules: None,
             is_active: true,
+            // P9-031: Default priority and no conditions for templates from defaults
+            priority: 50,
+            match_condition: None,
+            description: Some(default.description),
         };
 
         self.create_template(project_id, create_request).await
@@ -645,6 +732,10 @@ impl EnrichmentTemplateService {
             edge_rules: None,
             is_active: true,
             is_system: true,
+            // P9-031: Default system templates have default priority and no conditions
+            priority: 50,
+            match_condition: None,
+            description: Some(default.description),
             created_at: chrono::Utc::now().to_rfc3339(),
             updated_at: chrono::Utc::now().to_rfc3339(),
         }

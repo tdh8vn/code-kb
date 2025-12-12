@@ -10,6 +10,7 @@ pub mod enrichment_template;
 pub mod agent_config;
 pub mod enrichment_rule;
 pub mod dynamic_node_type;
+pub mod enrichment_plan;
 
 pub use user::*;
 pub use project::*;
@@ -23,3 +24,4 @@ pub use enrichment_template::*;
 pub use agent_config::*;
 pub use enrichment_rule::*;
 pub use dynamic_node_type::*;
+pub use enrichment_plan::*;

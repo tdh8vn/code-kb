@@ -1,8 +1,10 @@
 // P9-030: EdgeRuleBuilder - Builder for edge rules in dynamic node types
+// P9-033: Updated to support new array field types
 import { useState } from 'react'
 import { Plus, Trash2, AlertCircle, Link2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import type { EdgeRule, MatchStrategy, OutputFieldDef } from '@/types/dynamic-node-type'
+import { isArrayType, getFieldTypeDisplayName } from '@/types/dynamic-node-type'
 
 interface EdgeRuleBuilderProps {
   rules: EdgeRule[]
@@ -29,7 +31,7 @@ const COMMON_EDGE_TYPES = [
   'IMPLEMENTS',
 ]
 
-const TARGET_NODE_TYPES = [
+const SYSTEM_TARGET_NODE_TYPES = [
   'Class',
   'Function',
   'Method',
@@ -44,6 +46,7 @@ interface EditingRule {
   field: string
   edge_type: string
   target_node_type: string
+  target_node_label: 'System Node' | 'Dynamic Node' | '' // Track if targeting system or dynamic nodes
   match_strategy: MatchStrategy
   regex_pattern: string
   target_property: string
@@ -54,6 +57,7 @@ const DEFAULT_RULE: EditingRule = {
   field: '',
   edge_type: 'REFERENCES',
   target_node_type: 'Class',
+  target_node_label: '',
   match_strategy: 'qualified_name',
   regex_pattern: '',
   target_property: '',
@@ -63,10 +67,15 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
   const [editingRule, setEditingRule] = useState<EditingRule | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Get string or string_array fields for edge rules
-  const eligibleFields = outputFields.filter(
-    (f) => f.field_type === 'string' || f.field_type === 'string_array'
-  )
+  // P9-033: Get string, string_array, integer_array, or object_array fields for edge rules
+  const eligibleFields = outputFields.filter((f) => {
+    const ft = f.field_type
+    if (typeof ft === 'string') {
+      return ft === 'string' || isArrayType(ft)
+    }
+    // For nested schemas, include object_array_with_schema
+    return isArrayType(ft)
+  })
 
   // Save rule
   const handleSaveRule = () => {
@@ -119,11 +128,15 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
   // Edit rule
   const handleEditRule = (index: number) => {
     const rule = rules[index]
+    // Determine if this is targeting a system or dynamic node
+    const isSystemNode = SYSTEM_TARGET_NODE_TYPES.includes(rule.target_node_type)
+
     setEditingRule({
       index,
       field: rule.field,
       edge_type: rule.edge_type,
       target_node_type: rule.target_node_type,
+      target_node_label: isSystemNode ? 'System Node' : rule.target_node_type ? 'Dynamic Node' : '',
       match_strategy: rule.match_strategy,
       regex_pattern: rule.regex_pattern || '',
       target_property: rule.target_property || '',
@@ -225,7 +238,7 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
                 <option value="">Select field...</option>
                 {eligibleFields.map((f) => (
                   <option key={f.name} value={f.name}>
-                    {f.name} ({f.field_type})
+                    {f.name} ({getFieldTypeDisplayName(f.field_type)})
                   </option>
                 ))}
               </select>
@@ -260,17 +273,54 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">
                 Target Node Type *
+                <span className="ml-1 text-gray-400" title="System nodes have fixed labels (Class, Method, etc.). Dynamic nodes are created from your custom rules and share the 'DynamicNode' label">
+                  <svg className="h-3 w-3 inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" y1="16" x2="12" y2="12"></line>
+                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                  </svg>
+                </span>
               </label>
-              <input
-                type="text"
-                list="target-types"
-                value={editingRule.target_node_type}
-                onChange={(e) => setEditingRule({ ...editingRule, target_node_type: e.target.value })}
-                placeholder="e.g., Class"
-                className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:ring-purple-500 focus:border-purple-500"
-              />
-              <datalist id="target-types">
-                {TARGET_NODE_TYPES.map((t) => (
+              <select
+                value={editingRule.target_node_label}
+                onChange={(e) => {
+                  const newLabel = e.target.value as 'System Node' | 'Dynamic Node' | ''
+                  setEditingRule({
+                    ...editingRule,
+                    target_node_label: newLabel,
+                    target_node_type: newLabel === '' ? '' : newLabel === 'System Node' ? 'Class' : ''
+                  })
+                }}
+                className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:ring-purple-500 focus:border-purple-500 mb-2"
+              >
+                <option value="">Select target type...</option>
+                <option value="System Node">System Node Types</option>
+                <option value="Dynamic Node">Dynamic Node Type</option>
+              </select>
+
+              {editingRule.target_node_label === 'System Node' && (
+                <input
+                  type="text"
+                  list="system-target-types"
+                  value={editingRule.target_node_type}
+                  onChange={(e) => setEditingRule({ ...editingRule, target_node_type: e.target.value })}
+                  placeholder="e.g., Class, Method, Module"
+                  className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:ring-purple-500 focus:border-purple-500"
+                />
+              )}
+
+              {editingRule.target_node_label === 'Dynamic Node' && (
+                <input
+                  type="text"
+                  value={editingRule.target_node_type}
+                  onChange={(e) => setEditingRule({ ...editingRule, target_node_type: e.target.value })}
+                  placeholder="Enter Dynamic Node type (e.g., View, Template, Page)"
+                  className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:ring-purple-500 focus:border-purple-500"
+                />
+              )}
+
+              <datalist id="system-target-types">
+                {SYSTEM_TARGET_NODE_TYPES.map((t) => (
                   <option key={t} value={t} />
                 ))}
               </datalist>

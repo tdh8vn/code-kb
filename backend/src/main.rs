@@ -23,9 +23,9 @@ use crate::services::{
     IndexingJobService, IndexingPubSubService, IndexingWorker,
     EnrichmentTemplateService, CustomEnrichmentService,
     FeatureService, AgentConfigService, EnrichmentRuleService,
-    DynamicNodeTypeService,
+    DynamicNodeTypeService, EnrichmentPlanService,
 };
-use crate::ai::{GeminiClient, LLMProvider};
+use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -99,6 +99,9 @@ async fn main() -> std::io::Result<()> {
     // Create EnrichmentTemplateService
     let enrichment_template_service = EnrichmentTemplateService::new(mysql_pool.clone());
 
+    // Create EnrichmentPlanService
+    let enrichment_plan_service = EnrichmentPlanService::new(mysql_pool.clone());
+
     // Create FeatureService
     let feature_service = FeatureService::new(falkordb_client.clone());
 
@@ -111,38 +114,69 @@ async fn main() -> std::io::Result<()> {
     // Create DynamicNodeTypeService
     let dynamic_node_type_service = DynamicNodeTypeService::new(mysql_pool.clone());
 
-    // Create LLMProvider (GeminiClient) if API key is configured
+    // Create LLMProvider based on configured provider
+    // Supports: openrouter, google (gemini), openai, anthropic, ollama
     let llm_provider: Option<Arc<dyn LLMProvider>> = if !config.llm.orchestrator_api_key.is_empty() {
-        log::info!("🤖 Initializing LLM provider (Gemini)...");
-        Some(Arc::new(GeminiClient::with_config(
-            config.llm.orchestrator_api_key.clone(),
-            config.llm.orchestrator_model.clone(),
-        )))
+        let provider_name = config.llm.orchestrator_provider.to_lowercase();
+        log::info!("🤖 Initializing LLM provider ({})...", provider_name);
+
+        match provider_name.as_str() {
+            "openrouter" => {
+                log::info!("   Using OpenRouter with model: {}", config.llm.orchestrator_model);
+                Some(Arc::new(OpenRouterChatClient::with_api_key(
+                    config.llm.orchestrator_api_key.clone(),
+                    config.llm.orchestrator_model.clone(),
+                )) as Arc<dyn LLMProvider>)
+            }
+            "google" | "gemini" => {
+                log::info!("   Using Google Gemini with model: {}", config.llm.orchestrator_model);
+                Some(Arc::new(GeminiClient::with_config(
+                    config.llm.orchestrator_api_key.clone(),
+                    config.llm.orchestrator_model.clone(),
+                )) as Arc<dyn LLMProvider>)
+            }
+            _ => {
+                // Default to OpenRouter for unknown providers (most flexible)
+                log::warn!("   Unknown provider '{}', defaulting to OpenRouter", provider_name);
+                Some(Arc::new(OpenRouterChatClient::with_api_key(
+                    config.llm.orchestrator_api_key.clone(),
+                    config.llm.orchestrator_model.clone(),
+                )) as Arc<dyn LLMProvider>)
+            }
+        }
     } else {
-        log::warn!("⚠️ ORCHESTRATOR_API_KEY not set, LLM enrichment will be disabled");
+        log::warn!("⚠️ No LLM API key found. Set one of: OPENROUTER_API_KEY, GOOGLE_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY");
+        log::warn!("   LLM enrichment will be disabled");
         None
     };
 
     // Create CustomEnrichmentService (if LLM is available)
+    // Pass task_models config for per-task model selection
     let custom_enrichment_service = llm_provider.clone().map(|llm| {
-        CustomEnrichmentService::new(
+        CustomEnrichmentService::with_task_models(
             mysql_pool.clone(),
             falkordb_client.clone(),
             llm,
+            config.task_models.clone(),
         )
     });
 
     log::info!("✅ All services initialized successfully");
 
+    // Clone custom_enrichment_service for use in processing endpoints
+    let custom_enrichment_service_clone = custom_enrichment_service.clone();
+
     // Create and start IndexingWorker as a background task
-    // Pass the CustomEnrichmentService if LLM is available
-    let worker = IndexingWorker::with_enrichment_service(
+    // Pass all required services for full functionality (including dynamic node processing)
+    let worker = IndexingWorker::with_all_services(
         indexing_job_service.clone(),
         indexing_pubsub_service.clone(),
         storage_service.clone(),
         project_service.clone(),
         falkordb_client.clone(),
         custom_enrichment_service,
+        Some(dynamic_node_type_service.clone()),
+        llm_provider.clone(),
     );
 
     log::info!("🔧 Starting indexing worker...");
@@ -182,10 +216,12 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(indexing_pubsub_service.clone()))
             .app_data(web::Data::new(falkordb_client.clone()))
             .app_data(web::Data::new(enrichment_template_service.clone()))
+            .app_data(web::Data::new(enrichment_plan_service.clone()))
             .app_data(web::Data::new(feature_service.clone()))
             .app_data(web::Data::new(agent_config_service.clone()))
             .app_data(web::Data::new(enrichment_rule_service.clone()))
             .app_data(web::Data::new(dynamic_node_type_service.clone()))
+            .app_data(web::Data::new(custom_enrichment_service_clone.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             // API routes
@@ -201,6 +237,8 @@ async fn main() -> std::io::Result<()> {
                             .configure(api::auth::configure_auth_protected)
                             // Project routes (includes feature routes)
                             .configure(api::projects::configure_projects)
+                            // Processing routes (dynamic nodes, enrichment)
+                            .configure(api::processing::configure_processing)
                             // Agent config routes
                             .configure(api::agent_config::configure)
                             // Enrichment template routes

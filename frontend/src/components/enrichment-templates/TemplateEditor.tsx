@@ -35,6 +35,8 @@ export interface TemplateFormData {
   output_fields?: OutputFieldDef[]
   /** P9-030: Edge creation rules */
   edge_rules?: EdgeRule[]
+  /** P9-031: Priority for template ordering (higher = higher priority) */
+  priority?: number
 }
 
 type EditorMode = 'visual' | 'json' | 'preview'
@@ -57,6 +59,7 @@ export function TemplateEditor({
     custom_fields: template?.custom_fields || [],
     output_fields: template?.output_fields || [],
     edge_rules: template?.edge_rules || [],
+    priority: template?.priority ?? 50, // P9-031: default 50
   })
   const [jsonValue, setJsonValue] = useState('')
   const [jsonError, setJsonError] = useState<string | null>(null)
@@ -115,7 +118,7 @@ export function TemplateEditor({
       {mode === 'visual' && (
         <div className="space-y-6">
           {/* Basic Info */}
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-4 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Template Name *
@@ -151,6 +154,20 @@ export function TemplateEditor({
                 onChange={(e) => setFormData({ ...formData, template_version: e.target.value })}
                 placeholder="1.0"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Priority
+              </label>
+              <Input
+                type="number"
+                value={formData.priority ?? 50}
+                onChange={(e) => setFormData({ ...formData, priority: parseInt(e.target.value, 10) || 50 })}
+                placeholder="50"
+                min={0}
+                max={100}
+              />
+              <p className="mt-1 text-xs text-gray-500">Higher = higher priority</p>
             </div>
           </div>
 

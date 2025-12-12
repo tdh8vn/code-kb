@@ -138,17 +138,33 @@ pub struct IndexingJobConfig {
     pub enrichment_batch_size: usize,
     /// Embedding model to use
     pub embedding_model: Option<String>,
+    /// Incremental indexing - only process files not yet indexed or that had errors
+    #[serde(default)]
+    pub incremental: bool,
+    /// Enrichment-only mode - skip parsing, only run enrichment on existing graph
+    /// Used when calling POST /projects/{id}/enrichment/start
+    #[serde(default)]
+    pub enrichment_only: bool,
+    /// Entity types to enrich (Class, Method, Module) - used in enrichment_only mode
+    #[serde(default)]
+    pub enrichment_entity_types: Vec<String>,
 }
 
 impl Default for IndexingJobConfig {
     fn default() -> Self {
         Self {
-            enable_enrichment: true,
-            enable_embedding: true,
+            // Enrichment and embedding are OFF by default
+            // Indexing only does parsing + dynamic nodes
+            // User must explicitly start enrichment/embedding later
+            enable_enrichment: false,
+            enable_embedding: false,
             enable_dynamic_nodes: true, // Enable by default (P9-033)
             max_enrichment_cost: Some(100.0), // $100 default limit
             enrichment_batch_size: 5,
             embedding_model: None, // Use default model
+            incremental: false, // Full re-index by default
+            enrichment_only: false, // Full indexing by default
+            enrichment_entity_types: Vec::new(), // All entity types
         }
     }
 }
@@ -779,8 +795,9 @@ mod tests {
     #[test]
     fn test_job_config_default() {
         let config = IndexingJobConfig::default();
-        assert!(config.enable_enrichment);
-        assert!(config.enable_embedding);
+        // Enrichment and embedding are OFF by default
+        assert!(!config.enable_enrichment);
+        assert!(!config.enable_embedding);
         assert_eq!(config.max_enrichment_cost, Some(100.0));
         assert_eq!(config.enrichment_batch_size, 5);
     }

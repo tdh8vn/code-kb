@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-09 (Multi-Provider LLM Integration - 6 providers supported)
+**Last Updated**: 2025-12-12 (Enrichment Plan API, Processing endpoints, OpenRouter client improvements)
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Phase 3 Complete → Phase 5, 7, 9 In Progress (Phase 4, 6 PAUSED)
 
@@ -14,12 +14,12 @@
 | Phase 2: Parser & Indexing | ✅ Complete | 100% | 22/22 |
 | Phase 3: Project Management | ✅ Complete | 100% | 15/15 |
 | Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
-| Phase 5: LLM Integration | 🔄 In Progress | 44% | 23/52 |
+| Phase 5: LLM Integration | 🔄 In Progress | 34% | 24/70 |
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
 | Phase 7: Frontend | 🔄 In Progress | 85% | 29/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
 | Phase 9: Enhanced Project Workflow | ✅ Complete | 100% | 39/39 |
-| **Total** | 🔄 In Progress | **66%** | **149/225** |
+| **Total** | 🔄 In Progress | **62%** | **150/243** |
 
 ---
 
@@ -53,6 +53,8 @@
 | REQ-24: Dynamic Node Types | ⚡ CRITICAL | P9-023 to P9-030 | ✅ Complete |
 | REQ-25: Leaf-First Enrichment Order | 📊 HIGH | P9-031 to P9-035 | ✅ Complete |
 | REQ-26: Multi-Provider LLM & Per-Task Models | 📊 HIGH | P5-036 to P5-053 | ⬜ (NEW) |
+| REQ-27: Tool-Assisted Feature Discovery | ⚡ CRITICAL | P5-054 to P5-060 | ⬜ (NEW) |
+| REQ-28: Node Discovery Tools & AI File Processing | ⚡ CRITICAL | P5-061 to P5-071 | ⬜ (NEW) |
 
 ---
 
@@ -344,6 +346,57 @@
 | P5-051 | Frontend: Provider Key Management UI | 🔴 CRITICAL | ⬜ | P5-045, P7-013 | Multi-provider API key CRUD |
 | P5-052 | Frontend: Task Model Config UI | 🟡 HIGH | ⬜ | P5-046, P7-013 | Provider + model selection per task type |
 | P5-053 | Frontend: LLM Usage Dashboard | 🟢 MEDIUM | ⬜ | P5-048, P7-012 | Cost tracking, breakdown by provider/model/task |
+
+### 5.6 Tool-Assisted Feature Discovery for Enrichment (NEW - REQ-27)
+
+> **Problem**: Khi enrichment class/method/file, cần xác định entity thuộc feature nào trong danh sách features.
+> Nếu danh sách features quá dài (100+ features), việc truyền toàn bộ vào prompt sẽ:
+> - Tốn context window
+> - Giảm chất lượng clustering do LLM bị overwhelm
+>
+> **Solution**: Cung cấp Tools/MCP để LLM tự search/discover features thay vì truyền toàn bộ list vào prompt.
+> - LLM gọi tool để search feature theo keyword/semantic
+> - LLM có thể browse feature hierarchy từng phần
+> - Giảm context, tăng độ chính xác clustering
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-054 | Feature Discovery Tools Specification | 🔴 CRITICAL | ⬜ | P5-017, P9-006 | Design tool interfaces: search, list, hierarchy, get_details |
+| P5-055 | FeatureSearchTool implementation | 🔴 CRITICAL | ⬜ | P5-054 | Semantic search features by description/keywords |
+| P5-056 | FeatureListTool implementation | 🔴 CRITICAL | ⬜ | P5-054 | Paginated list, filter by parent/level, max 20 items |
+| P5-057 | FeatureHierarchyTool implementation | 🟡 HIGH | ⬜ | P5-054 | Browse feature tree, expand/collapse branches |
+| P5-058 | Feature vector embedding | 🟡 HIGH | ⬜ | P5-055, P4-003 | Embed feature name+description for semantic search |
+| P5-059 | Tool-enabled enrichment prompts | 🔴 CRITICAL | ⬜ | P5-055, P5-056, P5-026 | Update prompts to use tools instead of full feature list |
+| P5-060 | EnrichmentService tool integration | 🔴 CRITICAL | ⬜ | P5-059, P5-049 | Run enrichment with tool calling, handle tool responses |
+
+### 5.7 Node Discovery Tools & AI File Processing (NEW - REQ-28)
+
+> **Problem**: Non-parseable files (JSP, HTML templates, config files) cần được xử lý bằng AI.
+> LLM cần tools để discover các nodes đã parse (Java classes, methods) để:
+> - Tạo relationships cross-language (JSP → Java Controller)
+> - Enrich dựa trên context của related nodes
+>
+> **Use Cases**:
+> - JSP files cần link tới Java Controllers/Models
+> - Angular templates cần link tới TypeScript components
+> - Spring XML configs cần link tới Java beans
+> - GraphQL schemas cần link tới resolvers
+>
+> **See**: [NODE_DISCOVERY_TOOLS_SPEC.md](docs/specifications/NODE_DISCOVERY_TOOLS_SPEC.md)
+
+| ID | Task | Priority | Status | Dependencies | Notes |
+|----|------|----------|--------|--------------|-------|
+| P5-061 | Node Discovery Tools Specification | 🔴 CRITICAL | ✅ | P5-054, P2-018 | See NODE_DISCOVERY_TOOLS_SPEC.md |
+| P5-062 | SearchNodesTool implementation | 🔴 CRITICAL | ⬜ | P5-061 | Semantic/keyword search nodes by name, type, language |
+| P5-063 | GetNodeByFQNTool implementation | 🔴 CRITICAL | ⬜ | P5-061 | Get detailed node by qualified name |
+| P5-064 | ListMethodsTool implementation | 🟡 HIGH | ⬜ | P5-061 | List methods in class/file with signatures |
+| P5-065 | GetNodeByPathTool implementation | 🟡 HIGH | ⬜ | P5-061 | Get all nodes in a specific file |
+| P5-066 | FindByImportTool implementation | 🔴 CRITICAL | ⬜ | P5-061 | Find nodes matching import pattern |
+| P5-067 | GetRelatedNodesTool implementation | 🟡 HIGH | ⬜ | P5-061 | Find nodes related via CALLS/USES/EXTENDS |
+| P5-068 | SearchByAnnotationTool (Java) | 🟢 MEDIUM | ⬜ | P5-061 | Find nodes by annotation (@Controller, @GetMapping) |
+| P5-069 | AIFileProcessor service | 🔴 CRITICAL | ⬜ | P5-062-068 | Process non-parseable files with LLM + tools |
+| P5-070 | Non-parseable file enrichment flow | 🔴 CRITICAL | ⬜ | P5-069, P5-060 | Integration in enrichment pipeline |
+| P5-071 | Cross-language relationship creation | 🔴 CRITICAL | ⬜ | P5-070 | Create RENDERS_FROM, LINKS_TO, USES relationships |
 
 ---
 

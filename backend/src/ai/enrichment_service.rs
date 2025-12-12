@@ -15,6 +15,7 @@ use chrono::Utc;
 use log::{debug, warn};
 use sqlx::MySqlPool;
 
+use crate::config::TaskModelsConfig;
 use crate::db::falkordb::FalkorDBClient;
 use crate::db::graph_schema::{get_graph_name, NodeType, RelationshipType, FeatureAssignmentMethod};
 use crate::error::AppError;
@@ -73,6 +74,8 @@ pub struct EnrichmentService {
     cache: Option<EnrichmentCache>,
     cache_metrics: Arc<CacheMetrics>,
     config: EnrichmentConfig,
+    /// Per-task model configuration from .env
+    task_models: Option<TaskModelsConfig>,
 }
 
 impl EnrichmentService {
@@ -96,6 +99,7 @@ impl EnrichmentService {
             cache: None,
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
+            task_models: None,
         }
     }
 
@@ -120,6 +124,7 @@ impl EnrichmentService {
             cache: Some(cache),
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
+            task_models: None,
         }
     }
 
@@ -148,7 +153,38 @@ impl EnrichmentService {
             cache,
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
+            task_models: None,
         }
+    }
+
+    /// Set task model configuration from .env
+    pub fn with_task_models(mut self, task_models: TaskModelsConfig) -> Self {
+        self.task_models = Some(task_models);
+        self
+    }
+
+    /// Get model name for class enrichment from task_models config
+    fn get_class_model(&self) -> String {
+        self.task_models
+            .as_ref()
+            .map(|c| c.enrichment_class.model.clone())
+            .unwrap_or_default()
+    }
+
+    /// Get model name for method enrichment from task_models config
+    fn get_method_model(&self) -> String {
+        self.task_models
+            .as_ref()
+            .map(|c| c.enrichment_method.model.clone())
+            .unwrap_or_default()
+    }
+
+    /// Get model name for module enrichment from task_models config
+    fn get_module_model(&self) -> String {
+        self.task_models
+            .as_ref()
+            .map(|c| c.enrichment_module.model.clone())
+            .unwrap_or_default()
     }
 
     /// Get cache hit/miss statistics
@@ -205,9 +241,11 @@ impl EnrichmentService {
         // Build the prompt
         let prompt = self.build_class_enrichment_prompt(&input)?;
 
-        // Call LLM
+        // Call LLM with per-task model from config
+        let model = self.get_class_model();
+        debug!("Class enrichment using model: {}", if model.is_empty() { "(provider default)" } else { &model });
         let llm_config = LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            model,
             temperature: Some(0.1),
             max_tokens: Some(2048),
             ..Default::default()
@@ -310,8 +348,11 @@ impl EnrichmentService {
 
         let prompt = self.build_method_enrichment_prompt(&input)?;
 
+        // Use per-task model from config
+        let model = self.get_method_model();
+        debug!("Method enrichment using model: {}", if model.is_empty() { "(provider default)" } else { &model });
         let llm_config = LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            model,
             temperature: Some(0.1),
             max_tokens: Some(2048),
             ..Default::default()
@@ -423,8 +464,11 @@ impl EnrichmentService {
 
         let prompt = self.build_module_enrichment_prompt(&input)?;
 
+        // Use per-task model from config
+        let model = self.get_module_model();
+        debug!("Module enrichment using model: {}", if model.is_empty() { "(provider default)" } else { &model });
         let llm_config = LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            model,
             temperature: Some(0.1),
             max_tokens: Some(2048),
             ..Default::default()
@@ -567,8 +611,10 @@ impl EnrichmentService {
             // Build batch prompt
             let prompt = self.build_batch_class_enrichment_prompt(system_prompt, &features, &batch_items)?;
 
+            // Use per-task model from config
+            let model = self.get_class_model();
             let llm_config = LLMConfig {
-                model: "gemini-2.0-flash".to_string(),
+                model,
                 temperature: Some(0.1),
                 max_tokens: Some(4096), // Larger for batch
                 ..Default::default()
@@ -727,8 +773,10 @@ impl EnrichmentService {
 
             let prompt = self.build_batch_method_enrichment_prompt(system_prompt, &features, &batch_items)?;
 
+            // Use per-task model from config
+            let model = self.get_method_model();
             let llm_config = LLMConfig {
-                model: "gemini-2.0-flash".to_string(),
+                model,
                 temperature: Some(0.1),
                 max_tokens: Some(4096),
                 ..Default::default()
@@ -1917,8 +1965,10 @@ Return ONLY valid JSON."#,
     ) -> Result<ClassEnrichmentOutputNoFeature, AppError> {
         let prompt = self.build_class_enrichment_prompt_phase2(input)?;
 
+        // Use per-task model from config
+        let model = self.get_class_model();
         let llm_config = LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            model,
             temperature: Some(0.1),
             max_tokens: Some(2048),
             ..Default::default()
@@ -2251,8 +2301,10 @@ Return ONLY valid JSON."#,
     ) -> Result<MethodEnrichmentOutputNoFeature, AppError> {
         let prompt = self.build_method_enrichment_prompt_phase2(input)?;
 
+        // Use per-task model from config
+        let model = self.get_method_model();
         let llm_config = LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            model,
             temperature: Some(0.1),
             max_tokens: Some(2048),
             ..Default::default()

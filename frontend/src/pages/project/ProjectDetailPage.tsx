@@ -22,6 +22,7 @@ import {
   Lock,
   Sparkles,
   FileSearch,
+  Target,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -77,21 +78,22 @@ export function ProjectDetailPage() {
 
   const { project, latest_job } = data
 
-  // Status mapping for next action (3-step workflow)
+  // Status mapping for next action (4-step workflow)
   // ProjectStatus: 'created' | 'uploading' | 'uploaded' | 'indexing' | 'indexed' | 'configured' | 'enriching' | 'enriched' | 'error' | 'deleted'
   // Step 1 (Setup): created, uploading, uploaded
-  // Step 2 (Process): indexing, indexed, configured, enriching
-  // Step 3 (Explore): enriched
+  // Step 2 (Index): indexing, indexed
+  // Step 3 (Enrichment): configured, enriching
+  // Step 4 (Explorer): enriched
   const statusActions = {
     created: { action: 'Upload Source', icon: Upload, to: `/projects/${id}/upload` },
     uploading: { action: 'View Upload', icon: Upload, to: `/projects/${id}/upload` },
-    uploaded: { action: 'Start Processing', icon: Play, to: `/projects/${id}/indexing` },
+    uploaded: { action: 'Start Indexing', icon: Play, to: `/projects/${id}/workflow` },
     indexing: { action: 'View Progress', icon: Sparkles, to: `/projects/${id}/indexing` },
-    indexed: { action: 'Continue to Enrich', icon: Sparkles, to: `/projects/${id}/indexing` },
-    configured: { action: 'Start Enrichment', icon: Sparkles, to: `/projects/${id}/indexing` },
+    indexed: { action: 'Start Enrichment', icon: Sparkles, to: `/projects/${id}/workflow` },
+    configured: { action: 'Start Enrichment', icon: Sparkles, to: `/projects/${id}/workflow` },
     enriching: { action: 'View Progress', icon: Sparkles, to: `/projects/${id}/indexing` },
     enriched: { action: 'View Graph', icon: Network, to: `/projects/${id}/graph` },
-    error: { action: 'Retry', icon: Play, to: `/projects/${id}/indexing` },
+    error: { action: 'Retry', icon: Play, to: `/projects/${id}/workflow` },
     deleted: { action: 'Back to Projects', icon: ArrowLeft, to: '/dashboard' },
   }
 
@@ -200,153 +202,102 @@ export function ProjectDetailPage() {
           </div>
         )}
 
-        {/* Workflow Steps - 3 Step Workflow */}
+        {/* Workflow Steps - 4 Step Workflow */}
         {/* ProjectStatus: 'created' | 'uploading' | 'uploaded' | 'indexing' | 'indexed' | 'configured' | 'enriching' | 'enriched' | 'error' */}
         {/*
-          New Flow:
-          Step 1 SETUP: Upload + All Configuration (before processing)
-          Step 2 PROCESS: Parse + Enrich (combined)
-          Step 3 EXPLORE: View Graph / Query
+          Step 1 SETUP: Upload + Settings + Agent.md + Features
+          Step 2 INDEX: Dynamic Nodes Settings + Index Plan + Start Index
+          Step 3 ENRICHMENT: Templates + Rules + Enrichment Plan + Start Enrichment
+          Step 4 EXPLORER: View Graph (Coming soon)
         */}
         <div className="space-y-4">
-          {/* Step 1: Setup - Upload + All Configuration */}
+          {/* Step 1: Setup */}
           <WorkflowSection
             step={1}
             title="Setup"
-            description="Upload source code and configure all settings before processing"
-            isComplete={['indexing', 'indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
-            isActive={['created', 'uploading', 'uploaded'].includes(project.status)}
+            description="Upload source code and configure project settings"
+            isComplete={!['created', 'uploading'].includes(project.status)}
+            isActive={['created', 'uploading'].includes(project.status)}
           >
-            {/* Sub-section: Source Upload */}
-            <div className="mb-4">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Source</h4>
-              <div className="grid grid-cols-2 gap-3">
-                <ActionCard
-                  icon={Upload}
-                  label="Upload Source"
-                  description="Upload ZIP or connect Git"
-                  onClick={() => navigate(`/projects/${id}/upload`)}
-                  isComplete={!['created', 'uploading'].includes(project.status)}
-                  isActive={project.status === 'uploading'}
-                />
-                <ActionCard
-                  icon={FileSearch}
-                  label="View Index Plan"
-                  description="Preview files to be indexed"
-                  onClick={() => navigate(`/projects/${id}/index-plan`)}
-                  isDisabled={['created', 'uploading'].includes(project.status)}
-                  isComplete={['indexing', 'indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
-                  color="blue"
-                />
-              </div>
-            </div>
-
-            {/* Sub-section: Project Context */}
-            <div className="mb-4">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Project Context</h4>
-              <div className="grid grid-cols-3 gap-3">
-                <ActionCard
-                  icon={Settings}
-                  label="Settings"
-                  description="Basic project config"
-                  onClick={() => navigate(`/projects/${id}/config`)}
-                />
-                <ActionCard
-                  icon={FileText}
-                  label="Agent.md"
-                  description="AI context document"
-                  onClick={() => navigate(`/projects/${id}/post-index-config`)}
-                  color="purple"
-                />
-                <ActionCard
-                  icon={Layers}
-                  label="Features"
-                  description="Business domains"
-                  onClick={() => setShowFeatureDialog(true)}
-                  color="purple"
-                />
-              </div>
-            </div>
-
-            {/* Sub-section: Processing Configuration */}
-            <div>
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Processing Configuration</h4>
-              <div className="grid grid-cols-3 gap-3">
-                <ActionCard
-                  icon={Layers}
-                  label="Dynamic Nodes"
-                  description="Config, docs, SQL files"
-                  onClick={() => navigate(`/projects/${id}/dynamic-node-types`)}
-                  color="blue"
-                />
-                <ActionCard
-                  icon={FileEdit}
-                  label="Templates"
-                  description="Enrichment templates"
-                  onClick={() => navigate(`/projects/${id}/enrichment-templates`)}
-                  color="purple"
-                />
-                <ActionCard
-                  icon={FileEdit}
-                  label="Rules"
-                  description="Enrichment rules"
-                  onClick={() => navigate(`/projects/${id}/enrichment-rules`)}
-                  color="purple"
-                />
-              </div>
+            <div className="grid grid-cols-4 gap-3">
+              <ActionCard
+                icon={Upload}
+                label="Upload Source"
+                description="Upload ZIP or connect Git"
+                onClick={() => navigate(`/projects/${id}/upload`)}
+                isComplete={!['created', 'uploading'].includes(project.status)}
+                isActive={project.status === 'uploading'}
+              />
+              <ActionCard
+                icon={Settings}
+                label="Settings"
+                description="Basic project config"
+                onClick={() => navigate(`/projects/${id}/config`)}
+              />
+              <ActionCard
+                icon={FileText}
+                label="Agent.md"
+                description="AI context document"
+                onClick={() => navigate(`/projects/${id}/post-index-config`)}
+                color="purple"
+              />
+              <ActionCard
+                icon={Layers}
+                label="Features"
+                description="Business domains"
+                onClick={() => setShowFeatureDialog(true)}
+                color="purple"
+              />
             </div>
           </WorkflowSection>
 
-          {/* Step 2: Process - Parse + Enrich */}
+          {/* Step 2: Index */}
           <WorkflowSection
             step={2}
-            title="Process"
-            description="Parse codebase and enrich entities with LLM-generated metadata"
-            isComplete={project.status === 'enriched'}
-            isActive={['uploaded', 'indexing', 'indexed', 'configured', 'enriching'].includes(project.status)}
+            title="Index"
+            description="Parse source code with Tree-sitter AST and create Dynamic Nodes"
+            isComplete={['indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
+            isActive={['uploaded', 'indexing'].includes(project.status)}
             isDisabled={['created', 'uploading'].includes(project.status)}
           >
-            <div className="grid grid-cols-2 gap-3">
+            <div className="mb-3">
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Settings</h4>
+              <div className="grid grid-cols-1 gap-3">
+                <ActionCard
+                  icon={Layers}
+                  label="Dynamic Node Types"
+                  description="Configure rules for extracting configs, docs, SQL files as nodes"
+                  onClick={() => navigate(`/projects/${id}/dynamic-node-types`)}
+                  isDisabled={['created', 'uploading'].includes(project.status)}
+                  color="blue"
+                  fullWidth
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
               <ActionCard
-                icon={
-                  ['indexing', 'enriching'].includes(project.status)
-                    ? Sparkles
-                    : project.status === 'enriched'
-                    ? CheckCircle2
-                    : Play
-                }
-                label={
-                  project.status === 'indexing'
-                    ? 'Parsing...'
-                    : project.status === 'enriching'
-                    ? 'Enriching...'
-                    : ['indexed', 'configured'].includes(project.status)
-                    ? 'Continue to Enrich'
-                    : project.status === 'enriched'
-                    ? 'Re-process'
-                    : 'Start Processing'
-                }
-                description={
-                  project.status === 'indexing'
-                    ? 'Parsing in progress...'
-                    : project.status === 'enriching'
-                    ? 'Enrichment in progress...'
-                    : project.status === 'enriched'
-                    ? 'Processing complete'
-                    : ['indexed', 'configured'].includes(project.status)
-                    ? 'Parsing done, ready to enrich'
-                    : 'Parse code and enrich with AI'
-                }
-                onClick={() => navigate(`/projects/${id}/indexing`)}
+                icon={FileSearch}
+                label="Index Plan"
+                description="Preview files to be indexed"
+                onClick={() => navigate(`/projects/${id}/index-plan`)}
                 isDisabled={['created', 'uploading'].includes(project.status)}
-                isComplete={project.status === 'enriched'}
-                isActive={['indexing', 'enriching'].includes(project.status)}
-                color="purple"
+                isComplete={['indexing', 'indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
+                color="blue"
+              />
+              <ActionCard
+                icon={project.status === 'indexing' ? Sparkles : Play}
+                label={project.status === 'indexing' ? 'Indexing...' : ['indexed', 'configured', 'enriching', 'enriched'].includes(project.status) ? 'Re-index' : 'Start Index'}
+                description={project.status === 'indexing' ? 'Parsing in progress...' : ['indexed', 'configured', 'enriching', 'enriched'].includes(project.status) ? 'Run indexing again' : 'Parse code and create nodes'}
+                onClick={() => navigate(`/projects/${id}/workflow`)}
+                isDisabled={['created', 'uploading'].includes(project.status)}
+                isComplete={['indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
+                isActive={project.status === 'indexing'}
+                color="blue"
               />
               <ActionCard
                 icon={Network}
                 label="View Progress"
-                description="Monitor processing status"
+                description="Monitor indexing status"
                 onClick={() => navigate(`/projects/${id}/indexing`)}
                 isDisabled={['created', 'uploading', 'uploaded'].includes(project.status)}
                 color="blue"
@@ -354,14 +305,75 @@ export function ProjectDetailPage() {
             </div>
           </WorkflowSection>
 
-          {/* Step 3: Explore */}
+          {/* Step 3: Enrichment */}
           <WorkflowSection
             step={3}
-            title="Explore"
+            title="Enrichment"
+            description="Enrich code entities with LLM-generated metadata"
+            isComplete={project.status === 'enriched'}
+            isActive={['indexed', 'configured', 'enriching'].includes(project.status)}
+            isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
+          >
+            <div className="mb-3">
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Settings</h4>
+              <div className="grid grid-cols-2 gap-3">
+                <ActionCard
+                  icon={FileEdit}
+                  label="Enrichment Templates"
+                  description="Define fields to extract from code"
+                  onClick={() => navigate(`/projects/${id}/enrichment-templates`)}
+                  isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
+                  color="purple"
+                />
+                <ActionCard
+                  icon={FileEdit}
+                  label="Enrichment Rules"
+                  description="Configure matching rules"
+                  onClick={() => navigate(`/projects/${id}/enrichment-rules`)}
+                  isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
+                  color="purple"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <ActionCard
+                icon={Target}
+                label="Enrichment Plan"
+                description="Preview enrichment strategy"
+                onClick={() => navigate(`/projects/${id}/enrichment-plan`)}
+                isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
+                isComplete={['enriching', 'enriched'].includes(project.status)}
+                color="purple"
+              />
+              <ActionCard
+                icon={project.status === 'enriching' ? Sparkles : Play}
+                label={project.status === 'enriching' ? 'Enriching...' : project.status === 'enriched' ? 'Re-enrich' : 'Start Enrichment'}
+                description={project.status === 'enriching' ? 'LLM enrichment in progress...' : project.status === 'enriched' ? 'Run enrichment again' : 'Add metadata to entities'}
+                onClick={() => navigate(`/projects/${id}/workflow`)}
+                isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
+                isComplete={project.status === 'enriched'}
+                isActive={project.status === 'enriching'}
+                color="purple"
+              />
+              <ActionCard
+                icon={Network}
+                label="View Progress"
+                description="Monitor enrichment status"
+                onClick={() => navigate(`/projects/${id}/indexing`)}
+                isDisabled={['created', 'uploading', 'uploaded', 'indexing', 'indexed', 'configured'].includes(project.status)}
+                color="purple"
+              />
+            </div>
+          </WorkflowSection>
+
+          {/* Step 4: Explorer (Coming Soon) */}
+          <WorkflowSection
+            step={4}
+            title="Explorer"
             description="Browse and query your code knowledge graph"
             isComplete={false}
             isActive={project.status === 'enriched'}
-            isDisabled={!['indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
+            isDisabled={!['enriched'].includes(project.status)}
           >
             <div className="grid grid-cols-1 gap-3">
               <ActionCard
@@ -369,11 +381,16 @@ export function ProjectDetailPage() {
                 label="View Graph"
                 description="Explore code relationships and entities"
                 onClick={() => navigate(`/projects/${id}/graph`)}
-                isDisabled={!['indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
+                isDisabled={!['enriched'].includes(project.status)}
                 color="green"
                 fullWidth
               />
             </div>
+            {!['enriched'].includes(project.status) && (
+              <div className="mt-3 text-center">
+                <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">Coming soon - Complete enrichment first</span>
+              </div>
+            )}
           </WorkflowSection>
         </div>
 

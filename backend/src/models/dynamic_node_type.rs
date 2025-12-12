@@ -1,29 +1,65 @@
-//! Dynamic Node Type models (P9-024)
+//! Dynamic Node Type models (P9-024, P9-033)
 //!
 //! Defines custom node types for non-indexed files (e.g., HTML, JSP, config files).
 //! These nodes are created via LLM extraction and linked to existing graph nodes.
+//!
+//! P9-033: Added nested object schema support for OutputFieldType.
+//! Now supports defining complex nested JSON structures with validation.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 // ============================================================================
-// OUTPUT FIELD TYPES
+// OUTPUT FIELD TYPES (P9-033: Enhanced with nested object support)
 // ============================================================================
 
 /// Type of output field extracted by LLM
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// # P9-033: Nested Object Support
+///
+/// The `ObjectWithSchema` variant allows defining nested JSON structures with
+/// full field definitions for each nested field. This enables:
+/// - Validation of nested fields
+/// - LLM prompt generation with nested field descriptions
+/// - Type checking at each level of nesting
+///
+/// ## Example
+/// ```json
+/// {
+///   "field_type": {
+///     "object_with_schema": [
+///       {"name": "path", "field_type": "string", "required": true},
+///       {"name": "method", "field_type": "string", "required": true},
+///       {"name": "parameters", "field_type": "string_array"}
+///     ]
+///   }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputFieldType {
     /// Single string value
     String,
     /// Integer value
     Integer,
+    /// Float/decimal value
+    Float,
     /// Boolean value
     Boolean,
     /// Array of strings
     StringArray,
-    /// JSON object
+    /// Array of integers
+    IntegerArray,
+    /// Array of objects (without schema validation)
+    ObjectArray,
+    /// Generic JSON object (no schema validation)
     Object,
+    /// Object with nested field definitions (P9-033)
+    /// Allows defining the exact structure of nested objects
+    ObjectWithSchema(Vec<OutputFieldDef>),
+    /// Array of objects with schema (P9-033)
+    /// Each element in the array follows the defined schema
+    ObjectArrayWithSchema(Vec<OutputFieldDef>),
 }
 
 impl std::fmt::Display for OutputFieldType {
@@ -31,25 +67,129 @@ impl std::fmt::Display for OutputFieldType {
         match self {
             OutputFieldType::String => write!(f, "string"),
             OutputFieldType::Integer => write!(f, "integer"),
+            OutputFieldType::Float => write!(f, "float"),
             OutputFieldType::Boolean => write!(f, "boolean"),
             OutputFieldType::StringArray => write!(f, "string_array"),
+            OutputFieldType::IntegerArray => write!(f, "integer_array"),
+            OutputFieldType::ObjectArray => write!(f, "object_array"),
             OutputFieldType::Object => write!(f, "object"),
+            OutputFieldType::ObjectWithSchema(_) => write!(f, "object_with_schema"),
+            OutputFieldType::ObjectArrayWithSchema(_) => write!(f, "object_array_with_schema"),
         }
     }
 }
 
+impl OutputFieldType {
+    /// Check if this type requires nested field definitions
+    pub fn has_schema(&self) -> bool {
+        matches!(self,
+            OutputFieldType::ObjectWithSchema(_) |
+            OutputFieldType::ObjectArrayWithSchema(_)
+        )
+    }
+
+    /// Get nested field definitions if available
+    pub fn get_nested_fields(&self) -> Option<&Vec<OutputFieldDef>> {
+        match self {
+            OutputFieldType::ObjectWithSchema(fields) => Some(fields),
+            OutputFieldType::ObjectArrayWithSchema(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    /// Check if this is an array type
+    pub fn is_array(&self) -> bool {
+        matches!(self,
+            OutputFieldType::StringArray |
+            OutputFieldType::IntegerArray |
+            OutputFieldType::ObjectArray |
+            OutputFieldType::ObjectArrayWithSchema(_)
+        )
+    }
+}
+
+// Implement Eq manually since Vec doesn't impl Eq but we know our Vec<OutputFieldDef> is comparable
+impl Eq for OutputFieldType {}
+
 /// Definition of an output field to extract from files
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OutputFieldDef {
     /// Field name (will be stored in extracted_data JSON)
     pub name: String,
-    /// Field type
+    /// Field type (can be nested for ObjectWithSchema)
     pub field_type: OutputFieldType,
     /// Description for LLM prompt
     pub description: Option<String>,
     /// Is this field required?
     #[serde(default)]
     pub required: bool,
+    /// Default value if not provided by LLM
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<serde_json::Value>,
+    /// Example value for LLM prompt clarity
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub example: Option<serde_json::Value>,
+}
+
+impl OutputFieldDef {
+    /// Create a simple string field
+    pub fn string(name: &str, description: Option<&str>, required: bool) -> Self {
+        Self {
+            name: name.to_string(),
+            field_type: OutputFieldType::String,
+            description: description.map(String::from),
+            required,
+            default_value: None,
+            example: None,
+        }
+    }
+
+    /// Create a string array field
+    pub fn string_array(name: &str, description: Option<&str>, required: bool) -> Self {
+        Self {
+            name: name.to_string(),
+            field_type: OutputFieldType::StringArray,
+            description: description.map(String::from),
+            required,
+            default_value: None,
+            example: None,
+        }
+    }
+
+    /// Create an object field with nested schema
+    pub fn object_with_schema(name: &str, description: Option<&str>, required: bool, nested_fields: Vec<OutputFieldDef>) -> Self {
+        Self {
+            name: name.to_string(),
+            field_type: OutputFieldType::ObjectWithSchema(nested_fields),
+            description: description.map(String::from),
+            required,
+            default_value: None,
+            example: None,
+        }
+    }
+
+    /// Create an object array field with nested schema
+    pub fn object_array_with_schema(name: &str, description: Option<&str>, required: bool, nested_fields: Vec<OutputFieldDef>) -> Self {
+        Self {
+            name: name.to_string(),
+            field_type: OutputFieldType::ObjectArrayWithSchema(nested_fields),
+            description: description.map(String::from),
+            required,
+            default_value: None,
+            example: None,
+        }
+    }
+
+    /// Get maximum nesting depth of this field definition
+    pub fn max_depth(&self) -> usize {
+        match &self.field_type {
+            OutputFieldType::ObjectWithSchema(fields) |
+            OutputFieldType::ObjectArrayWithSchema(fields) => {
+                1 + fields.iter().map(|f| f.max_depth()).max().unwrap_or(0)
+            }
+            _ => 1,
+        }
+    }
 }
 
 // ============================================================================
@@ -114,11 +254,11 @@ pub struct DynamicNodeTypeRow {
     pub project_id: String,
     pub rule_name: String,
     pub description: Option<String>,
-    pub file_patterns: String,        // JSON array
+    pub file_patterns: serde_json::Value,        // JSON array
     pub target_node_type: String,
     pub extraction_prompt: String,
-    pub output_fields: String,        // JSON array
-    pub edge_rules: Option<String>,   // JSON array
+    pub output_fields: serde_json::Value,        // JSON array
+    pub edge_rules: Option<serde_json::Value>,   // JSON array
     pub priority: i32,
     pub is_active: bool,
     pub created_at: i64,
@@ -151,15 +291,14 @@ impl TryFrom<DynamicNodeTypeRow> for DynamicNodeTypeResponse {
     type Error = String;
 
     fn try_from(row: DynamicNodeTypeRow) -> Result<Self, Self::Error> {
-        let file_patterns: Vec<String> = serde_json::from_str(&row.file_patterns)
+        let file_patterns: Vec<String> = serde_json::from_value(row.file_patterns)
             .map_err(|e| format!("Failed to parse file_patterns: {}", e))?;
 
-        let output_fields: Vec<OutputFieldDef> = serde_json::from_str(&row.output_fields)
+        let output_fields: Vec<OutputFieldDef> = serde_json::from_value(row.output_fields)
             .map_err(|e| format!("Failed to parse output_fields: {}", e))?;
 
         let edge_rules: Vec<EdgeRule> = row.edge_rules
-            .as_ref()
-            .map(|s| serde_json::from_str(s))
+            .map(|v| serde_json::from_value(v))
             .transpose()
             .map_err(|e| format!("Failed to parse edge_rules: {}", e))?
             .unwrap_or_default();
@@ -199,15 +338,14 @@ impl TryFrom<DynamicNodeTypeRow> for DynamicNodeTypeInfo {
     type Error = String;
 
     fn try_from(row: DynamicNodeTypeRow) -> Result<Self, Self::Error> {
-        let file_patterns: Vec<String> = serde_json::from_str(&row.file_patterns)
+        let file_patterns: Vec<String> = serde_json::from_value(row.file_patterns)
             .map_err(|e| format!("Failed to parse file_patterns: {}", e))?;
 
-        let output_fields: Vec<OutputFieldDef> = serde_json::from_str(&row.output_fields)
+        let output_fields: Vec<OutputFieldDef> = serde_json::from_value(row.output_fields)
             .map_err(|e| format!("Failed to parse output_fields: {}", e))?;
 
         let edge_rules: Vec<EdgeRule> = row.edge_rules
-            .as_ref()
-            .map(|s| serde_json::from_str(s))
+            .map(|v| serde_json::from_value(v))
             .transpose()
             .map_err(|e| format!("Failed to parse edge_rules: {}", e))?
             .unwrap_or_default();
@@ -391,18 +529,8 @@ mod tests {
             target_node_type: "View".to_string(),
             extraction_prompt: "Extract the following from this JSP file...".to_string(),
             output_fields: vec![
-                OutputFieldDef {
-                    name: "title".to_string(),
-                    field_type: OutputFieldType::String,
-                    description: Some("Page title".to_string()),
-                    required: true,
-                },
-                OutputFieldDef {
-                    name: "java_imports".to_string(),
-                    field_type: OutputFieldType::StringArray,
-                    description: Some("Java classes imported".to_string()),
-                    required: false,
-                },
+                OutputFieldDef::string("title", Some("Page title"), true),
+                OutputFieldDef::string_array("java_imports", Some("Java classes imported"), false),
             ],
             edge_rules: vec![
                 EdgeRule {
@@ -454,12 +582,7 @@ mod tests {
 
     #[test]
     fn test_output_field_serialization() {
-        let field = OutputFieldDef {
-            name: "routes".to_string(),
-            field_type: OutputFieldType::StringArray,
-            description: Some("API routes defined in file".to_string()),
-            required: true,
-        };
+        let field = OutputFieldDef::string_array("routes", Some("API routes defined in file"), true);
 
         let json = serde_json::to_string(&field).unwrap();
         assert!(json.contains("string_array"));
@@ -490,5 +613,283 @@ mod tests {
         let json = serde_json::to_string_pretty(&result).unwrap();
         assert!(json.contains("home.jsp"));
         assert!(json.contains("com.example.User"));
+    }
+
+    // =========================================================================
+    // P9-033: Nested Object Schema Tests
+    // =========================================================================
+
+    #[test]
+    fn test_output_field_type_new_types() {
+        assert_eq!(format!("{}", OutputFieldType::Float), "float");
+        assert_eq!(format!("{}", OutputFieldType::IntegerArray), "integer_array");
+        assert_eq!(format!("{}", OutputFieldType::ObjectArray), "object_array");
+        assert_eq!(format!("{}", OutputFieldType::ObjectWithSchema(vec![])), "object_with_schema");
+        assert_eq!(format!("{}", OutputFieldType::ObjectArrayWithSchema(vec![])), "object_array_with_schema");
+    }
+
+    #[test]
+    fn test_output_field_type_has_schema() {
+        assert!(!OutputFieldType::String.has_schema());
+        assert!(!OutputFieldType::Object.has_schema());
+        assert!(OutputFieldType::ObjectWithSchema(vec![]).has_schema());
+        assert!(OutputFieldType::ObjectArrayWithSchema(vec![]).has_schema());
+    }
+
+    #[test]
+    fn test_output_field_type_is_array() {
+        assert!(!OutputFieldType::String.is_array());
+        assert!(!OutputFieldType::Object.is_array());
+        assert!(OutputFieldType::StringArray.is_array());
+        assert!(OutputFieldType::IntegerArray.is_array());
+        assert!(OutputFieldType::ObjectArray.is_array());
+        assert!(OutputFieldType::ObjectArrayWithSchema(vec![]).is_array());
+    }
+
+    #[test]
+    fn test_nested_object_schema_creation() {
+        // Create a nested schema for API endpoint
+        let endpoint_schema = OutputFieldDef::object_with_schema(
+            "endpoint",
+            Some("API endpoint details"),
+            true,
+            vec![
+                OutputFieldDef::string("path", Some("URL path"), true),
+                OutputFieldDef::string("method", Some("HTTP method"), true),
+                OutputFieldDef::string_array("parameters", Some("Query parameters"), false),
+            ],
+        );
+
+        assert_eq!(endpoint_schema.name, "endpoint");
+        assert!(endpoint_schema.field_type.has_schema());
+
+        if let OutputFieldType::ObjectWithSchema(fields) = &endpoint_schema.field_type {
+            assert_eq!(fields.len(), 3);
+            assert_eq!(fields[0].name, "path");
+            assert_eq!(fields[1].name, "method");
+            assert_eq!(fields[2].name, "parameters");
+        } else {
+            panic!("Expected ObjectWithSchema");
+        }
+    }
+
+    #[test]
+    fn test_nested_object_array_schema_creation() {
+        // Create a schema for array of API endpoints
+        let endpoints_schema = OutputFieldDef::object_array_with_schema(
+            "endpoints",
+            Some("List of API endpoints"),
+            true,
+            vec![
+                OutputFieldDef::string("path", Some("URL path"), true),
+                OutputFieldDef::string("method", Some("HTTP method"), true),
+            ],
+        );
+
+        assert_eq!(endpoints_schema.name, "endpoints");
+        assert!(endpoints_schema.field_type.is_array());
+        assert!(endpoints_schema.field_type.has_schema());
+    }
+
+    #[test]
+    fn test_nested_schema_serialization() {
+        let nested_field = OutputFieldDef::object_with_schema(
+            "config",
+            Some("Configuration object"),
+            false,
+            vec![
+                OutputFieldDef::string("name", None, true),
+                OutputFieldDef::string("value", None, true),
+            ],
+        );
+
+        let json = serde_json::to_string_pretty(&nested_field).unwrap();
+        assert!(json.contains("object_with_schema"));
+        assert!(json.contains("config"));
+        assert!(json.contains("name"));
+        assert!(json.contains("value"));
+    }
+
+    #[test]
+    fn test_nested_schema_deserialization() {
+        let json = r#"{
+            "name": "api_config",
+            "field_type": {
+                "object_with_schema": [
+                    {"name": "host", "field_type": "string", "required": true},
+                    {"name": "port", "field_type": "integer", "required": true},
+                    {"name": "ssl", "field_type": "boolean", "required": false}
+                ]
+            },
+            "description": "API configuration",
+            "required": true
+        }"#;
+
+        let field: OutputFieldDef = serde_json::from_str(json).unwrap();
+        assert_eq!(field.name, "api_config");
+        assert!(field.required);
+
+        if let OutputFieldType::ObjectWithSchema(nested) = &field.field_type {
+            assert_eq!(nested.len(), 3);
+            assert_eq!(nested[0].name, "host");
+            assert_eq!(nested[0].field_type, OutputFieldType::String);
+            assert_eq!(nested[1].name, "port");
+            assert_eq!(nested[1].field_type, OutputFieldType::Integer);
+            assert_eq!(nested[2].name, "ssl");
+            assert_eq!(nested[2].field_type, OutputFieldType::Boolean);
+        } else {
+            panic!("Expected ObjectWithSchema");
+        }
+    }
+
+    #[test]
+    fn test_deeply_nested_schema() {
+        // Create a 3-level nested structure
+        let deep_nested = OutputFieldDef::object_with_schema(
+            "level1",
+            None,
+            true,
+            vec![
+                OutputFieldDef::object_with_schema(
+                    "level2",
+                    None,
+                    true,
+                    vec![
+                        OutputFieldDef::object_with_schema(
+                            "level3",
+                            None,
+                            true,
+                            vec![
+                                OutputFieldDef::string("value", None, true),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        );
+
+        assert_eq!(deep_nested.max_depth(), 4); // 3 levels of nesting + 1 for the leaf
+    }
+
+    #[test]
+    fn test_max_depth_calculation() {
+        // Simple field
+        let simple = OutputFieldDef::string("name", None, false);
+        assert_eq!(simple.max_depth(), 1);
+
+        // One level nested
+        let one_level = OutputFieldDef::object_with_schema(
+            "obj",
+            None,
+            false,
+            vec![OutputFieldDef::string("inner", None, false)],
+        );
+        assert_eq!(one_level.max_depth(), 2);
+
+        // Two level nested
+        let two_level = OutputFieldDef::object_with_schema(
+            "outer",
+            None,
+            false,
+            vec![
+                OutputFieldDef::object_with_schema(
+                    "inner",
+                    None,
+                    false,
+                    vec![OutputFieldDef::string("leaf", None, false)],
+                ),
+            ],
+        );
+        assert_eq!(two_level.max_depth(), 3);
+    }
+
+    #[test]
+    fn test_object_array_with_schema_deserialization() {
+        let json = r#"{
+            "name": "items",
+            "field_type": {
+                "object_array_with_schema": [
+                    {"name": "id", "field_type": "integer", "required": true},
+                    {"name": "name", "field_type": "string", "required": true}
+                ]
+            },
+            "required": true
+        }"#;
+
+        let field: OutputFieldDef = serde_json::from_str(json).unwrap();
+        assert!(field.field_type.is_array());
+        assert!(field.field_type.has_schema());
+
+        let nested = field.field_type.get_nested_fields().unwrap();
+        assert_eq!(nested.len(), 2);
+    }
+
+    #[test]
+    fn test_field_with_default_and_example() {
+        let json = r#"{
+            "name": "count",
+            "field_type": "integer",
+            "description": "Number of items",
+            "required": false,
+            "default_value": 10,
+            "example": 42
+        }"#;
+
+        let field: OutputFieldDef = serde_json::from_str(json).unwrap();
+        assert_eq!(field.name, "count");
+        assert_eq!(field.default_value, Some(serde_json::json!(10)));
+        assert_eq!(field.example, Some(serde_json::json!(42)));
+    }
+
+    #[test]
+    fn test_complex_real_world_schema() {
+        // Simulate a real-world API controller extraction schema
+        let api_controller_schema = vec![
+            OutputFieldDef::string("controller_name", Some("Name of the controller"), true),
+            OutputFieldDef::string_array("dependencies", Some("Injected services"), false),
+            OutputFieldDef::object_array_with_schema(
+                "endpoints",
+                Some("REST API endpoints"),
+                true,
+                vec![
+                    OutputFieldDef::string("path", Some("URL path"), true),
+                    OutputFieldDef::string("method", Some("HTTP method (GET, POST, etc.)"), true),
+                    OutputFieldDef::string("description", Some("Endpoint description"), false),
+                    OutputFieldDef::object_with_schema(
+                        "request_body",
+                        Some("Request body schema"),
+                        false,
+                        vec![
+                            OutputFieldDef::string("content_type", None, true),
+                            OutputFieldDef::string_array("fields", None, false),
+                        ],
+                    ),
+                    OutputFieldDef::object_with_schema(
+                        "response",
+                        Some("Response schema"),
+                        false,
+                        vec![
+                            OutputFieldDef::string("status_code", None, true),
+                            OutputFieldDef::string("content_type", None, false),
+                        ],
+                    ),
+                ],
+            ),
+        ];
+
+        assert_eq!(api_controller_schema.len(), 3);
+
+        // Verify the endpoints field has the correct structure
+        let endpoints_field = &api_controller_schema[2];
+        assert_eq!(endpoints_field.name, "endpoints");
+        assert!(endpoints_field.field_type.is_array());
+
+        let endpoint_schema = endpoints_field.field_type.get_nested_fields().unwrap();
+        assert_eq!(endpoint_schema.len(), 5);
+
+        // Verify nested request_body
+        let request_body = &endpoint_schema[3];
+        assert_eq!(request_body.name, "request_body");
+        assert!(request_body.field_type.has_schema());
     }
 }

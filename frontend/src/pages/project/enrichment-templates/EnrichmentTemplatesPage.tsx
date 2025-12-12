@@ -1,6 +1,7 @@
 // P7-035: EnrichmentTemplateListPage - List templates per entity type
 import { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, Link } from 'react-router-dom'
+import { Layout } from '@/components/layout'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -12,6 +13,7 @@ import type {
   EnrichmentEntityType,
 } from '@/types/enrichment-template'
 import { getEntityTypeDisplayName } from '@/types/enrichment-template'
+import { ArrowLeft } from 'lucide-react'
 
 type TabType = 'all' | 'Class' | 'Method' | 'Module'
 
@@ -97,6 +99,8 @@ export function EnrichmentTemplatesPage() {
           // P9-030: Include output_fields and edge_rules
           output_fields: data.output_fields,
           edge_rules: data.edge_rules,
+          // P9-031: Include priority
+          priority: data.priority,
         })
         setShowEditModal(false)
       } else {
@@ -133,9 +137,19 @@ export function EnrichmentTemplatesPage() {
     }
   }
 
-  const openEditModal = (template: EnrichmentTemplate) => {
-    setEditingTemplate(template)
-    setShowEditModal(true)
+  const openEditModal = async (template: EnrichmentTemplate) => {
+    if (!projectId) return
+    try {
+      // Fetch full template data (list only returns summary without output_fields, edge_rules, etc.)
+      const fullTemplate = await enrichmentTemplatesApi.getById(projectId, template.id)
+      setEditingTemplate(fullTemplate)
+      setShowEditModal(true)
+    } catch (e) {
+      console.error('Failed to load template details:', e)
+      // Fallback to summary data
+      setEditingTemplate(template)
+      setShowEditModal(true)
+    }
   }
 
   const openCreateModal = (entityType: EnrichmentEntityType) => {
@@ -144,26 +158,36 @@ export function EnrichmentTemplatesPage() {
   }
 
   return (
-    <div className="p-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            Enrichment Templates
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-1">
-            Customize what information the LLM extracts from your code
-          </p>
+    <Layout>
+      <div className="max-w-6xl mx-auto">
+        {/* Back button */}
+        <Link
+          to={`/projects/${projectId}`}
+          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700 mb-4"
+        >
+          <ArrowLeft className="h-4 w-4 mr-1" />
+          Back to Project
+        </Link>
+
+        {/* Header */}
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+              Enrichment Templates
+            </h1>
+            <p className="text-gray-600 dark:text-gray-400 mt-1">
+              Customize what information the LLM extracts from your code
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setShowDefaultsModal(true)}>
+              Import Default
+            </Button>
+            <Button onClick={() => openCreateModal('Class')}>
+              Create Template
+            </Button>
+          </div>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setShowDefaultsModal(true)}>
-            Import Default
-          </Button>
-          <Button onClick={() => openCreateModal('Class')}>
-            Create Template
-          </Button>
-        </div>
-      </div>
 
       {/* Tabs */}
       <div className="border-b border-gray-200 dark:border-gray-700 mb-6">
@@ -298,7 +322,8 @@ export function EnrichmentTemplatesPage() {
           )}
         </div>
       </Modal>
-    </div>
+      </div>
+    </Layout>
   )
 }
 

@@ -41,17 +41,17 @@ impl DynamicNodeTypeService {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().timestamp();
 
-        // Serialize JSON fields
-        let file_patterns_json = serde_json::to_string(&request.file_patterns)
+        // Serialize JSON fields as serde_json::Value for JSON column type
+        let file_patterns_json = serde_json::to_value(&request.file_patterns)
             .map_err(|e| AppError::InternalError(format!("Failed to serialize file_patterns: {}", e)))?;
 
-        let output_fields_json = serde_json::to_string(&request.output_fields)
+        let output_fields_json = serde_json::to_value(&request.output_fields)
             .map_err(|e| AppError::InternalError(format!("Failed to serialize output_fields: {}", e)))?;
 
-        let edge_rules_json = if request.edge_rules.is_empty() {
+        let edge_rules_json: Option<serde_json::Value> = if request.edge_rules.is_empty() {
             None
         } else {
-            Some(serde_json::to_string(&request.edge_rules)
+            Some(serde_json::to_value(&request.edge_rules)
                 .map_err(|e| AppError::InternalError(format!("Failed to serialize edge_rules: {}", e)))?)
         };
 
@@ -85,10 +85,8 @@ impl DynamicNodeTypeService {
     pub async fn get(&self, id: &str) -> Result<DynamicNodeTypeResponse, AppError> {
         let row = sqlx::query_as::<_, DynamicNodeTypeRow>(
             r#"SELECT id, project_id, rule_name, description,
-                      CAST(file_patterns AS CHAR) AS file_patterns, target_node_type,
-                      extraction_prompt,
-                      CAST(output_fields AS CHAR) AS output_fields,
-                      CAST(edge_rules AS CHAR) AS edge_rules,
+                      file_patterns, target_node_type,
+                      extraction_prompt, output_fields, edge_rules,
                       priority, is_active, created_at, updated_at
                FROM dynamic_node_types
                WHERE id = ?"#
@@ -111,10 +109,8 @@ impl DynamicNodeTypeService {
     ) -> Result<Vec<DynamicNodeTypeResponse>, AppError> {
         let mut sql = String::from(
             r#"SELECT id, project_id, rule_name, description,
-                      CAST(file_patterns AS CHAR) AS file_patterns, target_node_type,
-                      extraction_prompt,
-                      CAST(output_fields AS CHAR) AS output_fields,
-                      CAST(edge_rules AS CHAR) AS edge_rules,
+                      file_patterns, target_node_type,
+                      extraction_prompt, output_fields, edge_rules,
                       priority, is_active, created_at, updated_at
                FROM dynamic_node_types
                WHERE project_id = ?"#
@@ -154,10 +150,8 @@ impl DynamicNodeTypeService {
     ) -> Result<Vec<DynamicNodeTypeInfo>, AppError> {
         let mut sql = String::from(
             r#"SELECT id, project_id, rule_name, description,
-                      CAST(file_patterns AS CHAR) AS file_patterns, target_node_type,
-                      extraction_prompt,
-                      CAST(output_fields AS CHAR) AS output_fields,
-                      CAST(edge_rules AS CHAR) AS edge_rules,
+                      file_patterns, target_node_type,
+                      extraction_prompt, output_fields, edge_rules,
                       priority, is_active, created_at, updated_at
                FROM dynamic_node_types
                WHERE project_id = ?"#
@@ -200,104 +194,120 @@ impl DynamicNodeTypeService {
 
         let now = Utc::now().timestamp();
 
-        // Build dynamic update query
-        let mut updates = Vec::new();
-        let mut params: Vec<String> = Vec::new();
-
-        if let Some(ref rule_name) = request.rule_name {
-            if rule_name.trim().is_empty() {
-                return Err(AppError::ValidationError("Rule name cannot be empty".to_string()));
+        // Validate and prepare update values
+        let rule_name = request.rule_name.as_ref().map(|v| {
+            if v.trim().is_empty() {
+                Err(AppError::ValidationError("Rule name cannot be empty".to_string()))
+            } else {
+                Ok(v.clone())
             }
-            updates.push("rule_name = ?");
-            params.push(rule_name.clone());
-        }
-        if let Some(ref description) = request.description {
-            updates.push("description = ?");
-            params.push(description.clone());
-        }
-        if let Some(ref file_patterns) = request.file_patterns {
-            if file_patterns.is_empty() {
+        }).transpose()?;
+
+        let description = request.description.clone();
+
+        let file_patterns_json = if let Some(ref patterns) = request.file_patterns {
+            if patterns.is_empty() {
                 return Err(AppError::ValidationError("At least one file pattern is required".to_string()));
             }
-            // Validate patterns
-            for pattern in file_patterns {
+            for pattern in patterns {
                 super::pattern_matcher::validate_pattern(pattern)
                     .map_err(|e| AppError::ValidationError(format!("Invalid pattern '{}': {}", pattern, e)))?;
             }
-            let json = serde_json::to_string(file_patterns)
-                .map_err(|e| AppError::InternalError(format!("Failed to serialize file_patterns: {}", e)))?;
-            updates.push("file_patterns = ?");
-            params.push(json);
-        }
-        if let Some(ref target_node_type) = request.target_node_type {
-            if target_node_type.trim().is_empty() {
-                return Err(AppError::ValidationError("Target node type cannot be empty".to_string()));
+            Some(serde_json::to_value(patterns)
+                .map_err(|e| AppError::InternalError(format!("Failed to serialize file_patterns: {}", e)))?)
+        } else {
+            None
+        };
+
+        let target_node_type = request.target_node_type.as_ref().map(|v| {
+            if v.trim().is_empty() {
+                Err(AppError::ValidationError("Target node type cannot be empty".to_string()))
+            } else {
+                Ok(v.clone())
             }
-            updates.push("target_node_type = ?");
-            params.push(target_node_type.clone());
-        }
-        if let Some(ref extraction_prompt) = request.extraction_prompt {
-            if extraction_prompt.trim().is_empty() {
-                return Err(AppError::ValidationError("Extraction prompt cannot be empty".to_string()));
+        }).transpose()?;
+
+        let extraction_prompt = request.extraction_prompt.as_ref().map(|v| {
+            if v.trim().is_empty() {
+                Err(AppError::ValidationError("Extraction prompt cannot be empty".to_string()))
+            } else {
+                Ok(v.clone())
             }
-            updates.push("extraction_prompt = ?");
-            params.push(extraction_prompt.clone());
-        }
-        if let Some(ref output_fields) = request.output_fields {
-            self.validate_output_fields(output_fields)?;
-            let json = serde_json::to_string(output_fields)
-                .map_err(|e| AppError::InternalError(format!("Failed to serialize output_fields: {}", e)))?;
-            updates.push("output_fields = ?");
-            params.push(json);
-        }
-        if let Some(ref edge_rules) = request.edge_rules {
-            // Get output fields (from request or existing)
+        }).transpose()?;
+
+        let output_fields_json = if let Some(ref fields) = request.output_fields {
+            self.validate_output_fields(fields)?;
+            Some(serde_json::to_value(fields)
+                .map_err(|e| AppError::InternalError(format!("Failed to serialize output_fields: {}", e)))?)
+        } else {
+            None
+        };
+
+        let (edge_rules_json, edge_rules_set_null) = if let Some(ref rules) = request.edge_rules {
             let output_fields = request.output_fields.as_ref()
                 .unwrap_or(&existing.output_fields);
-            self.validate_edge_rules(edge_rules, output_fields)?;
-
-            if edge_rules.is_empty() {
-                updates.push("edge_rules = NULL");
+            self.validate_edge_rules(rules, output_fields)?;
+            if rules.is_empty() {
+                (None, true)
             } else {
-                let json = serde_json::to_string(edge_rules)
-                    .map_err(|e| AppError::InternalError(format!("Failed to serialize edge_rules: {}", e)))?;
-                updates.push("edge_rules = ?");
-                params.push(json);
+                (Some(serde_json::to_value(rules)
+                    .map_err(|e| AppError::InternalError(format!("Failed to serialize edge_rules: {}", e)))?), false)
             }
-        }
-        if let Some(priority) = request.priority {
-            updates.push("priority = ?");
-            params.push(priority.to_string());
-        }
-        if let Some(is_active) = request.is_active {
-            updates.push("is_active = ?");
-            params.push(if is_active { "1" } else { "0" }.to_string());
-        }
+        } else {
+            (None, false)
+        };
 
-        if updates.is_empty() {
-            // No updates to apply
+        // Check if there are any updates
+        let has_updates = rule_name.is_some()
+            || description.is_some()
+            || file_patterns_json.is_some()
+            || target_node_type.is_some()
+            || extraction_prompt.is_some()
+            || output_fields_json.is_some()
+            || edge_rules_json.is_some()
+            || edge_rules_set_null
+            || request.priority.is_some()
+            || request.is_active.is_some();
+
+        if !has_updates {
             return Ok(existing);
         }
 
-        // Add updated_at
-        updates.push("updated_at = ?");
-
-        let sql = format!(
-            "UPDATE dynamic_node_types SET {} WHERE id = ?",
-            updates.join(", ")
-        );
-
-        // Build and execute query dynamically
-        let mut query = sqlx::query(&sql);
-        for param in params {
-            query = query.bind(param);
-        }
-        query = query.bind(now);
-        query = query.bind(id);
-
-        query.execute(&self.db_pool)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        // Use a simpler approach: full update query with COALESCE-style logic
+        sqlx::query(
+            r#"UPDATE dynamic_node_types SET
+                rule_name = COALESCE(?, rule_name),
+                description = COALESCE(?, description),
+                file_patterns = COALESCE(?, file_patterns),
+                target_node_type = COALESCE(?, target_node_type),
+                extraction_prompt = COALESCE(?, extraction_prompt),
+                output_fields = COALESCE(?, output_fields),
+                edge_rules = CASE
+                    WHEN ? = TRUE THEN NULL
+                    WHEN ? IS NOT NULL THEN ?
+                    ELSE edge_rules
+                END,
+                priority = COALESCE(?, priority),
+                is_active = COALESCE(?, is_active),
+                updated_at = ?
+            WHERE id = ?"#
+        )
+        .bind(rule_name)
+        .bind(description)
+        .bind(file_patterns_json)
+        .bind(target_node_type)
+        .bind(extraction_prompt)
+        .bind(output_fields_json)
+        .bind(edge_rules_set_null)
+        .bind(&edge_rules_json)
+        .bind(&edge_rules_json)
+        .bind(request.priority)
+        .bind(request.is_active)
+        .bind(now)
+        .bind(id)
+        .execute(&self.db_pool)
+        .await
+        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
 
         self.get(id).await
     }
@@ -432,21 +442,71 @@ impl DynamicNodeTypeService {
         Ok(())
     }
 
-    /// Validate output field definitions.
+    /// Validate output field definitions (P9-033: with nested schema support).
+    ///
+    /// Validates:
+    /// - Field names are non-empty and unique at each level
+    /// - Nested field depth doesn't exceed MAX_NESTING_DEPTH (5)
+    /// - Nested fields also pass validation recursively
     fn validate_output_fields(&self, fields: &[OutputFieldDef]) -> Result<(), AppError> {
+        self.validate_output_fields_recursive(fields, "", 0)
+    }
+
+    /// Maximum allowed nesting depth for output fields
+    const MAX_NESTING_DEPTH: usize = 5;
+
+    /// Recursively validate output fields at any nesting level
+    fn validate_output_fields_recursive(
+        &self,
+        fields: &[OutputFieldDef],
+        parent_path: &str,
+        depth: usize,
+    ) -> Result<(), AppError> {
+        // Check nesting depth
+        if depth > Self::MAX_NESTING_DEPTH {
+            return Err(AppError::ValidationError(
+                format!(
+                    "Output field nesting depth exceeds maximum of {} at '{}'",
+                    Self::MAX_NESTING_DEPTH,
+                    parent_path
+                )
+            ));
+        }
+
         let mut field_names = std::collections::HashSet::new();
 
         for field in fields {
+            let field_path = if parent_path.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{}.{}", parent_path, field.name)
+            };
+
             // Field name is required
             if field.name.trim().is_empty() {
-                return Err(AppError::ValidationError("Output field name is required".to_string()));
+                return Err(AppError::ValidationError(
+                    format!("Output field name is required at '{}'", parent_path)
+                ));
             }
 
-            // Field name must be unique
+            // Field name must be unique at this level
             if !field_names.insert(&field.name) {
                 return Err(AppError::ValidationError(
-                    format!("Duplicate output field name: {}", field.name)
+                    format!("Duplicate output field name: {}", field_path)
                 ));
+            }
+
+            // Validate nested fields if present (P9-033)
+            if let Some(nested_fields) = field.field_type.get_nested_fields() {
+                if nested_fields.is_empty() {
+                    return Err(AppError::ValidationError(
+                        format!(
+                            "Object schema at '{}' must have at least one field",
+                            field_path
+                        )
+                    ));
+                }
+                self.validate_output_fields_recursive(nested_fields, &field_path, depth + 1)?;
             }
         }
 
@@ -495,18 +555,57 @@ mod tests {
     use crate::models::OutputFieldType;
 
     // Standalone validation functions for testing without DB connection
+    // P9-033: Updated to support nested schema validation
+
+    const MAX_NESTING_DEPTH: usize = 5;
 
     fn validate_output_fields_test(fields: &[OutputFieldDef]) -> Result<(), AppError> {
+        validate_output_fields_recursive_test(fields, "", 0)
+    }
+
+    fn validate_output_fields_recursive_test(
+        fields: &[OutputFieldDef],
+        parent_path: &str,
+        depth: usize,
+    ) -> Result<(), AppError> {
+        if depth > MAX_NESTING_DEPTH {
+            return Err(AppError::ValidationError(
+                format!(
+                    "Output field nesting depth exceeds maximum of {} at '{}'",
+                    MAX_NESTING_DEPTH,
+                    parent_path
+                )
+            ));
+        }
+
         let mut field_names = std::collections::HashSet::new();
 
         for field in fields {
+            let field_path = if parent_path.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{}.{}", parent_path, field.name)
+            };
+
             if field.name.trim().is_empty() {
-                return Err(AppError::ValidationError("Output field name is required".to_string()));
+                return Err(AppError::ValidationError(
+                    format!("Output field name is required at '{}'", parent_path)
+                ));
             }
             if !field_names.insert(&field.name) {
                 return Err(AppError::ValidationError(
-                    format!("Duplicate output field name: {}", field.name)
+                    format!("Duplicate output field name: {}", field_path)
                 ));
+            }
+
+            // P9-033: Validate nested fields
+            if let Some(nested_fields) = field.field_type.get_nested_fields() {
+                if nested_fields.is_empty() {
+                    return Err(AppError::ValidationError(
+                        format!("Object schema at '{}' must have at least one field", field_path)
+                    ));
+                }
+                validate_output_fields_recursive_test(nested_fields, &field_path, depth + 1)?;
             }
         }
 
@@ -574,12 +673,7 @@ mod tests {
     #[test]
     fn test_validate_output_fields_empty_name() {
         let fields = vec![
-            OutputFieldDef {
-                name: "".to_string(),
-                field_type: OutputFieldType::String,
-                description: None,
-                required: false,
-            }
+            OutputFieldDef::string("", None, false),
         ];
 
         let result = validate_output_fields_test(&fields);
@@ -589,18 +683,8 @@ mod tests {
     #[test]
     fn test_validate_output_fields_duplicate_names() {
         let fields = vec![
-            OutputFieldDef {
-                name: "title".to_string(),
-                field_type: OutputFieldType::String,
-                description: None,
-                required: false,
-            },
-            OutputFieldDef {
-                name: "title".to_string(),
-                field_type: OutputFieldType::String,
-                description: None,
-                required: false,
-            }
+            OutputFieldDef::string("title", None, false),
+            OutputFieldDef::string("title", None, false),
         ];
 
         let result = validate_output_fields_test(&fields);
@@ -611,18 +695,143 @@ mod tests {
     #[test]
     fn test_validate_output_fields_valid() {
         let fields = vec![
-            OutputFieldDef {
-                name: "title".to_string(),
-                field_type: OutputFieldType::String,
-                description: Some("Page title".to_string()),
-                required: true,
-            },
-            OutputFieldDef {
-                name: "imports".to_string(),
-                field_type: OutputFieldType::StringArray,
-                description: None,
-                required: false,
-            }
+            OutputFieldDef::string("title", Some("Page title"), true),
+            OutputFieldDef::string_array("imports", None, false),
+        ];
+
+        let result = validate_output_fields_test(&fields);
+        assert!(result.is_ok());
+    }
+
+    // =========================================================================
+    // P9-033: Nested Schema Validation Tests
+    // =========================================================================
+
+    #[test]
+    fn test_validate_nested_fields_valid() {
+        let fields = vec![
+            OutputFieldDef::object_with_schema(
+                "endpoint",
+                Some("API endpoint"),
+                true,
+                vec![
+                    OutputFieldDef::string("path", None, true),
+                    OutputFieldDef::string("method", None, true),
+                ],
+            ),
+        ];
+
+        let result = validate_output_fields_test(&fields);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_validate_nested_fields_empty_schema() {
+        let fields = vec![
+            OutputFieldDef::object_with_schema(
+                "config",
+                None,
+                false,
+                vec![], // Empty schema should fail
+            ),
+        ];
+
+        let result = validate_output_fields_test(&fields);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("must have at least one field"));
+    }
+
+    #[test]
+    fn test_validate_nested_fields_duplicate_nested_names() {
+        let fields = vec![
+            OutputFieldDef::object_with_schema(
+                "config",
+                None,
+                false,
+                vec![
+                    OutputFieldDef::string("name", None, true),
+                    OutputFieldDef::string("name", None, false), // Duplicate
+                ],
+            ),
+        ];
+
+        let result = validate_output_fields_test(&fields);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Duplicate"));
+    }
+
+    #[test]
+    fn test_validate_deeply_nested_valid() {
+        // 3 levels of nesting (within limit of 5)
+        let fields = vec![
+            OutputFieldDef::object_with_schema(
+                "level1",
+                None,
+                true,
+                vec![
+                    OutputFieldDef::object_with_schema(
+                        "level2",
+                        None,
+                        true,
+                        vec![
+                            OutputFieldDef::object_with_schema(
+                                "level3",
+                                None,
+                                true,
+                                vec![
+                                    OutputFieldDef::string("value", None, true),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ];
+
+        let result = validate_output_fields_test(&fields);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_validate_object_array_with_schema() {
+        let fields = vec![
+            OutputFieldDef::object_array_with_schema(
+                "endpoints",
+                Some("List of API endpoints"),
+                true,
+                vec![
+                    OutputFieldDef::string("path", None, true),
+                    OutputFieldDef::string("method", None, true),
+                    OutputFieldDef::string_array("parameters", None, false),
+                ],
+            ),
+        ];
+
+        let result = validate_output_fields_test(&fields);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_validate_mixed_nested_and_simple() {
+        let fields = vec![
+            OutputFieldDef::string("name", Some("Controller name"), true),
+            OutputFieldDef::string_array("dependencies", None, false),
+            OutputFieldDef::object_array_with_schema(
+                "endpoints",
+                None,
+                true,
+                vec![
+                    OutputFieldDef::string("path", None, true),
+                    OutputFieldDef::object_with_schema(
+                        "response",
+                        None,
+                        false,
+                        vec![
+                            OutputFieldDef::string("status", None, true),
+                        ],
+                    ),
+                ],
+            ),
         ];
 
         let result = validate_output_fields_test(&fields);
@@ -632,12 +841,7 @@ mod tests {
     #[test]
     fn test_validate_edge_rules_unknown_field() {
         let fields = vec![
-            OutputFieldDef {
-                name: "title".to_string(),
-                field_type: OutputFieldType::String,
-                description: None,
-                required: false,
-            }
+            OutputFieldDef::string("title", None, false),
         ];
         let rules = vec![
             EdgeRule {
@@ -658,12 +862,7 @@ mod tests {
     #[test]
     fn test_validate_edge_rules_regex_without_pattern() {
         let fields = vec![
-            OutputFieldDef {
-                name: "imports".to_string(),
-                field_type: OutputFieldType::StringArray,
-                description: None,
-                required: false,
-            }
+            OutputFieldDef::string_array("imports", None, false),
         ];
         let rules = vec![
             EdgeRule {
@@ -684,12 +883,7 @@ mod tests {
     #[test]
     fn test_validate_edge_rules_valid() {
         let fields = vec![
-            OutputFieldDef {
-                name: "imports".to_string(),
-                field_type: OutputFieldType::StringArray,
-                description: None,
-                required: false,
-            }
+            OutputFieldDef::string_array("imports", None, false),
         ];
         let rules = vec![
             EdgeRule {

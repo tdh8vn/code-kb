@@ -3,7 +3,7 @@ import { Layout } from '@/components/layout'
 import { useProject, useIndexPlan, useStartIndexing } from '@/hooks/useProjects'
 import { IndexPlanViewer } from '@/components/indexing'
 import { Skeleton } from '@/components/ui'
-import { ArrowLeft, AlertCircle, FileSearch, Play } from 'lucide-react'
+import { ArrowLeft, AlertCircle, FileSearch } from 'lucide-react'
 
 export function IndexPlanPage() {
   const { id } = useParams<{ id: string }>()
@@ -15,9 +15,12 @@ export function IndexPlanPage() {
   )
   const startIndexing = useStartIndexing()
 
-  const handleStartIndexing = async () => {
+  const handleStartIndexing = async (options?: { incremental?: boolean }) => {
     try {
-      await startIndexing.mutateAsync({ id: id! })
+      await startIndexing.mutateAsync({
+        id: id!,
+        options: options ? { incremental: options.incremental } : undefined
+      })
       // Navigate to indexing progress page after starting
       navigate(`/projects/${id}/indexing`)
     } catch (error) {
@@ -125,8 +128,13 @@ export function IndexPlanPage() {
         {indexPlan && (
           <IndexPlanViewer
             plan={indexPlan}
-            onStartIndexing={project.status === 'uploaded' ? handleStartIndexing : undefined}
+            onStartIndexing={
+              project.status === 'uploaded' || project.status === 'indexed'
+                ? handleStartIndexing
+                : undefined
+            }
             isStartingIndex={startIndexing.isPending}
+            showIncrementalOption={project.status === 'indexed'}
           />
         )}
 
@@ -149,31 +157,20 @@ export function IndexPlanPage() {
           </ul>
         </div>
 
-        {/* Actions for projects that are already indexed */}
-        {(project.status === 'indexed' || project.status === 'indexing') && (
+        {/* Actions for projects that are indexing */}
+        {project.status === 'indexing' && (
           <div className="mt-6 flex items-center justify-between p-4 bg-blue-50 border border-blue-200 rounded-lg">
             <div>
-              <h4 className="font-medium text-blue-900">
-                {project.status === 'indexed' ? 'Project is indexed' : 'Indexing in progress'}
-              </h4>
+              <h4 className="font-medium text-blue-900">Indexing in progress</h4>
               <p className="text-sm text-blue-700 mt-1">
-                {project.status === 'indexed'
-                  ? 'You can start a new indexing job to re-process all files.'
-                  : 'Go to the indexing page to view progress.'}
+                Go to the indexing page to view progress.
               </p>
             </div>
             <Link
               to={`/projects/${id}/indexing`}
               className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700"
             >
-              {project.status === 'indexed' ? (
-                <>
-                  <Play className="h-4 w-4 mr-2" />
-                  Re-index
-                </>
-              ) : (
-                'View Progress'
-              )}
+              View Progress
             </Link>
           </div>
         )}

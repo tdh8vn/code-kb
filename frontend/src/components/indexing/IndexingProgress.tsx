@@ -98,13 +98,15 @@ export function IndexingProgress({
         {job.status === 'parsing' && (
           <div className="mb-4">
             <div className="flex justify-between text-sm text-gray-600 mb-1">
-              <span>{progress?.current_file || 'Processing files...'}</span>
-              <span>{progressPercent}%</span>
+              <span className="truncate max-w-[300px]">
+                {job.current_file || job.progress_message || progress?.current_file || 'Processing files...'}
+              </span>
+              <span>{job.progress_percentage?.toFixed(0) || progressPercent}%</span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
               <div
                 className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
+                style={{ width: `${job.progress_percentage || progressPercent}%` }}
               />
             </div>
             <div className="flex justify-between text-xs text-gray-500 mt-1">
@@ -120,17 +122,19 @@ export function IndexingProgress({
         {job.status === 'dynamic_nodes' && (
           <div className="mb-4">
             <div className="flex justify-between text-sm text-gray-600 mb-1">
-              <span>{progress?.current_dynamic_file || 'Processing non-indexed files...'}</span>
-              <span>{dynamicNodeProgressPercent}%</span>
+              <span className="truncate max-w-[300px]">
+                {job.progress_message || progress?.current_dynamic_file || 'Processing non-indexed files...'}
+              </span>
+              <span>{job.progress_percentage?.toFixed(0) || dynamicNodeProgressPercent}%</span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
               <div
                 className="bg-purple-600 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${dynamicNodeProgressPercent}%` }}
+                style={{ width: `${job.progress_percentage || dynamicNodeProgressPercent}%` }}
               />
             </div>
             <div className="text-xs text-gray-500 mt-1">
-              {progress?.dynamic_nodes_processed || 0} / {progress?.dynamic_nodes_total || 0} dynamic files
+              {job.processed_files || progress?.dynamic_nodes_processed || 0} / {job.total_files || progress?.dynamic_nodes_total || 0} dynamic files
             </div>
           </div>
         )}
@@ -140,16 +144,17 @@ export function IndexingProgress({
           <div className="mb-4">
             <div className="flex justify-between text-sm text-gray-600 mb-1">
               <span className="truncate max-w-[300px]">
-                {progress?.current_entity
-                  ? `${progress.current_entity_type || 'Entity'}: ${progress.current_entity}`
-                  : 'Enriching entities...'}
+                {job.progress_message
+                  || (progress?.current_entity
+                    ? `${progress.current_entity_type || 'Entity'}: ${progress.current_entity}`
+                    : 'Enriching entities...')}
               </span>
-              <span>{entityProgressPercent}%</span>
+              <span>{job.progress_percentage?.toFixed(0) || entityProgressPercent}%</span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
               <div
                 className="bg-green-600 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${entityProgressPercent}%` }}
+                style={{ width: `${job.progress_percentage || entityProgressPercent}%` }}
               />
             </div>
             <div className="text-xs text-gray-500 mt-1">
@@ -162,13 +167,13 @@ export function IndexingProgress({
         {job.status === 'embedding' && (
           <div className="mb-4">
             <div className="flex justify-between text-sm text-gray-600 mb-1">
-              <span>Generating embeddings...</span>
-              <span>{progressPercent}%</span>
+              <span>{job.progress_message || 'Generating embeddings...'}</span>
+              <span>{job.progress_percentage?.toFixed(0) || progressPercent}%</span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
               <div
                 className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
+                style={{ width: `${job.progress_percentage || progressPercent}%` }}
               />
             </div>
           </div>

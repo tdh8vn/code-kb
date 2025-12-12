@@ -31,7 +31,9 @@ pub struct LLMConfig {
 impl Default for LLMConfig {
     fn default() -> Self {
         LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            // Empty string means use provider's default model
+            // This allows each provider (OpenRouter, Gemini, etc.) to use its own configured default
+            model: String::new(),
             max_tokens: Some(4096),
             temperature: Some(0.1), // Low temperature for consistent outputs
             top_p: Some(0.95),
@@ -469,7 +471,8 @@ mod tests {
     #[test]
     fn test_llm_config_default() {
         let config = LLMConfig::default();
-        assert_eq!(config.model, "gemini-2.0-flash");
+        // Model is empty by default, provider will use its own default
+        assert!(config.model.is_empty());
         assert_eq!(config.temperature, Some(0.1));
     }
 }

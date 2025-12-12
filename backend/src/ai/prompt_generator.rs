@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
+use crate::config::TaskModelsConfig;
 use crate::db::falkordb::FalkorDBClient;
 use crate::db::graph_schema::{get_graph_name, NodeType};
 use crate::error::AppError;
@@ -87,6 +88,8 @@ fn default_confidence() -> f32 {
 pub struct PromptGenerator {
     falkordb_client: FalkorDBClient,
     llm_provider: Arc<dyn LLMProvider>,
+    /// Per-task model configuration from .env
+    task_models: Option<TaskModelsConfig>,
 }
 
 impl PromptGenerator {
@@ -98,7 +101,29 @@ impl PromptGenerator {
         Self {
             falkordb_client,
             llm_provider,
+            task_models: None,
         }
+    }
+
+    /// Create with task model configuration from .env
+    pub fn with_task_models(
+        falkordb_client: FalkorDBClient,
+        llm_provider: Arc<dyn LLMProvider>,
+        task_models: TaskModelsConfig,
+    ) -> Self {
+        Self {
+            falkordb_client,
+            llm_provider,
+            task_models: Some(task_models),
+        }
+    }
+
+    /// Get model name for system prompt generation from task_models config
+    fn get_system_prompt_model(&self) -> String {
+        self.task_models
+            .as_ref()
+            .map(|c| c.system_prompt.model.clone())
+            .unwrap_or_default()
     }
 
     /// Generate a system prompt for a project using LLM analysis
@@ -120,8 +145,10 @@ impl PromptGenerator {
             &sample_classes,
         );
 
+        // Use per-task model from config
+        let model = self.get_system_prompt_model();
         let llm_config = LLMConfig {
-            model: "gemini-2.0-flash".to_string(),
+            model,
             temperature: Some(0.3), // Slightly creative but still focused
             max_tokens: Some(2048),
             ..Default::default()

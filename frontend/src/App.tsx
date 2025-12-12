@@ -18,9 +18,11 @@ const FeaturesPage = lazy(() => import('./pages/project/features/FeaturesPage').
 const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/SystemPromptPage').then(m => ({ default: m.SystemPromptPage })))
 const ProjectConfigPage = lazy(() => import('./pages/project/config/ProjectConfigPage').then(m => ({ default: m.ProjectConfigPage })))
 const IndexPlanPage = lazy(() => import('./pages/project/IndexPlanPage').then(m => ({ default: m.IndexPlanPage })))
+const EnrichmentPlanPage = lazy(() => import('./pages/project/EnrichmentPlanPage').then(m => ({ default: m.EnrichmentPlanPage })))
 const PostIndexConfigPage = lazy(() => import('./pages/project/PostIndexConfigPage').then(m => ({ default: m.PostIndexConfigPage })))
 const EnrichmentRulesPage = lazy(() => import('./pages/project/enrichment-rules/EnrichmentRulesPage').then(m => ({ default: m.EnrichmentRulesPage })))
 const DynamicNodeTypesPage = lazy(() => import('./pages/project/dynamic-node-types/DynamicNodeTypesPage').then(m => ({ default: m.DynamicNodeTypesPage })))
+const ProcessingWorkflowPage = lazy(() => import('./pages/project/ProcessingWorkflowPage').then(m => ({ default: m.ProcessingWorkflowPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -106,6 +108,14 @@ function App() {
                 }
               />
               <Route
+                path="/projects/:id/enrichment-plan"
+                element={
+                  <ProtectedRoute>
+                    <EnrichmentPlanPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/projects/:id/indexing"
                 element={
                   <ProtectedRoute>
@@ -182,6 +192,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <DynamicNodeTypesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/workflow"
+                element={
+                  <ProtectedRoute>
+                    <ProcessingWorkflowPage />
                   </ProtectedRoute>
                 }
               />

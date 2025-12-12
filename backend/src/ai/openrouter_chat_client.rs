@@ -9,10 +9,11 @@
 //! - Multi-turn conversations with tool results
 
 use async_trait::async_trait;
-use log::{debug, warn};
+use log::{debug, warn, info};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use tokio::time::sleep;
 
 use crate::config::OpenRouterConfig;
 use crate::error::AppError;
@@ -20,6 +21,13 @@ use super::{
     ChatMessage, ChatMessageWithTools, LLMConfig, LLMProvider, LLMResponse, LLMResponseWithTools,
     TokenUsage, ToolCall, ToolDefinition,
 };
+
+/// Maximum number of retries for transient errors
+const MAX_RETRIES: u32 = 3;
+/// Base delay for exponential backoff (in milliseconds)
+const BASE_DELAY_MS: u64 = 1000;
+/// Maximum delay between retries (in milliseconds)
+const MAX_DELAY_MS: u64 = 30000;
 
 /// OpenRouter chat client with tool-calling support
 pub struct OpenRouterChatClient {
@@ -128,6 +136,44 @@ impl OpenRouterChatClient {
             })
             .collect()
     }
+
+    /// Check if an error is retryable (transient errors)
+    fn is_retryable_error(status: reqwest::StatusCode, body: &str) -> bool {
+        // Retry on rate limits, server errors, and certain transient errors
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return true;
+        }
+        if status.is_server_error() {
+            return true;
+        }
+        // Check for specific error messages that are retryable
+        if body.contains("rate_limit") || body.contains("overloaded") || body.contains("timeout") {
+            return true;
+        }
+        false
+    }
+
+    /// Calculate delay for exponential backoff
+    fn calculate_backoff_delay(attempt: u32) -> Duration {
+        let delay_ms = BASE_DELAY_MS * 2u64.pow(attempt);
+        let delay_ms = delay_ms.min(MAX_DELAY_MS);
+        // Add some jitter (0-500ms)
+        let jitter = rand::random::<u64>() % 500;
+        Duration::from_millis(delay_ms + jitter)
+    }
+}
+
+/// Helper to add random jitter
+mod rand {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    pub fn random<T: From<u64>>() -> T {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        T::from(seed % 1000)
+    }
 }
 
 #[async_trait]
@@ -167,54 +213,111 @@ impl LLMProvider for OpenRouterChatClient {
 
         debug!("OpenRouter chat request to model: {}", model);
 
-        let mut req_builder = self.client.post(&url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .header("Content-Type", "application/json");
+        // Retry loop with exponential backoff
+        let mut last_error: Option<AppError> = None;
+        for attempt in 0..=MAX_RETRIES {
+            if attempt > 0 {
+                let delay = Self::calculate_backoff_delay(attempt - 1);
+                info!("Retrying OpenRouter request (attempt {}/{}) after {:?}", attempt + 1, MAX_RETRIES + 1, delay);
+                sleep(delay).await;
+            }
 
-        if let Some(site_url) = &self.site_url {
-            req_builder = req_builder.header("HTTP-Referer", site_url);
-        }
-        if let Some(app_name) = &self.app_name {
-            req_builder = req_builder.header("X-Title", app_name);
-        }
+            let mut req_builder = self.client.post(&url)
+                .header("Authorization", format!("Bearer {}", self.api_key))
+                .header("Content-Type", "application/json");
 
-        let response = req_builder
-            .json(&request)
-            .send()
-            .await
-            .map_err(|e| AppError::InternalError(format!("OpenRouter API request failed: {}", e)))?;
+            if let Some(site_url) = &self.site_url {
+                req_builder = req_builder.header("HTTP-Referer", site_url);
+            }
+            if let Some(app_name) = &self.app_name {
+                req_builder = req_builder.header("X-Title", app_name);
+            }
 
-        if !response.status().is_success() {
+            let response = match req_builder.json(&request).send().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    let err_msg = format!("OpenRouter API request failed: {}", e);
+                    warn!("{} (attempt {}/{})", err_msg, attempt + 1, MAX_RETRIES + 1);
+                    last_error = Some(AppError::InternalError(err_msg));
+                    continue; // Retry on network errors
+                }
+            };
+
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(AppError::InternalError(format!(
-                "OpenRouter API error ({}): {}",
-                status, body
-            )));
+
+            if !status.is_success() {
+                warn!("OpenRouter API error ({}): {} (attempt {}/{})", status, body, attempt + 1, MAX_RETRIES + 1);
+
+                // Check if error is retryable
+                if Self::is_retryable_error(status, &body) && attempt < MAX_RETRIES {
+                    last_error = Some(AppError::InternalError(format!(
+                        "OpenRouter API error ({}): {}", status, body
+                    )));
+                    continue; // Retry
+                }
+
+                return Err(AppError::InternalError(format!(
+                    "OpenRouter API error ({}): {}", status, body
+                )));
+            }
+
+            let openai_response: OpenAIChatResponse = match serde_json::from_str(&body) {
+                Ok(resp) => resp,
+                Err(e) => {
+                    warn!("Failed to parse OpenRouter response: {}. Body: {}", e, &body[..body.len().min(1000)]);
+                    return Err(AppError::InternalError(format!(
+                        "Failed to parse OpenRouter response: {}. Body snippet: {}", e, &body[..body.len().min(500)]
+                    )));
+                }
+            };
+
+            // Check for error in response (OpenRouter sometimes returns errors with HTTP 200)
+            if let Some(error) = &openai_response.error {
+                warn!("OpenRouter returned error: {} (type: {:?}, code: {:?}) (attempt {}/{})",
+                    error.message, error.error_type, error.code, attempt + 1, MAX_RETRIES + 1);
+
+                // Check if this error is retryable
+                let is_retryable = error.error_type.as_deref() == Some("rate_limit_error")
+                    || error.message.contains("rate_limit")
+                    || error.message.contains("overloaded");
+
+                if is_retryable && attempt < MAX_RETRIES {
+                    last_error = Some(AppError::InternalError(format!(
+                        "OpenRouter error: {}", error.message
+                    )));
+                    continue; // Retry
+                }
+
+                return Err(AppError::InternalError(format!(
+                    "OpenRouter error: {}", error.message
+                )));
+            }
+
+            let choice = openai_response.choices.first().ok_or_else(|| {
+                warn!("OpenRouter returned no choices. Body: {}", &body[..body.len().min(500)]);
+                AppError::InternalError("No response from OpenRouter".to_string())
+            })?;
+
+            let content = choice.message.content.clone().unwrap_or_default();
+
+            let usage = openai_response.usage.map(|u| TokenUsage {
+                prompt_tokens: u.prompt_tokens,
+                completion_tokens: u.completion_tokens,
+                total_tokens: u.total_tokens,
+            });
+
+            // Success - return the response
+            return Ok(LLMResponse {
+                content,
+                usage,
+                model: openai_response.model.unwrap_or_else(|| model.to_string()),
+                finish_reason: choice.finish_reason.clone(),
+            });
         }
 
-        let openai_response: OpenAIChatResponse = response.json().await.map_err(|e| {
-            AppError::InternalError(format!("Failed to parse OpenRouter response: {}", e))
-        })?;
-
-        let choice = openai_response.choices.first().ok_or_else(|| {
-            AppError::InternalError("No response from OpenRouter".to_string())
-        })?;
-
-        let content = choice.message.content.clone().unwrap_or_default();
-
-        let usage = openai_response.usage.map(|u| TokenUsage {
-            prompt_tokens: u.prompt_tokens,
-            completion_tokens: u.completion_tokens,
-            total_tokens: u.total_tokens,
-        });
-
-        Ok(LLMResponse {
-            content,
-            usage,
-            model: openai_response.model.unwrap_or_else(|| model.to_string()),
-            finish_reason: choice.finish_reason.clone(),
-        })
+        // All retries exhausted - return the last error
+        Err(last_error.unwrap_or_else(|| AppError::InternalError("OpenRouter request failed after all retries".to_string())))
     }
 
     async fn chat_with_tools(
@@ -258,63 +361,119 @@ impl LLMProvider for OpenRouterChatClient {
 
         debug!("OpenRouter chat_with_tools request to model: {} with {} tools", model, tools.len());
 
-        let mut req_builder = self.client.post(&url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .header("Content-Type", "application/json");
+        // Retry loop with exponential backoff
+        let mut last_error: Option<AppError> = None;
+        for attempt in 0..=MAX_RETRIES {
+            if attempt > 0 {
+                let delay = Self::calculate_backoff_delay(attempt - 1);
+                info!("Retrying OpenRouter request with tools (attempt {}/{}) after {:?}", attempt + 1, MAX_RETRIES + 1, delay);
+                sleep(delay).await;
+            }
 
-        if let Some(site_url) = &self.site_url {
-            req_builder = req_builder.header("HTTP-Referer", site_url);
-        }
-        if let Some(app_name) = &self.app_name {
-            req_builder = req_builder.header("X-Title", app_name);
-        }
+            let mut req_builder = self.client.post(&url)
+                .header("Authorization", format!("Bearer {}", self.api_key))
+                .header("Content-Type", "application/json");
 
-        let response = req_builder
-            .json(&request)
-            .send()
-            .await
-            .map_err(|e| AppError::InternalError(format!("OpenRouter API request failed: {}", e)))?;
+            if let Some(site_url) = &self.site_url {
+                req_builder = req_builder.header("HTTP-Referer", site_url);
+            }
+            if let Some(app_name) = &self.app_name {
+                req_builder = req_builder.header("X-Title", app_name);
+            }
 
-        if !response.status().is_success() {
+            let response = match req_builder.json(&request).send().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    let err_msg = format!("OpenRouter API request failed: {}", e);
+                    warn!("{} (attempt {}/{})", err_msg, attempt + 1, MAX_RETRIES + 1);
+                    last_error = Some(AppError::InternalError(err_msg));
+                    continue; // Retry on network errors
+                }
+            };
+
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            warn!("OpenRouter API error ({}): {}", status, body);
-            return Err(AppError::InternalError(format!(
-                "OpenRouter API error ({}): {}",
-                status, body
-            )));
+
+            if !status.is_success() {
+                warn!("OpenRouter API error ({}): {} (attempt {}/{})", status, body, attempt + 1, MAX_RETRIES + 1);
+
+                // Check if error is retryable
+                if Self::is_retryable_error(status, &body) && attempt < MAX_RETRIES {
+                    last_error = Some(AppError::InternalError(format!(
+                        "OpenRouter API error ({}): {}", status, body
+                    )));
+                    continue; // Retry
+                }
+
+                return Err(AppError::InternalError(format!(
+                    "OpenRouter API error ({}): {}", status, body
+                )));
+            }
+
+            let openai_response: OpenAIChatResponse = match serde_json::from_str(&body) {
+                Ok(resp) => resp,
+                Err(e) => {
+                    warn!("Failed to parse OpenRouter response (tools): {}. Body: {}", e, &body[..body.len().min(1000)]);
+                    return Err(AppError::InternalError(format!(
+                        "Failed to parse OpenRouter response: {}. Body snippet: {}", e, &body[..body.len().min(500)]
+                    )));
+                }
+            };
+
+            // Check for error in response (OpenRouter sometimes returns errors with HTTP 200)
+            if let Some(error) = &openai_response.error {
+                warn!("OpenRouter returned error (tools): {} (type: {:?}, code: {:?}) (attempt {}/{})",
+                    error.message, error.error_type, error.code, attempt + 1, MAX_RETRIES + 1);
+
+                // Check if this error is retryable
+                let is_retryable = error.error_type.as_deref() == Some("rate_limit_error")
+                    || error.message.contains("rate_limit")
+                    || error.message.contains("overloaded");
+
+                if is_retryable && attempt < MAX_RETRIES {
+                    last_error = Some(AppError::InternalError(format!(
+                        "OpenRouter error: {}", error.message
+                    )));
+                    continue; // Retry
+                }
+
+                return Err(AppError::InternalError(format!(
+                    "OpenRouter error: {}", error.message
+                )));
+            }
+
+            let choice = openai_response.choices.first().ok_or_else(|| {
+                warn!("OpenRouter returned no choices (tools). Body: {}", &body[..body.len().min(500)]);
+                AppError::InternalError("No response from OpenRouter".to_string())
+            })?;
+
+            let content = choice.message.content.clone().unwrap_or_default();
+            let tool_calls = Self::parse_tool_calls(choice.message.tool_calls.clone());
+
+            let usage = openai_response.usage.map(|u| TokenUsage {
+                prompt_tokens: u.prompt_tokens,
+                completion_tokens: u.completion_tokens,
+                total_tokens: u.total_tokens,
+            });
+
+            debug!(
+                "OpenRouter response: {} tool calls, finish_reason: {:?}",
+                tool_calls.len(),
+                choice.finish_reason
+            );
+
+            // Success - return the response
+            return Ok(LLMResponseWithTools {
+                content,
+                tool_calls,
+                usage,
+                model: openai_response.model.unwrap_or_else(|| model.to_string()),
+                finish_reason: choice.finish_reason.clone(),
+            });
         }
 
-        let openai_response: OpenAIChatResponse = response.json().await.map_err(|e| {
-            AppError::InternalError(format!("Failed to parse OpenRouter response: {}", e))
-        })?;
-
-        let choice = openai_response.choices.first().ok_or_else(|| {
-            AppError::InternalError("No response from OpenRouter".to_string())
-        })?;
-
-        let content = choice.message.content.clone().unwrap_or_default();
-        let tool_calls = Self::parse_tool_calls(choice.message.tool_calls.clone());
-
-        let usage = openai_response.usage.map(|u| TokenUsage {
-            prompt_tokens: u.prompt_tokens,
-            completion_tokens: u.completion_tokens,
-            total_tokens: u.total_tokens,
-        });
-
-        debug!(
-            "OpenRouter response: {} tool calls, finish_reason: {:?}",
-            tool_calls.len(),
-            choice.finish_reason
-        );
-
-        Ok(LLMResponseWithTools {
-            content,
-            tool_calls,
-            usage,
-            model: openai_response.model.unwrap_or_else(|| model.to_string()),
-            finish_reason: choice.finish_reason.clone(),
-        })
+        // All retries exhausted - return the last error
+        Err(last_error.unwrap_or_else(|| AppError::InternalError("OpenRouter request failed after all retries".to_string())))
     }
 }
 
@@ -379,9 +538,21 @@ struct OpenAIFunctionDef {
 
 #[derive(Debug, Deserialize)]
 struct OpenAIChatResponse {
+    /// Choices - may be empty or missing in error cases
+    #[serde(default)]
     choices: Vec<OpenAIChoice>,
     model: Option<String>,
     usage: Option<OpenAIUsage>,
+    /// Error field - OpenRouter may return errors with HTTP 200
+    error: Option<OpenAIError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAIError {
+    message: String,
+    #[serde(rename = "type")]
+    error_type: Option<String>,
+    code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

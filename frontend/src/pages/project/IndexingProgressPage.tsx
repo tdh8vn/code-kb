@@ -24,9 +24,9 @@ export function IndexingProgressPage() {
   const startIndexing = useStartIndexing()
   const cancelIndexing = useCancelIndexing()
 
-  // Indexing options
-  const [enableEnrichment, setEnableEnrichment] = useState(true)
-  const [enableEmbedding, setEnableEmbedding] = useState(true)
+  // Indexing options - OFF by default, user can enable manually
+  const [enableEnrichment, setEnableEnrichment] = useState(false)
+  const [enableEmbedding, setEnableEmbedding] = useState(false)
   const [showOptions, setShowOptions] = useState(false)
   const [showFeatureDialog, setShowFeatureDialog] = useState(false)
 

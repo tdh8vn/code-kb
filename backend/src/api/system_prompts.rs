@@ -26,7 +26,8 @@ use crate::services::{StalenessService, SystemPromptService};
 /// Path parameters for system prompt operations
 #[derive(Debug, Deserialize)]
 pub struct PromptPath {
-    /// Project ID
+    /// Project ID (maps to {id} in route)
+    #[serde(rename = "id")]
     pub project_id: String,
     /// System prompt ID
     pub prompt_id: String,

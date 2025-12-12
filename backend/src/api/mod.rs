@@ -12,6 +12,7 @@ pub mod agent_config;
 pub mod enrichment_rules;
 pub mod dynamic_node_types;
 pub mod tools;
+pub mod processing;
 
 pub use auth::*;
 pub use graph::*;
@@ -24,3 +25,4 @@ pub use features::*;
 pub use system_prompts::*;
 pub use enrichment_templates::*;
 pub use tools::*;
+pub use processing::*;

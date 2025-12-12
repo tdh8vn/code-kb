@@ -75,6 +75,8 @@ pub async fn create_rule(
 /// Path parameters for rule operations
 #[derive(serde::Deserialize)]
 pub struct RulePath {
+    /// Project ID (maps to {id} in route)
+    #[serde(rename = "id")]
     pub project_id: String,
     pub rule_id: String,
 }

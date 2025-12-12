@@ -70,7 +70,8 @@ pub struct BatchToolResponse {
 /// Path parameters for tool operations
 #[derive(Debug, Deserialize)]
 pub struct ProjectPath {
-    /// Project ID
+    /// Project ID (maps to {id} in route)
+    #[serde(rename = "id")]
     pub project_id: String,
 }
 

@@ -20,12 +20,13 @@ use crate::models::{
     CreateEnrichmentTemplateRequest, CreateFromDefaultRequest, EnrichmentEntityType,
     ListTemplatesQuery, UpdateEnrichmentTemplateRequest,
 };
-use crate::services::EnrichmentTemplateService;
+use crate::services::{EnrichmentTemplateService, ProjectService};
 
 /// Path parameters for enrichment template operations
 #[derive(Debug, Deserialize)]
 pub struct EnrichmentTemplatePath {
-    /// Project ID
+    /// Project ID (maps to {id} in route)
+    #[serde(rename = "id")]
     pub project_id: String,
     /// Template ID
     pub template_id: String,
@@ -41,7 +42,8 @@ pub struct DefaultTemplatePath {
 /// Path parameters for active template by entity type
 #[derive(Debug, Deserialize)]
 pub struct ActiveTemplatePath {
-    /// Project ID
+    /// Project ID (maps to {id} in route)
+    #[serde(rename = "id")]
     pub project_id: String,
     /// Entity type
     pub entity_type: String,
@@ -115,10 +117,16 @@ pub async fn get_default_template(
 /// List all enrichment templates for a project.
 pub async fn list_enrichment_templates(
     service: web::Data<EnrichmentTemplateService>,
+    project_service: web::Data<ProjectService>,
+    user_id: web::ReqData<String>,
     path: web::Path<String>,
     query: web::Query<ListTemplatesQuery>,
 ) -> Result<impl Responder, AppError> {
     let project_id = path.into_inner();
+
+    // Verify user owns the project
+    let _project = project_service.get_project(&user_id, &project_id).await?;
+
     let templates = service.list_templates(&project_id, query.into_inner()).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({

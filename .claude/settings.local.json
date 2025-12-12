@@ -24,7 +24,13 @@
       "Bash(pkill:*)",
       "Bash(taskkill:*)",
       "Bash(git push:*)",
-      "Bash(cargo test:*)"
+      "Bash(cargo test:*)",
+      "Bash(curl:*)",
+      "Bash(powershell -Command:*)",
+      "Bash(powershell -ExecutionPolicy Bypass -File c:/temp/parse_models.ps1)",
+      "Bash(cargo check:*)",
+      "Bash(cd backend && cargo check:*)",
+      "Bash(cd frontend && npm run build:*)"
     ],
     "deny": [],
     "ask": []
