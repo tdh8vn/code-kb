@@ -37,6 +37,8 @@ export interface TemplateFormData {
   edge_rules?: EdgeRule[]
   /** P9-031: Priority for template ordering (higher = higher priority) */
   priority?: number
+  /** P9-040: Node classifications this template applies to (Two-Step Enrichment) */
+  node_classifications?: string[]
 }
 
 type EditorMode = 'visual' | 'json' | 'preview'
@@ -60,6 +62,7 @@ export function TemplateEditor({
     output_fields: template?.output_fields || [],
     edge_rules: template?.edge_rules || [],
     priority: template?.priority ?? 50, // P9-031: default 50
+    node_classifications: template?.node_classifications || [], // P9-040
   })
   const [jsonValue, setJsonValue] = useState('')
   const [jsonError, setJsonError] = useState<string | null>(null)
@@ -170,6 +173,12 @@ export function TemplateEditor({
               <p className="mt-1 text-xs text-gray-500">Higher = higher priority</p>
             </div>
           </div>
+
+          {/* P9-040: Node Classifications (Two-Step Enrichment) */}
+          <NodeClassificationsInput
+            value={formData.node_classifications || []}
+            onChange={(values) => setFormData({ ...formData, node_classifications: values })}
+          />
 
           {/* System Prompt */}
           <div>
@@ -297,6 +306,118 @@ export function TemplateEditor({
         </Button>
       </div>
     </form>
+  )
+}
+
+// P9-040: Node Classifications Input Component
+interface NodeClassificationsInputProps {
+  value: string[]
+  onChange: (values: string[]) => void
+}
+
+// Common classification values for suggestions
+const CLASS_CLASSIFICATIONS = [
+  'Entity', 'DTO', 'Service', 'Controller', 'Repository', 'View',
+  'BatchJob', 'Exception', 'Config', 'Utility', 'Factory', 'Mapper',
+  'Validator', 'Client', 'Unknown'
+]
+
+const METHOD_CLASSIFICATIONS = [
+  'APIHandler', 'EventHandler', 'CRUD', 'Validator', 'BusinessLogic',
+  'Getter', 'Setter', 'Constructor', 'Factory', 'Callback', 'Lifecycle', 'Unknown'
+]
+
+function NodeClassificationsInput({ value, onChange }: NodeClassificationsInputProps) {
+  const [inputValue, setInputValue] = useState('')
+  const [showSuggestions, setShowSuggestions] = useState(false)
+
+  const allSuggestions = [...new Set([...CLASS_CLASSIFICATIONS, ...METHOD_CLASSIFICATIONS])]
+  const filteredSuggestions = allSuggestions.filter(
+    s => !value.includes(s) && s.toLowerCase().includes(inputValue.toLowerCase())
+  )
+
+  const handleAdd = (classification: string) => {
+    if (classification.trim() && !value.includes(classification.trim())) {
+      onChange([...value, classification.trim()])
+      setInputValue('')
+      setShowSuggestions(false)
+    }
+  }
+
+  const handleRemove = (classification: string) => {
+    onChange(value.filter(v => v !== classification))
+  }
+
+  return (
+    <div>
+      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        Applies to Classifications (Optional)
+      </label>
+      <p className="text-xs text-gray-500 mb-2">
+        Limit this template to nodes with specific classifications from Step 1.
+        Leave empty to apply to all classifications.
+      </p>
+      <div className="flex flex-wrap gap-2 mb-2">
+        {value.map((classification) => (
+          <span
+            key={classification}
+            className="inline-flex items-center gap-1 px-2 py-1 bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300 rounded-md text-sm"
+          >
+            {classification}
+            <button
+              type="button"
+              onClick={() => handleRemove(classification)}
+              className="hover:text-purple-900 dark:hover:text-purple-100"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="relative">
+        <div className="flex gap-2">
+          <Input
+            value={inputValue}
+            onChange={(e) => {
+              setInputValue(e.target.value)
+              setShowSuggestions(true)
+            }}
+            onFocus={() => setShowSuggestions(true)}
+            onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+            onKeyPress={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                handleAdd(inputValue)
+              }
+            }}
+            placeholder="Add classification (e.g., Entity, Service, APIHandler)"
+            className="flex-1"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handleAdd(inputValue)}
+            disabled={!inputValue.trim()}
+          >
+            Add
+          </Button>
+        </div>
+        {showSuggestions && filteredSuggestions.length > 0 && inputValue && (
+          <div className="absolute z-10 w-full mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-lg max-h-48 overflow-y-auto">
+            {filteredSuggestions.slice(0, 10).map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700"
+                onMouseDown={() => handleAdd(suggestion)}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 

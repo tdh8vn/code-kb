@@ -222,6 +222,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(enrichment_rule_service.clone()))
             .app_data(web::Data::new(dynamic_node_type_service.clone()))
             .app_data(web::Data::new(custom_enrichment_service_clone.clone()))
+            .app_data(web::Data::new(llm_provider.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             // API routes
@@ -243,6 +244,8 @@ async fn main() -> std::io::Result<()> {
                             .configure(api::agent_config::configure)
                             // Enrichment template routes
                             .configure(api::enrichment_templates::configure_enrichment_templates)
+                            // Dynamic node types routes
+                            .configure(api::dynamic_node_types::configure_routes)
                     )
             )
             // WebSocket routes (outside /api scope)

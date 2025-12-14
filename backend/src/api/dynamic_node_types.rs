@@ -8,6 +8,7 @@
 //! - DELETE /api/projects/{id}/dynamic-node-types/{type_id} - Delete a type
 //! - POST /api/projects/{id}/dynamic-node-types/{type_id}/toggle - Toggle active status
 //! - POST /api/projects/{id}/dynamic-node-types/preview - Preview matching files
+//! - POST /api/projects/{id}/dynamic-node-types/process - Process dynamic nodes
 //! - DELETE /api/projects/{id}/dynamic-node-types - Delete all types
 
 use actix_web::{web, HttpResponse, Responder};
@@ -16,8 +17,15 @@ use crate::error::AppError;
 use crate::models::{
     CreateDynamicNodeTypeRequest, ListDynamicNodeTypesQuery, UpdateDynamicNodeTypeRequest,
     PreviewDynamicNodeMatchesRequest, PreviewDynamicNodeMatchesResponse,
+    DynamicNodeTypeResponse,
 };
-use crate::services::{DynamicNodeTypeService, ProjectService, StorageService, PatternMatcher};
+use crate::services::{
+    DynamicNodeTypeService, ProjectService, StorageService, PatternMatcher,
+};
+use crate::ai::{DynamicNodeProcessor, DynamicNodeProcessorConfig};
+use crate::ai::llm_provider::LLMProvider;
+use crate::db::falkordb::FalkorDBClient;
+use std::sync::Arc;
 
 /// GET /api/projects/{project_id}/dynamic-node-types
 ///
@@ -251,6 +259,76 @@ pub async fn preview_matches(
     }))
 }
 
+/// POST /api/projects/{project_id}/dynamic-node-types/process
+///
+/// Process dynamic nodes for all active rules in a project.
+/// This endpoint allows manual triggering of dynamic node processing.
+pub async fn process_dynamic_nodes(
+    type_service: web::Data<DynamicNodeTypeService>,
+    project_service: web::Data<ProjectService>,
+    storage_service: web::Data<StorageService>,
+    falkordb_client: web::Data<FalkorDBClient>,
+    llm_provider: web::Data<Arc<dyn LLMProvider>>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    // Validate project exists and user owns it
+    let _ = project_service.get_project(&user_id, &project_id).await?;
+
+    log::info!("Manual trigger: Processing dynamic nodes for project {}", project_id);
+
+    // Get active dynamic node type rules
+    let query = ListDynamicNodeTypesQuery {
+        is_active: Some(true),
+        ..Default::default()
+    };
+    let rules = type_service.list(&project_id, query).await?;
+
+    if rules.is_empty() {
+        log::warn!("No active dynamic node type rules found for project {}", project_id);
+        return Ok(HttpResponse::Ok().json(serde_json::json!({
+            "message": "No active dynamic node type rules found",
+            "nodes_created": 0,
+            "edges_created": 0
+        })));
+    }
+
+    log::info!("Found {} active dynamic node type rules", rules.len());
+
+    // Create DynamicNodeProcessor
+    let processor = DynamicNodeProcessor::new(
+        falkordb_client.get_ref().clone(),
+        llm_provider.get_ref().clone(),
+        storage_service.get_ref().clone(),
+        Some(DynamicNodeProcessorConfig::default()),
+    );
+
+    // Process all matching files
+    match processor.process_project(&project_id, &rules, None).await {
+        Ok(results) => {
+            let nodes_created = results.len();
+            let edges_created: usize = results.iter().map(|r| r.edges_created.len()).sum();
+
+            log::info!(
+                "Dynamic node processing completed: {} nodes, {} edges created",
+                nodes_created, edges_created
+            );
+
+            Ok(HttpResponse::Ok().json(serde_json::json!({
+                "message": "Dynamic node processing completed successfully",
+                "nodes_created": nodes_created,
+                "edges_created": edges_created
+            })))
+        }
+        Err(e) => {
+            log::error!("Dynamic node processing failed: {}", e);
+            Err(e)
+        }
+    }
+}
+
 /// Configure routes for dynamic node types API
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -259,6 +337,7 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route("", web::post().to(create_type))
             .route("", web::delete().to(delete_all_types))
             .route("/preview", web::post().to(preview_matches))
+            .route("/process", web::post().to(process_dynamic_nodes))
             .route("/{type_id}", web::get().to(get_type))
             .route("/{type_id}", web::put().to(update_type))
             .route("/{type_id}", web::delete().to(delete_type))

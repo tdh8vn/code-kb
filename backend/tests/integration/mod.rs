@@ -3,5 +3,7 @@
 // - Multi-language support
 // - Real codebase processing
 // - Enrichment edge creation
+// - Two-Step Enrichment (P9-040)
 
 mod test_enrichment_edge_creation;
+mod test_two_step_enrichment;

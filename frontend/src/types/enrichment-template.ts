@@ -57,6 +57,8 @@ export interface EnrichmentTemplate {
   is_system: boolean
   /** P9-031: Priority for template ordering (higher = higher priority) */
   priority?: number
+  /** P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"]) */
+  node_classifications?: string[] | null
   created_at: string
   updated_at: string
 }
@@ -69,6 +71,12 @@ export interface DefaultEnrichmentTemplate {
   description: string
   prompt_template: string
   required_fields: FieldDefinition[]
+  /** P9-030: Additional output fields for edge creation */
+  output_fields?: OutputFieldDef[] | null
+  /** P9-030: Edge creation rules */
+  edge_rules?: EdgeRule[] | null
+  /** P9-040: Node classifications this template applies to */
+  node_classifications?: string[] | null
   display_order: number
 }
 
@@ -98,6 +106,8 @@ export interface CreateEnrichmentTemplateRequest {
   /** P9-030: Edge creation rules */
   edge_rules?: EdgeRule[]
   is_active?: boolean
+  /** P9-040: Node classifications this template applies to */
+  node_classifications?: string[]
 }
 
 export interface UpdateEnrichmentTemplateRequest {
@@ -114,6 +124,8 @@ export interface UpdateEnrichmentTemplateRequest {
   edge_rules?: EdgeRule[]
   /** P9-031: Priority for template ordering (higher = higher priority) */
   priority?: number
+  /** P9-040: Node classifications this template applies to */
+  node_classifications?: string[]
 }
 
 export interface CreateFromDefaultRequest {

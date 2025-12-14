@@ -245,6 +245,7 @@ pub async fn enrich_entities(
                         language,
                         source_code,
                         context: docstring,
+                        ..Default::default()
                     })
                 }).collect();
 

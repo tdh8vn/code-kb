@@ -41,6 +41,7 @@ interface EditingRule {
   rule_type: RuleType
   path_pattern: string
   node_type: string
+  node_classification: string  // P9-040
   action_type: ActionType
   template_id: string
   priority: number
@@ -53,6 +54,7 @@ const DEFAULT_RULE: EditingRule = {
   rule_type: 'combined',
   path_pattern: '',
   node_type: '',
+  node_classification: '',  // P9-040
   action_type: 'use_template',
   template_id: '',
   priority: 0,
@@ -60,6 +62,14 @@ const DEFAULT_RULE: EditingRule = {
 }
 
 const NODE_TYPES = ['Function', 'Class', 'Method', 'Module', 'Interface', 'Enum']
+
+// P9-040: Common classification values for suggestions
+const CLASSIFICATIONS = [
+  'Entity', 'DTO', 'Service', 'Controller', 'Repository', 'View',
+  'BatchJob', 'Exception', 'Config', 'Utility', 'Factory', 'Mapper',
+  'Validator', 'Client', 'APIHandler', 'EventHandler', 'CRUD',
+  'BusinessLogic', 'Getter', 'Setter', 'Constructor', 'Callback', 'Lifecycle', 'Unknown'
+]
 
 export function EnrichmentRuleEditor({
   projectId,
@@ -127,6 +137,7 @@ export function EnrichmentRuleEditor({
         rule_type: editingRule.rule_type,
         path_pattern: editingRule.path_pattern || null,
         node_type: editingRule.node_type || null,
+        node_classification: editingRule.node_classification || null,  // P9-040
         action_type: editingRule.action_type,
         template_id: editingRule.action_type === 'use_template' ? editingRule.template_id : null,
         priority: editingRule.priority,
@@ -211,6 +222,7 @@ export function EnrichmentRuleEditor({
       rule_type: rule.rule_type,
       path_pattern: rule.path_pattern || '',
       node_type: rule.node_type || '',
+      node_classification: rule.node_classification || '',  // P9-040
       action_type: rule.action_type,
       template_id: rule.template_id || '',
       priority: rule.priority,
@@ -375,6 +387,26 @@ export function EnrichmentRuleEditor({
             </div>
           </div>
 
+          {/* P9-040: Node Classification */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Node Classification (Step 1 result)
+            </label>
+            <select
+              value={editingRule.node_classification}
+              onChange={(e) => setEditingRule({ ...editingRule, node_classification: e.target.value })}
+              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+            >
+              <option value="">Any classification</option>
+              {CLASSIFICATIONS.map((cls) => (
+                <option key={cls} value={cls}>{cls}</option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              Match nodes with this classification from Two-Step Enrichment Step 1
+            </p>
+          </div>
+
           {/* Template selection (only for use_template action) */}
           {editingRule.action_type === 'use_template' && (
             <div>
@@ -426,7 +458,7 @@ export function EnrichmentRuleEditor({
               <tr>
                 <th className="px-4 py-3 text-left font-medium text-gray-600">Rule</th>
                 <th className="px-4 py-3 text-left font-medium text-gray-600">Type</th>
-                <th className="px-4 py-3 text-left font-medium text-gray-600">Pattern/Node</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Conditions</th>
                 <th className="px-4 py-3 text-left font-medium text-gray-600">Action</th>
                 <th className="px-4 py-3 text-center font-medium text-gray-600">Priority</th>
                 <th className="px-4 py-3 text-center font-medium text-gray-600">Active</th>
@@ -452,6 +484,11 @@ export function EnrichmentRuleEditor({
                   <td className="px-4 py-3 font-mono text-xs">
                     {rule.path_pattern && <div title={rule.path_pattern}>{rule.path_pattern}</div>}
                     {rule.node_type && <div className="text-purple-600">{rule.node_type}</div>}
+                    {rule.node_classification && (
+                      <div className="text-orange-600" title="Node Classification">
+                        [{rule.node_classification}]
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${getActionTypeColor(rule.action_type)}`}>

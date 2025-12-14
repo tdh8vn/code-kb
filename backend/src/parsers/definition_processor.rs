@@ -63,7 +63,7 @@ use super::processor_traits::{ClassDef, DefinitionProcessor, FunctionDef, Parame
 struct PendingTypeRelationship {
     /// Source entity qualified name (function or class)
     from_qn: String,
-    /// Relationship type (USES_TYPE or DEPENDS_ON)
+    /// Relationship type (USES_TYPE, RETURNS_TYPE, or DEPENDS_ON)
     rel_type: &'static str,
     /// Simple type name (to be resolved to FQN)
     simple_type: String,
@@ -1365,14 +1365,14 @@ impl DefinitionProcessorImpl {
         Ok(())
     }
 
-    /// Create USES_TYPE relationships for parameter types and return type.
+    /// Create type relationships for parameter types and return type.
     ///
-    /// For each non-primitive type in parameters or return type, creates a USES_TYPE
-    /// relationship from the function/method to the type.
+    /// For each non-primitive type in parameters, creates a USES_TYPE relationship.
+    /// For each non-primitive type in return type, creates a RETURNS_TYPE relationship.
     ///
     /// Example:
-    /// - `void updateProduct(Product product)` creates USES_TYPE from updateProduct to Product
-    /// - `List<Order> getOrders()` creates USES_TYPE from getOrders to Order
+    /// - `void updateProduct(Product product)` creates USES_TYPE: updateProduct -> Product
+    /// - `List<Order> getOrders()` creates RETURNS_TYPE: getOrders -> Order
     fn create_uses_type_relationships(
         &self,
         function_qn: &str,
@@ -1408,7 +1408,7 @@ impl DefinitionProcessorImpl {
             }
         }
 
-        // Process return type
+        // Process return type - create RETURNS_TYPE relationship (separate from parameter USES_TYPE)
         if let Some(return_type_str) = return_type {
             let class_types = extract_class_types_from_annotation(return_type_str, language);
             for type_name in class_types {
@@ -1418,7 +1418,7 @@ impl DefinitionProcessorImpl {
                     self.pending_type_relationships.write().unwrap().push(
                         PendingTypeRelationship {
                             from_qn: function_qn.to_string(),
-                            rel_type: "USES_TYPE",
+                            rel_type: "RETURNS_TYPE",
                             simple_type: type_name.clone(),
                             module_qn: module_qn.to_string(),
                             language,

@@ -258,6 +258,13 @@ impl EnrichmentTemplateService {
             .map(|c| serde_json::to_value(c))
             .transpose()
             .map_err(|e| AppError::BadRequest(format!("Invalid match_condition: {}", e)))?;
+        // P9-040: Serialize node_classifications
+        let node_classifications_json = request
+            .node_classifications
+            .as_ref()
+            .map(|c| serde_json::to_value(c))
+            .transpose()
+            .map_err(|e| AppError::BadRequest(format!("Invalid node_classifications: {}", e)))?;
 
         // Insert template
         sqlx::query(
@@ -266,8 +273,8 @@ impl EnrichmentTemplateService {
             (id, project_id, entity_type, template_name, template_version,
              system_prompt, prompt_template, required_fields, custom_fields,
              validation_rules, output_fields, edge_rules, is_active, is_system,
-             priority, match_condition, description)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?)
+             priority, match_condition, description, node_classifications)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?, ?)
             "#,
         )
         .bind(&template_id)
@@ -286,6 +293,7 @@ impl EnrichmentTemplateService {
         .bind(request.priority)
         .bind(&match_condition_json)
         .bind(&request.description)
+        .bind(&node_classifications_json)
         .execute(&self.db_pool)
         .await
         .map_err(|e| AppError::Database(format!("Failed to create template: {}", e)))?;
@@ -355,6 +363,10 @@ impl EnrichmentTemplateService {
         if request.is_active.is_some() {
             updates.push("is_active = ?");
         }
+        // P9-040: Handle node_classifications
+        if request.node_classifications.is_some() {
+            updates.push("node_classifications = ?");
+        }
 
         if updates.is_empty() {
             return Ok(existing);
@@ -422,6 +434,12 @@ impl EnrichmentTemplateService {
         }
         if let Some(is_active) = request.is_active {
             query = query.bind(is_active);
+        }
+        // P9-040: Bind node_classifications
+        if let Some(ref classifications) = request.node_classifications {
+            let json = serde_json::to_value(classifications)
+                .map_err(|e| AppError::BadRequest(format!("Invalid node_classifications: {}", e)))?;
+            query = query.bind(json);
         }
 
         query = query.bind(template_id).bind(project_id);
@@ -544,6 +562,215 @@ impl EnrichmentTemplateService {
             .collect()
     }
 
+    /// P9-040: Get template for a specific entity type and node classification.
+    ///
+    /// This is the core method for Two-Step Enrichment: given a node's type and
+    /// its classification (from Step 1), find the appropriate template for Step 2.
+    ///
+    /// Selection priority:
+    /// 1. Project template with matching node_classification (highest priority first)
+    /// 2. Project template for entity type without classification (fallback)
+    /// 3. Default template with matching node_classification
+    /// 4. Default template for entity type
+    pub async fn get_template_for_classification(
+        &self,
+        project_id: &str,
+        entity_type: EnrichmentEntityType,
+        node_classification: &str,
+    ) -> Result<EnrichmentTemplateResponse, AppError> {
+        let entity_type_str = entity_type.to_string();
+
+        // Step 1: Try to find a project template with matching node_classification
+        // Using JSON_CONTAINS to check if node_classifications array contains the value
+        let rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM enrichment_templates
+            WHERE project_id = ?
+              AND entity_type = ?
+              AND is_active = TRUE
+              AND node_classifications IS NOT NULL
+              AND JSON_CONTAINS(node_classifications, ?)
+            ORDER BY priority DESC, created_at ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(project_id)
+        .bind(&entity_type_str)
+        .bind(serde_json::json!(node_classification))
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch template: {}", e)))?;
+
+        if let Some(row) = rows {
+            return EnrichmentTemplateResponse::try_from(row)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)));
+        }
+
+        // Step 2: Try to find a project template without classification (general fallback)
+        let rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM enrichment_templates
+            WHERE project_id = ?
+              AND entity_type = ?
+              AND is_active = TRUE
+              AND (node_classifications IS NULL OR JSON_LENGTH(node_classifications) = 0)
+            ORDER BY priority DESC, created_at ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(project_id)
+        .bind(&entity_type_str)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch template: {}", e)))?;
+
+        if let Some(row) = rows {
+            return EnrichmentTemplateResponse::try_from(row)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)));
+        }
+
+        // Step 3: Try default template with matching node_classification
+        let default_row = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM default_enrichment_templates
+            WHERE entity_type = ?
+              AND node_classifications IS NOT NULL
+              AND JSON_CONTAINS(node_classifications, ?)
+            ORDER BY display_order ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(&entity_type_str)
+        .bind(serde_json::json!(node_classification))
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch default template: {}", e)))?;
+
+        if let Some(row) = default_row {
+            let default = DefaultEnrichmentTemplateResponse::try_from(row)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))?;
+            return Ok(self.convert_default_to_response(project_id, default));
+        }
+
+        // Step 4: Fall back to default template for entity type
+        let default = self.get_default_template_for_entity(entity_type).await?;
+        Ok(self.convert_default_to_response(project_id, default))
+    }
+
+    /// P9-040: Get all templates that match a specific node classification.
+    ///
+    /// Returns all active templates (project + default) that have the specified
+    /// classification in their node_classifications array.
+    pub async fn get_templates_by_classification(
+        &self,
+        project_id: &str,
+        node_classification: &str,
+    ) -> Result<Vec<EnrichmentTemplateResponse>, AppError> {
+        // Get project templates with matching classification
+        let project_rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM enrichment_templates
+            WHERE project_id = ?
+              AND is_active = TRUE
+              AND node_classifications IS NOT NULL
+              AND JSON_CONTAINS(node_classifications, ?)
+            ORDER BY entity_type, priority DESC
+            "#,
+        )
+        .bind(project_id)
+        .bind(serde_json::json!(node_classification))
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch templates: {}", e)))?;
+
+        let mut templates: Vec<EnrichmentTemplateResponse> = project_rows
+            .into_iter()
+            .map(|row| {
+                EnrichmentTemplateResponse::try_from(row)
+                    .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Get default templates with matching classification
+        let default_rows = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM default_enrichment_templates
+            WHERE node_classifications IS NOT NULL
+              AND JSON_CONTAINS(node_classifications, ?)
+            ORDER BY entity_type, display_order ASC
+            "#,
+        )
+        .bind(serde_json::json!(node_classification))
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch default templates: {}", e)))?;
+
+        for row in default_rows {
+            let default = DefaultEnrichmentTemplateResponse::try_from(row)
+                .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))?;
+            templates.push(self.convert_default_to_response(project_id, default));
+        }
+
+        Ok(templates)
+    }
+
+    /// P9-040: List all unique node classifications used across templates.
+    ///
+    /// Useful for UI dropdowns and rule configuration.
+    pub async fn list_available_classifications(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<String>, AppError> {
+        // This is a bit complex because we need to extract values from JSON arrays
+        // We'll fetch all templates and extract classifications in Rust
+
+        let mut classifications = std::collections::HashSet::new();
+
+        // Get from project templates
+        let project_rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
+            r#"
+            SELECT * FROM enrichment_templates
+            WHERE project_id = ? AND node_classifications IS NOT NULL
+            "#,
+        )
+        .bind(project_id)
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch templates: {}", e)))?;
+
+        for row in project_rows {
+            if let Some(ref json) = row.node_classifications {
+                if let Ok(values) = serde_json::from_value::<Vec<String>>(json.clone()) {
+                    for v in values {
+                        classifications.insert(v);
+                    }
+                }
+            }
+        }
+
+        // Get from default templates
+        let default_rows = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
+            "SELECT * FROM default_enrichment_templates WHERE node_classifications IS NOT NULL",
+        )
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to fetch default templates: {}", e)))?;
+
+        for row in default_rows {
+            if let Some(ref json) = row.node_classifications {
+                if let Ok(values) = serde_json::from_value::<Vec<String>>(json.clone()) {
+                    for v in values {
+                        classifications.insert(v);
+                    }
+                }
+            }
+        }
+
+        let mut result: Vec<String> = classifications.into_iter().collect();
+        result.sort();
+        Ok(result)
+    }
+
     /// Create a project template from a default template.
     pub async fn create_from_default(
         &self,
@@ -576,13 +803,16 @@ impl EnrichmentTemplateService {
             required_fields,
             custom_fields: None,
             validation_rules: None,
-            output_fields: None,
-            edge_rules: None,
+            // Pass through edge rules from default template for BELONGS_TO_FEATURE
+            output_fields: default.output_fields,
+            edge_rules: default.edge_rules,
             is_active: true,
             // P9-031: Default priority and no conditions for templates from defaults
             priority: 50,
             match_condition: None,
             description: Some(default.description),
+            // P9-040: Copy node_classifications from default template
+            node_classifications: default.node_classifications,
         };
 
         self.create_template(project_id, create_request).await
@@ -728,14 +958,17 @@ impl EnrichmentTemplateService {
             required_fields: default.required_fields,
             custom_fields: None,
             validation_rules: None,
-            output_fields: None,
-            edge_rules: None,
+            // Pass through edge rules from default template for BELONGS_TO_FEATURE etc.
+            output_fields: default.output_fields,
+            edge_rules: default.edge_rules,
             is_active: true,
             is_system: true,
             // P9-031: Default system templates have default priority and no conditions
             priority: 50,
             match_condition: None,
             description: Some(default.description),
+            // P9-040: Copy node_classifications from default template
+            node_classifications: default.node_classifications,
             created_at: chrono::Utc::now().to_rfc3339(),
             updated_at: chrono::Utc::now().to_rfc3339(),
         }

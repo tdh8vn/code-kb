@@ -23,6 +23,7 @@ import {
   Sparkles,
   FileSearch,
   Target,
+  Tag,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -305,17 +306,51 @@ export function ProjectDetailPage() {
             </div>
           </WorkflowSection>
 
-          {/* Step 3: Enrichment */}
+          {/* Step 3: Enrichment (Two-Step Flow) */}
           <WorkflowSection
             step={3}
             title="Enrichment"
-            description="Enrich code entities with LLM-generated metadata"
+            description="Two-Step LLM Enrichment: Classification → Deep Enrichment"
             isComplete={project.status === 'enriched'}
             isActive={['indexed', 'configured', 'enriching'].includes(project.status)}
             isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
           >
+            {/* Two-Step Flow Info */}
+            <div className="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+              <div className="flex items-center gap-2 mb-2">
+                <Layers className="h-4 w-4 text-purple-600" />
+                <span className="text-sm font-medium text-purple-900">Two-Step Enrichment Flow</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-purple-700">
+                <span className="px-2 py-0.5 bg-purple-100 rounded">Step 1: Classification</span>
+                <span className="text-purple-400">→</span>
+                <span className="px-2 py-0.5 bg-purple-100 rounded">Step 2: Deep Enrichment</span>
+              </div>
+            </div>
+
+            {/* Step 1: Classification Settings */}
             <div className="mb-3">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Settings</h4>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                Step 1: Classification
+              </h4>
+              <div className="grid grid-cols-1 gap-3">
+                <ActionCard
+                  icon={Tag}
+                  label="Classification Templates"
+                  description="Define node type classifications (Entity, Service, Controller, etc.)"
+                  onClick={() => navigate(`/projects/${id}/classification-templates`)}
+                  isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
+                  color="purple"
+                  fullWidth
+                />
+              </div>
+            </div>
+
+            {/* Step 2: Deep Enrichment Settings */}
+            <div className="mb-3">
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                Step 2: Deep Enrichment
+              </h4>
               <div className="grid grid-cols-2 gap-3">
                 <ActionCard
                   icon={FileEdit}
@@ -328,13 +363,15 @@ export function ProjectDetailPage() {
                 <ActionCard
                   icon={FileEdit}
                   label="Enrichment Rules"
-                  description="Configure matching rules"
+                  description="Map classifications to templates"
                   onClick={() => navigate(`/projects/${id}/enrichment-rules`)}
                   isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
                   color="purple"
                 />
               </div>
             </div>
+
+            {/* Actions */}
             <div className="grid grid-cols-3 gap-3">
               <ActionCard
                 icon={Target}
@@ -348,7 +385,7 @@ export function ProjectDetailPage() {
               <ActionCard
                 icon={project.status === 'enriching' ? Sparkles : Play}
                 label={project.status === 'enriching' ? 'Enriching...' : project.status === 'enriched' ? 'Re-enrich' : 'Start Enrichment'}
-                description={project.status === 'enriching' ? 'LLM enrichment in progress...' : project.status === 'enriched' ? 'Run enrichment again' : 'Add metadata to entities'}
+                description={project.status === 'enriching' ? 'LLM enrichment in progress...' : project.status === 'enriched' ? 'Run enrichment again' : 'Run two-step enrichment'}
                 onClick={() => navigate(`/projects/${id}/workflow`)}
                 isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
                 isComplete={project.status === 'enriched'}

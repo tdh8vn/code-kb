@@ -45,6 +45,9 @@ public class UserService {
 }
 "#.to_string(),
         context: Some("Service class for user management operations".to_string()),
+        annotations: vec!["@Service".to_string()],
+        extends: None,
+        implements: vec![],
     }
 }
 
@@ -61,6 +64,9 @@ public User findById(Long id) {
 }
 "#.to_string(),
         context: Some("Find user by ID".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     }
 }
 
@@ -73,6 +79,9 @@ fn create_sample_module_input() -> CustomEnrichmentInput {
         language: "java".to_string(),
         source_code: String::new(),
         context: Some("Service layer package".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     }
 }
 
@@ -118,6 +127,9 @@ fn test_custom_enrichment_input_without_context() {
         language: "java".to_string(),
         source_code: "class Test {}".to_string(),
         context: None,
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert!(input.context.is_none());
@@ -132,6 +144,9 @@ fn test_custom_enrichment_result_success() {
     let result = CustomEnrichmentResult {
         qualified_name: "com.example.UserService".to_string(),
         entity_type: "Class".to_string(),
+        node_classification: Some("Service".to_string()),
+        classification_confidence: Some(0.95),
+        classification_method: Some("rule".to_string()),
         template_id: "template_123".to_string(),
         template_version: "1.0.0".to_string(),
         enrichment_data: json!({
@@ -157,6 +172,9 @@ fn test_custom_enrichment_result_with_validation_errors() {
     let result = CustomEnrichmentResult {
         qualified_name: "com.example.UserService".to_string(),
         entity_type: "Class".to_string(),
+        node_classification: None,
+        classification_confidence: None,
+        classification_method: None,
         template_id: "template_123".to_string(),
         template_version: "1.0.0".to_string(),
         enrichment_data: json!({
@@ -181,6 +199,9 @@ fn test_custom_enrichment_result_serialization() {
     let result = CustomEnrichmentResult {
         qualified_name: "test.Class".to_string(),
         entity_type: "Class".to_string(),
+        node_classification: Some("Service".to_string()),
+        classification_confidence: Some(0.9),
+        classification_method: Some("llm".to_string()),
         template_id: "template_1".to_string(),
         template_version: "1.0.0".to_string(),
         enrichment_data: json!({
@@ -216,6 +237,9 @@ fn test_batch_enrichment_result_all_success() {
             CustomEnrichmentResult {
                 qualified_name: "class1".to_string(),
                 entity_type: "Class".to_string(),
+                node_classification: Some("Service".to_string()),
+                classification_confidence: Some(0.9),
+                classification_method: Some("rule".to_string()),
                 template_id: "t1".to_string(),
                 template_version: "1.0".to_string(),
                 enrichment_data: json!({}),
@@ -228,6 +252,9 @@ fn test_batch_enrichment_result_all_success() {
             CustomEnrichmentResult {
                 qualified_name: "class2".to_string(),
                 entity_type: "Class".to_string(),
+                node_classification: Some("Entity".to_string()),
+                classification_confidence: Some(0.85),
+                classification_method: Some("llm".to_string()),
                 template_id: "t1".to_string(),
                 template_version: "1.0".to_string(),
                 enrichment_data: json!({}),
@@ -255,6 +282,9 @@ fn test_batch_enrichment_result_partial_failure() {
             CustomEnrichmentResult {
                 qualified_name: "class1".to_string(),
                 entity_type: "Class".to_string(),
+                node_classification: Some("Service".to_string()),
+                classification_confidence: Some(0.9),
+                classification_method: Some("rule".to_string()),
                 template_id: "t1".to_string(),
                 template_version: "1.0".to_string(),
                 enrichment_data: json!({}),
@@ -267,6 +297,9 @@ fn test_batch_enrichment_result_partial_failure() {
             CustomEnrichmentResult {
                 qualified_name: "class2".to_string(),
                 entity_type: "Class".to_string(),
+                node_classification: None,
+                classification_confidence: None,
+                classification_method: None,
                 template_id: "t1".to_string(),
                 template_version: "1.0".to_string(),
                 enrichment_data: Value::Null,
@@ -409,6 +442,9 @@ fn test_input_with_empty_source_code() {
         language: "java".to_string(),
         source_code: String::new(),
         context: None,
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert!(input.source_code.is_empty());
@@ -424,6 +460,9 @@ fn test_input_with_unicode() {
         language: "java".to_string(),
         source_code: "// コメント\nclass 日本語クラス {}".to_string(),
         context: Some("日本語のコンテキスト".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert!(input.qualified_name.contains("日本語"));
@@ -440,6 +479,9 @@ fn test_input_with_special_characters() {
         language: "java".to_string(),
         source_code: "class Special$Class { String s = \"test\\nvalue\"; }".to_string(),
         context: None,
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert!(input.qualified_name.contains("$"));
@@ -469,6 +511,9 @@ class MyClass:
         return data.upper()
 "#.to_string(),
         context: Some("Python class for testing".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.language, "python");
@@ -490,6 +535,9 @@ async createUser(req: Request, res: Response): Promise<void> {
 }
 "#.to_string(),
         context: Some("Creates a new user".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.language, "typescript");
@@ -516,6 +564,9 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 }
 "#.to_string(),
         context: None,
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.language, "go");
@@ -538,6 +589,9 @@ pub async fn create_user(&self, request: CreateUserRequest) -> Result<User, AppE
 }
 "#.to_string(),
         context: Some("Creates a new user in the system".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.language, "rust");

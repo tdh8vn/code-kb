@@ -92,6 +92,8 @@ pub struct EnrichmentRuleRow {
     pub rule_type: String,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
+    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
+    pub node_classification: Option<String>,
     pub action_type: String,
     pub template_id: Option<String>,
     pub priority: i32,
@@ -114,6 +116,8 @@ pub struct EnrichmentRuleResponse {
     pub rule_type: RuleType,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
+    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
+    pub node_classification: Option<String>,
     pub action_type: ActionType,
     pub template_id: Option<String>,
     pub template_name: Option<String>,  // Populated from join
@@ -138,6 +142,7 @@ impl TryFrom<EnrichmentRuleRow> for EnrichmentRuleResponse {
             rule_type,
             path_pattern: row.path_pattern,
             node_type: row.node_type,
+            node_classification: row.node_classification, // P9-040
             action_type,
             template_id: row.template_id,
             template_name: None,  // Set by service when joining
@@ -157,6 +162,8 @@ pub struct EnrichmentRuleInfo {
     pub rule_type: RuleType,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
+    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
+    pub node_classification: Option<String>,
     pub action_type: ActionType,
     pub priority: i32,
     pub is_active: bool,
@@ -175,6 +182,7 @@ impl TryFrom<EnrichmentRuleRow> for EnrichmentRuleInfo {
             rule_type,
             path_pattern: row.path_pattern,
             node_type: row.node_type,
+            node_classification: row.node_classification, // P9-040
             action_type,
             priority: row.priority,
             is_active: row.is_active,
@@ -200,6 +208,8 @@ pub struct CreateEnrichmentRuleRequest {
     pub path_pattern: Option<String>,
     /// Node type to match (e.g., "Function", "Class", "Method")
     pub node_type: Option<String>,
+    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
+    pub node_classification: Option<String>,
     /// Action to take when matched
     #[serde(default = "default_use_template")]
     pub action_type: ActionType,
@@ -233,6 +243,8 @@ pub struct UpdateEnrichmentRuleRequest {
     pub rule_type: Option<RuleType>,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
+    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
+    pub node_classification: Option<String>,
     pub action_type: Option<ActionType>,
     pub template_id: Option<String>,
     pub priority: Option<i32>,
@@ -275,6 +287,8 @@ pub struct ListRulesQuery {
     pub is_active: Option<bool>,
     /// Filter by node type
     pub node_type: Option<String>,
+    /// P9-040: Filter by node classification
+    pub node_classification: Option<String>,
 }
 
 // ============================================================================
@@ -363,6 +377,8 @@ pub struct SuggestedRule {
     pub path_pattern: Option<String>,
     /// Suggested node type filter
     pub node_type: Option<String>,
+    /// P9-040: Suggested node classification filter
+    pub node_classification: Option<String>,
     /// Suggested action
     pub action_type: ActionType,
     /// Reasoning for the suggestion

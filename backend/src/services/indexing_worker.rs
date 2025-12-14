@@ -590,7 +590,11 @@ impl IndexingWorker {
         let (Some(ref dnt_service), Some(ref llm_provider)) =
             (&self.dynamic_node_type_service, &self.llm_provider)
         else {
-            log::info!("Dynamic node processing skipped - services not configured");
+            log::warn!("Dynamic node processing skipped - services not configured");
+            log::warn!("  - dynamic_node_type_service: {}",
+                if self.dynamic_node_type_service.is_some() { "Some" } else { "None" });
+            log::warn!("  - llm_provider: {}",
+                if self.llm_provider.is_some() { "Some" } else { "None" });
             self.pubsub_service.publish_dynamic_node_progress(
                 project_id, job_id, 0, 0, None,
             ).await?;
@@ -605,7 +609,9 @@ impl IndexingWorker {
         let rules = dnt_service.list(project_id, query).await?;
 
         if rules.is_empty() {
-            log::info!("No active dynamic node type rules for project {}", project_id);
+            log::warn!("No active dynamic node type rules for project {}", project_id);
+            log::warn!("  - Query used: is_active = true");
+            log::warn!("  - Check if Dynamic Node Types have been created and activated in the UI");
             self.pubsub_service.publish_dynamic_node_progress(
                 project_id, job_id, 0, 0, None,
             ).await?;
@@ -613,6 +619,9 @@ impl IndexingWorker {
         }
 
         log::info!("Found {} active dynamic node type rules for job {}", rules.len(), job_id);
+        for (i, rule) in rules.iter().enumerate() {
+            log::info!("  Rule {}: {} (file_patterns: {:?})", i + 1, rule.rule_name, rule.file_patterns);
+        }
 
         // Create DynamicNodeProcessor
         let processor = DynamicNodeProcessor::new(
@@ -632,15 +641,31 @@ impl IndexingWorker {
         ).await?;
 
         // Process all matching files with the rules (no callback - we'll track via results)
+        log::info!("Starting dynamic node processing for {} rules", rules.len());
         match processor.process_project(project_id, &rules, None).await {
             Ok(results) => {
                 let nodes_created = results.len();
                 let edges_created: usize = results.iter().map(|r| r.edges_created.len()).sum();
 
-                log::info!(
-                    "Dynamic node processing completed for job {}: {} nodes, {} edges created",
-                    job_id, nodes_created, edges_created
-                );
+                if nodes_created > 0 {
+                    log::info!(
+                        "Dynamic node processing completed for job {}: {} nodes, {} edges created",
+                        job_id, nodes_created, edges_created
+                    );
+                    // Log details of created nodes
+                    for result in &results {
+                        log::debug!("  Created node: {} ({})", result.qualified_name, result.node_type);
+                        if !result.edges_created.is_empty() {
+                            log::debug!("    Edges: {:?}", result.edges_created);
+                        }
+                    }
+                } else {
+                    log::warn!(
+                        "Dynamic node processing completed for job {} but no nodes were created",
+                        job_id
+                    );
+                    log::warn!("  This might indicate that no files matched the patterns in the rules");
+                }
 
                 // Final progress update
                 self.pubsub_service.publish_dynamic_node_progress(
@@ -804,6 +829,7 @@ impl IndexingWorker {
                         language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
                         source_code: row.get(4).cloned().unwrap_or_default(),
                         context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                        ..Default::default()
                     });
                 }
             }
@@ -830,6 +856,7 @@ impl IndexingWorker {
                         language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
                         source_code: row.get(4).cloned().unwrap_or_default(),
                         context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                        ..Default::default()
                     });
                 }
             }
@@ -856,6 +883,7 @@ impl IndexingWorker {
                         language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
                         source_code: row.get(4).cloned().unwrap_or_default(),
                         context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                        ..Default::default()
                     });
                 }
             }

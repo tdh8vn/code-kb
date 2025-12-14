@@ -51,10 +51,11 @@ pub struct MatchCondition {
 // ============================================================================
 
 /// Entity type for enrichment templates
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, Default)]
 #[sqlx(type_name = "ENUM", rename_all = "PascalCase")]
 #[serde(rename_all = "PascalCase")]
 pub enum EnrichmentEntityType {
+    #[default]
     Class,
     Method,
     Module,
@@ -188,6 +189,8 @@ pub struct EnrichmentTemplateRow {
     pub match_condition: Option<serde_json::Value>,
     /// P9-031: Human-readable description
     pub description: Option<String>,
+    /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<serde_json::Value>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -206,6 +209,8 @@ pub struct DefaultEnrichmentTemplateRow {
     pub output_fields: Option<serde_json::Value>,
     /// Edge creation rules for BELONGS_TO_FEATURE etc.
     pub edge_rules: Option<serde_json::Value>,
+    /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<serde_json::Value>,
     pub display_order: i32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
@@ -240,6 +245,8 @@ pub struct EnrichmentTemplateResponse {
     pub match_condition: Option<MatchCondition>,
     /// P9-031: Human-readable description
     pub description: Option<String>,
+    /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<Vec<String>>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -274,6 +281,12 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             .as_ref()
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
+        // P9-040: Parse node_classifications
+        let node_classifications: Option<Vec<String>> = row
+            .node_classifications
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
 
         Ok(EnrichmentTemplateResponse {
             id: row.id,
@@ -293,6 +306,7 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             priority: row.priority,
             match_condition,
             description: row.description,
+            node_classifications,
             created_at: row.created_at.to_rfc3339(),
             updated_at: row.updated_at.to_rfc3339(),
         })
@@ -313,6 +327,8 @@ pub struct DefaultEnrichmentTemplateResponse {
     pub output_fields: Option<Vec<OutputFieldDef>>,
     /// Edge creation rules for BELONGS_TO_FEATURE etc.
     pub edge_rules: Option<Vec<EdgeRule>>,
+    /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<Vec<String>>,
     pub display_order: i32,
 }
 
@@ -331,6 +347,12 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
             .as_ref()
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
+        // P9-040: Parse node_classifications
+        let node_classifications: Option<Vec<String>> = row
+            .node_classifications
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
 
         Ok(DefaultEnrichmentTemplateResponse {
             id: row.id,
@@ -342,6 +364,7 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
             required_fields,
             output_fields,
             edge_rules,
+            node_classifications,
             display_order: row.display_order,
         })
     }
@@ -363,6 +386,8 @@ pub struct EnrichmentTemplateInfo {
     pub has_conditions: bool,
     /// P9-031: Human-readable description
     pub description: Option<String>,
+    /// P9-040: Node classifications this template applies to
+    pub node_classifications: Option<Vec<String>>,
     pub created_at: String,
 }
 
@@ -374,6 +399,12 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
         let custom_fields: Option<Vec<FieldDefinition>> = row
             .custom_fields
             .map(|v| serde_json::from_value(v))
+            .transpose()?;
+        // P9-040: Parse node_classifications
+        let node_classifications: Option<Vec<String>> = row
+            .node_classifications
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
 
         let field_count = required_fields.len() + custom_fields.map(|f| f.len()).unwrap_or(0);
@@ -390,6 +421,7 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
             priority: row.priority,
             has_conditions,
             description: row.description,
+            node_classifications,
             created_at: row.created_at.to_rfc3339(),
         })
     }
@@ -433,6 +465,8 @@ pub struct CreateEnrichmentTemplateRequest {
     pub match_condition: Option<MatchCondition>,
     /// P9-031: Human-readable description
     pub description: Option<String>,
+    /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<Vec<String>>,
 }
 
 fn default_priority() -> i32 {
@@ -476,6 +510,8 @@ pub struct UpdateEnrichmentTemplateRequest {
     pub description: Option<String>,
     /// P9-031: Set is_active status
     pub is_active: Option<bool>,
+    /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<Vec<String>>,
 }
 
 /// Request to create from default template

@@ -23,6 +23,7 @@ const PostIndexConfigPage = lazy(() => import('./pages/project/PostIndexConfigPa
 const EnrichmentRulesPage = lazy(() => import('./pages/project/enrichment-rules/EnrichmentRulesPage').then(m => ({ default: m.EnrichmentRulesPage })))
 const DynamicNodeTypesPage = lazy(() => import('./pages/project/dynamic-node-types/DynamicNodeTypesPage').then(m => ({ default: m.DynamicNodeTypesPage })))
 const ProcessingWorkflowPage = lazy(() => import('./pages/project/ProcessingWorkflowPage').then(m => ({ default: m.ProcessingWorkflowPage })))
+const ClassificationTemplatesPage = lazy(() => import('./pages/project/classification-templates/ClassificationTemplatesPage').then(m => ({ default: m.ClassificationTemplatesPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -200,6 +201,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <ProcessingWorkflowPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/classification-templates"
+                element={
+                  <ProtectedRoute>
+                    <ClassificationTemplatesPage />
                   </ProtectedRoute>
                 }
               />

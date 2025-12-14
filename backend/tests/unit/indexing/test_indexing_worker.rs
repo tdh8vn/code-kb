@@ -123,6 +123,9 @@ fn test_build_class_enrichment_input() {
         language: "java".to_string(),
         source_code: "public class UserService {}".to_string(),
         context: Some("Service layer class".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.entity_type, EnrichmentEntityType::Class);
@@ -140,6 +143,9 @@ fn test_build_method_enrichment_input() {
         language: "java".to_string(),
         source_code: "public User findById(Long id) { return repo.findById(id); }".to_string(),
         context: None,
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.entity_type, EnrichmentEntityType::Method);
@@ -157,6 +163,9 @@ fn test_build_module_enrichment_input() {
         language: "java".to_string(),
         source_code: String::new(),
         context: Some("Service package".to_string()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.entity_type, EnrichmentEntityType::Module);
@@ -183,6 +192,9 @@ fn test_enrichment_input_from_query_row() {
         language: row[3].clone(),
         source_code: row[4].clone(),
         context: Some(row[5].clone()).filter(|s| !s.is_empty()),
+        annotations: vec![],
+        extends: None,
+        implements: vec![],
     };
 
     assert_eq!(input.qualified_name, "com.example.Test");
@@ -343,6 +355,9 @@ fn test_collect_entities_by_type() {
             language: "java".to_string(),
             source_code: "".to_string(),
             context: None,
+            annotations: vec![],
+            extends: None,
+            implements: vec![],
         },
         CustomEnrichmentInput {
             qualified_name: "Method1".to_string(),
@@ -352,6 +367,9 @@ fn test_collect_entities_by_type() {
             language: "java".to_string(),
             source_code: "".to_string(),
             context: None,
+            annotations: vec![],
+            extends: None,
+            implements: vec![],
         },
         CustomEnrichmentInput {
             qualified_name: "Class2".to_string(),
@@ -361,6 +379,9 @@ fn test_collect_entities_by_type() {
             language: "java".to_string(),
             source_code: "".to_string(),
             context: None,
+            annotations: vec![],
+            extends: None,
+            implements: vec![],
         },
     ];
 

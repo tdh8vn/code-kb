@@ -453,6 +453,7 @@ pub async fn suggest_rules(
                 rule_type: RuleType::Path,
                 path_pattern: Some(pattern.to_string()),
                 node_type: None,
+                node_classification: None, // P9-040
                 action_type: ActionType::Skip,
                 reasoning: format!("Found {} files matching test pattern", matches.len()),
                 estimated_matches: matches.len(),
@@ -478,6 +479,7 @@ pub async fn suggest_rules(
                 rule_type: RuleType::Path,
                 path_pattern: Some(pattern.to_string()),
                 node_type: None,
+                node_classification: None, // P9-040
                 action_type: ActionType::Skip,
                 reasoning: format!("Found {} third-party/generated files", matches.len()),
                 estimated_matches: matches.len(),
@@ -501,6 +503,7 @@ pub async fn suggest_rules(
             rule_type: RuleType::Combined,
             path_pattern: Some(service_pattern.to_string()),
             node_type: Some("Class".to_string()),
+            node_classification: Some("Service".to_string()), // P9-040
             action_type: ActionType::UseTemplate,
             reasoning: format!("Found {} service files - consider detailed enrichment", service_matches.len()),
             estimated_matches: service_matches.len(),
@@ -524,6 +527,7 @@ pub async fn suggest_rules(
                 rule_type: RuleType::Combined,
                 path_pattern: Some(pattern.to_string()),
                 node_type: Some("Class".to_string()),
+                node_classification: Some("Controller".to_string()), // P9-040
                 action_type: ActionType::UseTemplate,
                 reasoning: format!("Found {} API/controller files", matches.len()),
                 estimated_matches: matches.len(),

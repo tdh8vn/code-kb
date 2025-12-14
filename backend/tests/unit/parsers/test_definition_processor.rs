@@ -1618,12 +1618,14 @@ class Dog extends Animal {
 }
 
 // ============================================================================
-// USES_TYPE Relationship Tests - Parameter and Return Type Dependencies
+// USES_TYPE Relationship Tests - Parameter Type Dependencies
+// Note: Return types now use RETURNS_TYPE, not USES_TYPE (see RETURNS_TYPE tests)
 // ============================================================================
 
 #[test]
 fn test_java_method_uses_type_for_parameters() {
     // Test that USES_TYPE relationships are created for non-primitive parameter types
+    // Note: Return types now use RETURNS_TYPE instead of USES_TYPE
     let repo_path = PathBuf::from("/home/user/repo");
     let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
 
@@ -1648,7 +1650,7 @@ public class ProductService {
         .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
         .unwrap();
 
-    // Flush type relationships to create USES_TYPE relationships
+    // Flush type relationships to create USES_TYPE and RETURNS_TYPE relationships
     processor.flush_type_relationships();
 
     let rels = ingestor.get_relationships();
@@ -1661,25 +1663,38 @@ public class ProductService {
         }
     }
 
-    // Find USES_TYPE relationships
+    eprintln!("\n=== RETURNS_TYPE Relationships ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "RETURNS_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    // Find USES_TYPE relationships (for parameters only)
     let uses_type_rels: Vec<_> = rels.iter()
         .filter(|r| r.1 == "USES_TYPE")
         .collect();
 
-    // Should have USES_TYPE relationships for: Product, Order, Customer
+    // Find RETURNS_TYPE relationships (for return types)
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Should have USES_TYPE relationships for parameter types: Product x2, Customer
+    // (NOT Order - that's now RETURNS_TYPE)
     assert!(
         uses_type_rels.len() >= 3,
-        "Expected at least 3 USES_TYPE relationships (Product x2, Customer, Order). Got: {:?}",
+        "Expected at least 3 USES_TYPE relationships (Product x2, Customer). Got: {:?}",
         uses_type_rels
     );
 
-    // Verify specific type relationships
+    // Verify specific parameter type relationships
     let product_uses: Vec<_> = uses_type_rels.iter()
         .filter(|r| r.2 == "Product")
         .collect();
     assert!(
         product_uses.len() >= 1,
-        "Should have USES_TYPE for Product. Got: {:?}",
+        "Should have USES_TYPE for Product (parameter). Got: {:?}",
         uses_type_rels
     );
 
@@ -1688,17 +1703,28 @@ public class ProductService {
         .collect();
     assert!(
         customer_uses.len() >= 1,
-        "Should have USES_TYPE for Customer. Got: {:?}",
+        "Should have USES_TYPE for Customer (parameter). Got: {:?}",
         uses_type_rels
     );
 
-    let order_uses: Vec<_> = uses_type_rels.iter()
+    // Order is now RETURNS_TYPE (not USES_TYPE)
+    let order_returns: Vec<_> = returns_type_rels.iter()
         .filter(|r| r.2 == "Order")
         .collect();
     assert!(
-        order_uses.len() >= 1,
-        "Should have USES_TYPE for Order (return type). Got: {:?}",
-        uses_type_rels
+        order_returns.len() >= 1,
+        "Should have RETURNS_TYPE for Order (return type). Got RETURNS_TYPE: {:?}",
+        returns_type_rels
+    );
+
+    // Verify Order does NOT have USES_TYPE
+    let order_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Order")
+        .collect();
+    assert_eq!(
+        order_uses.len(), 0,
+        "Order should NOT have USES_TYPE (it's a return type). Got: {:?}",
+        order_uses
     );
 }
 
@@ -1749,26 +1775,27 @@ public class Calculator {
 }
 
 #[test]
-fn test_java_generic_type_uses_type() {
-    // Test that USES_TYPE extracts types from generics like List<Product>
+fn test_java_generic_parameter_uses_type() {
+    // Test that USES_TYPE extracts types from generic PARAMETERS like List<Product>
+    // Note: Return types now use RETURNS_TYPE (see test_java_method_returns_type_generic)
     let repo_path = PathBuf::from("/home/user/repo");
     let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
 
     let source = r#"
-package com.example.dao;
+package com.example.service;
 
-public class ProductDao {
-    public List<Product> getProducts() {
-        return null;
+public class BatchService {
+    public void processProducts(List<Product> products) {
+        // Process products
     }
 
-    public Map<String, Order> getOrdersByCode() {
-        return null;
+    public void updateOrders(Map<String, Order> orderMap) {
+        // Update orders
     }
 }
 "#;
 
-    let file_path = repo_path.join("src/main/java/com/example/dao/ProductDao.java");
+    let file_path = repo_path.join("src/main/java/com/example/service/BatchService.java");
     let tree = parse_source(source, Language::Java);
 
     processor
@@ -1781,7 +1808,7 @@ public class ProductDao {
     let rels = ingestor.get_relationships();
 
     // Debug output
-    eprintln!("\n=== USES_TYPE for Generics ===");
+    eprintln!("\n=== USES_TYPE for Generic Parameters ===");
     for (from, rel_type, to) in &rels {
         if rel_type == "USES_TYPE" {
             eprintln!("  {} -[{}]-> {}", from, rel_type, to);
@@ -1792,23 +1819,23 @@ public class ProductDao {
         .filter(|r| r.1 == "USES_TYPE")
         .collect();
 
-    // Should extract Product from List<Product>
+    // Should extract Product from List<Product> parameter
     let product_uses: Vec<_> = uses_type_rels.iter()
         .filter(|r| r.2 == "Product")
         .collect();
     assert!(
         product_uses.len() >= 1,
-        "Should extract Product from List<Product>. Got: {:?}",
+        "Should extract Product from List<Product> parameter. Got: {:?}",
         uses_type_rels
     );
 
-    // Should extract Order from Map<String, Order>
+    // Should extract Order from Map<String, Order> parameter
     let order_uses: Vec<_> = uses_type_rels.iter()
         .filter(|r| r.2 == "Order")
         .collect();
     assert!(
         order_uses.len() >= 1,
-        "Should extract Order from Map<String, Order>. Got: {:?}",
+        "Should extract Order from Map<String, Order> parameter. Got: {:?}",
         uses_type_rels
     );
 }
@@ -1903,6 +1930,449 @@ public class ProductDao {
         string_deps.len(), 0,
         "Should NOT have DEPENDS_ON for String (treated as primitive). Got: {:?}",
         depends_on_rels
+    );
+}
+
+// ============================================================================
+// RETURNS_TYPE Relationship Tests - Return Type Dependencies
+// ============================================================================
+
+#[test]
+fn test_java_method_returns_type_for_class_return() {
+    // Test that RETURNS_TYPE relationships are created for non-primitive return types
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+public class OrderService {
+    public Order createOrder(String name) {
+        return new Order();
+    }
+
+    public Product getProduct(int id) {
+        return null;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/OrderService.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Flush type relationships to create RETURNS_TYPE relationships
+    processor.flush_type_relationships();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== RETURNS_TYPE Relationships ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "RETURNS_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    // Find RETURNS_TYPE relationships
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Should have RETURNS_TYPE for Order and Product
+    assert!(
+        returns_type_rels.len() >= 2,
+        "Expected at least 2 RETURNS_TYPE relationships (Order, Product). Got: {:?}",
+        returns_type_rels
+    );
+
+    // Verify RETURNS_TYPE for Order
+    let order_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Order")
+        .collect();
+    assert!(
+        order_returns.len() >= 1,
+        "Should have RETURNS_TYPE for Order. Got: {:?}",
+        returns_type_rels
+    );
+
+    // Verify RETURNS_TYPE for Product
+    let product_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Product")
+        .collect();
+    assert!(
+        product_returns.len() >= 1,
+        "Should have RETURNS_TYPE for Product. Got: {:?}",
+        returns_type_rels
+    );
+
+    // Verify that RETURNS_TYPE comes from methods
+    for rel in &returns_type_rels {
+        assert!(
+            rel.0.contains("createOrder") || rel.0.contains("getProduct"),
+            "RETURNS_TYPE should come from method. Got from: {}",
+            rel.0
+        );
+    }
+}
+
+#[test]
+fn test_java_method_no_returns_type_for_primitives() {
+    // Test that RETURNS_TYPE is NOT created for primitive/void return types
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.utils;
+
+public class Calculator {
+    public int add(int a, int b) {
+        return a + b;
+    }
+
+    public void process() {
+        // void method
+    }
+
+    public String getName() {
+        return "Calculator";
+    }
+
+    public boolean isValid() {
+        return true;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/utils/Calculator.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Flush type relationships
+    processor.flush_type_relationships();
+
+    let rels = ingestor.get_relationships();
+
+    // Find RETURNS_TYPE relationships
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Should have NO RETURNS_TYPE for primitives (int, void, String, boolean)
+    assert_eq!(
+        returns_type_rels.len(), 0,
+        "Should NOT have RETURNS_TYPE for primitive types (int, void, String, boolean). Got: {:?}",
+        returns_type_rels
+    );
+}
+
+#[test]
+fn test_java_method_returns_type_generic() {
+    // Test that RETURNS_TYPE extracts types from generics like List<Product>
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.dao;
+
+public class ProductDao {
+    public List<Product> getAllProducts() {
+        return null;
+    }
+
+    public Map<String, Order> getOrderMap() {
+        return null;
+    }
+
+    public Optional<Customer> findCustomer(int id) {
+        return null;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/dao/ProductDao.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Flush type relationships to create RETURNS_TYPE relationships
+    processor.flush_type_relationships();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== RETURNS_TYPE for Generics ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "RETURNS_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Should extract Product from List<Product>
+    let product_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Product")
+        .collect();
+    assert!(
+        product_returns.len() >= 1,
+        "Should extract Product from List<Product>. Got: {:?}",
+        returns_type_rels
+    );
+
+    // Should extract Order from Map<String, Order>
+    let order_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Order")
+        .collect();
+    assert!(
+        order_returns.len() >= 1,
+        "Should extract Order from Map<String, Order>. Got: {:?}",
+        returns_type_rels
+    );
+
+    // Should extract Customer from Optional<Customer>
+    let customer_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Customer")
+        .collect();
+    assert!(
+        customer_returns.len() >= 1,
+        "Should extract Customer from Optional<Customer>. Got: {:?}",
+        returns_type_rels
+    );
+}
+
+#[test]
+fn test_java_method_uses_type_vs_returns_type() {
+    // Test that parameter types use USES_TYPE and return types use RETURNS_TYPE
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example.service;
+
+public class TransactionService {
+    public Receipt processPayment(Customer customer, Payment payment) {
+        return new Receipt();
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/main/java/com/example/service/TransactionService.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    // Flush type relationships
+    processor.flush_type_relationships();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== Type Relationships ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "USES_TYPE" || rel_type == "RETURNS_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    // Find USES_TYPE relationships (for parameters)
+    let uses_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "USES_TYPE")
+        .collect();
+
+    // Find RETURNS_TYPE relationships (for return type)
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Customer and Payment should have USES_TYPE (they are parameters)
+    let customer_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Customer")
+        .collect();
+    assert!(
+        customer_uses.len() >= 1,
+        "Customer should have USES_TYPE (parameter). Got USES_TYPE: {:?}",
+        uses_type_rels
+    );
+
+    let payment_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Payment")
+        .collect();
+    assert!(
+        payment_uses.len() >= 1,
+        "Payment should have USES_TYPE (parameter). Got USES_TYPE: {:?}",
+        uses_type_rels
+    );
+
+    // Receipt should have RETURNS_TYPE (it's the return type)
+    let receipt_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Receipt")
+        .collect();
+    assert!(
+        receipt_returns.len() >= 1,
+        "Receipt should have RETURNS_TYPE (return type). Got RETURNS_TYPE: {:?}",
+        returns_type_rels
+    );
+
+    // Receipt should NOT have USES_TYPE
+    let receipt_uses: Vec<_> = uses_type_rels.iter()
+        .filter(|r| r.2 == "Receipt")
+        .collect();
+    assert_eq!(
+        receipt_uses.len(), 0,
+        "Receipt should NOT have USES_TYPE (it's return type, not parameter). Got: {:?}",
+        receipt_uses
+    );
+
+    // Customer should NOT have RETURNS_TYPE
+    let customer_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2 == "Customer")
+        .collect();
+    assert_eq!(
+        customer_returns.len(), 0,
+        "Customer should NOT have RETURNS_TYPE (it's parameter, not return type). Got: {:?}",
+        customer_returns
+    );
+}
+
+#[test]
+fn test_python_function_returns_type() {
+    // Test RETURNS_TYPE for Python functions with type hints
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+class Order:
+    pass
+
+class Customer:
+    pass
+
+def get_order(id: int) -> Order:
+    return Order()
+
+def find_customer(name: str) -> Customer:
+    return Customer()
+"#;
+
+    let file_path = repo_path.join("services.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    // Flush type relationships
+    processor.flush_type_relationships();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== Python RETURNS_TYPE ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "RETURNS_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Should have RETURNS_TYPE for Order (may be resolved to FQN)
+    let order_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2.contains("Order"))
+        .collect();
+    assert!(
+        order_returns.len() >= 1,
+        "Python function should have RETURNS_TYPE for Order. Got: {:?}",
+        returns_type_rels
+    );
+
+    // Should have RETURNS_TYPE for Customer (may be resolved to FQN)
+    let customer_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2.contains("Customer"))
+        .collect();
+    assert!(
+        customer_returns.len() >= 1,
+        "Python function should have RETURNS_TYPE for Customer. Got: {:?}",
+        returns_type_rels
+    );
+}
+
+#[test]
+fn test_typescript_function_returns_type() {
+    // Test RETURNS_TYPE for TypeScript functions
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+interface Product {}
+interface Order {}
+
+function createProduct(name: string): Product {
+    return {};
+}
+
+async function fetchOrder(id: number): Promise<Order> {
+    return {};
+}
+"#;
+
+    let file_path = repo_path.join("services.ts");
+    let tree = parse_source(source, Language::TypeScript);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::TypeScript)
+        .unwrap();
+
+    // Flush type relationships
+    processor.flush_type_relationships();
+
+    let rels = ingestor.get_relationships();
+
+    // Debug output
+    eprintln!("\n=== TypeScript RETURNS_TYPE ===");
+    for (from, rel_type, to) in &rels {
+        if rel_type == "RETURNS_TYPE" {
+            eprintln!("  {} -[{}]-> {}", from, rel_type, to);
+        }
+    }
+
+    let returns_type_rels: Vec<_> = rels.iter()
+        .filter(|r| r.1 == "RETURNS_TYPE")
+        .collect();
+
+    // Should have RETURNS_TYPE for Product (may have colon prefix due to TypeScript syntax)
+    let product_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2.contains("Product"))
+        .collect();
+    assert!(
+        product_returns.len() >= 1,
+        "TypeScript function should have RETURNS_TYPE for Product. Got: {:?}",
+        returns_type_rels
+    );
+
+    // Should have RETURNS_TYPE for Order (from Promise<Order>, may be resolved to FQN)
+    let order_returns: Vec<_> = returns_type_rels.iter()
+        .filter(|r| r.2.contains("Order"))
+        .collect();
+    assert!(
+        order_returns.len() >= 1,
+        "TypeScript async function should have RETURNS_TYPE for Order (from Promise<Order>). Got: {:?}",
+        returns_type_rels
     );
 }
 

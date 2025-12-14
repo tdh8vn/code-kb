@@ -98,6 +98,7 @@ impl EnrichmentPlanService {
         for template in templates {
             // Create template response from EnrichmentTemplateInfo
             // P9-031: Now includes priority, match_condition (derived from has_conditions), description
+            // P9-040: Now includes node_classifications
             let template_response = EnrichmentTemplateResponse {
                 id: template.id.clone(),
                 project_id: project_id.to_string(),
@@ -116,6 +117,7 @@ impl EnrichmentPlanService {
                 priority: template.priority, // P9-031
                 match_condition: None, // Will be fetched if needed for detailed matching
                 description: template.description.clone(), // P9-031
+                node_classifications: template.node_classifications.clone(), // P9-040
                 created_at: template.created_at.clone(),
                 updated_at: template.created_at.clone(),
             };

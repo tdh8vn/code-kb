@@ -124,7 +124,8 @@ pub enum RelationshipType {
     DependsOnExternal,
 
     // Type Dependencies
-    UsesType,      // Function/Method uses a type in parameters or return type
+    UsesType,      // Function/Method uses a type in parameters
+    ReturnsType,   // Function/Method returns a type (return type -> Class)
     DependsOn,     // Class depends on a type (field types)
 
     // Business Context (Feature clustering)
@@ -153,6 +154,7 @@ impl RelationshipType {
             RelationshipType::Exports => "EXPORTS",
             RelationshipType::DependsOnExternal => "DEPENDS_ON_EXTERNAL",
             RelationshipType::UsesType => "USES_TYPE",
+            RelationshipType::ReturnsType => "RETURNS_TYPE",
             RelationshipType::DependsOn => "DEPENDS_ON",
             RelationshipType::BelongsToFeature => "BELONGS_TO_FEATURE",
             RelationshipType::HasFeature => "HAS_FEATURE",

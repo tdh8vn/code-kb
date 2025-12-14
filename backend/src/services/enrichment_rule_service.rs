@@ -45,8 +45,8 @@ impl EnrichmentRuleService {
         sqlx::query(
             r#"INSERT INTO enrichment_rules
                (id, project_id, rule_name, description, rule_type, path_pattern, node_type,
-                action_type, template_id, priority, is_active, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#
+                node_classification, action_type, template_id, priority, is_active, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#
         )
         .bind(&id)
         .bind(project_id)
@@ -55,6 +55,7 @@ impl EnrichmentRuleService {
         .bind(request.rule_type.to_string())
         .bind(&request.path_pattern)
         .bind(&request.node_type)
+        .bind(&request.node_classification) // P9-040
         .bind(request.action_type.to_string())
         .bind(&request.template_id)
         .bind(request.priority)
@@ -72,7 +73,7 @@ impl EnrichmentRuleService {
     pub async fn get_rule(&self, rule_id: &str) -> Result<EnrichmentRuleResponse, AppError> {
         let row = sqlx::query_as::<_, EnrichmentRuleRow>(
             r#"SELECT id, project_id, rule_name, description, rule_type, path_pattern, node_type,
-                      action_type, template_id, priority, is_active, created_at, updated_at
+                      node_classification, action_type, template_id, priority, is_active, created_at, updated_at
                FROM enrichment_rules
                WHERE id = ?"#
         )
@@ -114,7 +115,7 @@ impl EnrichmentRuleService {
     ) -> Result<Vec<EnrichmentRuleResponse>, AppError> {
         let mut sql = String::from(
             r#"SELECT id, project_id, rule_name, description, rule_type, path_pattern, node_type,
-                      action_type, template_id, priority, is_active, created_at, updated_at
+                      node_classification, action_type, template_id, priority, is_active, created_at, updated_at
                FROM enrichment_rules
                WHERE project_id = ?"#
         );
@@ -128,6 +129,10 @@ impl EnrichmentRuleService {
         }
         if let Some(ref node_type) = query.node_type {
             sql.push_str(&format!(" AND node_type = '{}'", node_type));
+        }
+        // P9-040: Filter by node_classification
+        if let Some(ref node_classification) = query.node_classification {
+            sql.push_str(&format!(" AND node_classification = '{}'", node_classification));
         }
 
         sql.push_str(" ORDER BY priority DESC, created_at ASC");
@@ -188,6 +193,11 @@ impl EnrichmentRuleService {
         if let Some(ref node_type) = request.node_type {
             updates.push("node_type = ?");
             params.push(node_type.clone());
+        }
+        // P9-040: Support node_classification update
+        if let Some(ref node_classification) = request.node_classification {
+            updates.push("node_classification = ?");
+            params.push(node_classification.clone());
         }
         if let Some(ref action_type) = request.action_type {
             updates.push("action_type = ?");
@@ -296,10 +306,11 @@ impl EnrichmentRuleService {
             ));
         }
 
-        // At least one condition (path_pattern or node_type) should be specified
-        if request.path_pattern.is_none() && request.node_type.is_none() {
+        // At least one condition (path_pattern, node_type, or node_classification) should be specified
+        // P9-040: Added node_classification as a valid condition
+        if request.path_pattern.is_none() && request.node_type.is_none() && request.node_classification.is_none() {
             return Err(AppError::ValidationError(
-                "At least one condition (path_pattern or node_type) must be specified".to_string()
+                "At least one condition (path_pattern, node_type, or node_classification) must be specified".to_string()
             ));
         }
 
@@ -323,10 +334,23 @@ impl EnrichmentRuleService {
         file_path: &str,
         node_type: &str,
     ) -> Result<RuleMatchResult, AppError> {
+        self.match_rules_with_classification(project_id, file_path, node_type, None).await
+    }
+
+    /// Match rules against a file path, node type, and optional node classification.
+    /// P9-040: Extended to support node_classification matching for Two-Step Enrichment.
+    /// Returns the first matching rule (highest priority).
+    pub async fn match_rules_with_classification(
+        &self,
+        project_id: &str,
+        file_path: &str,
+        node_type: &str,
+        node_classification: Option<&str>,
+    ) -> Result<RuleMatchResult, AppError> {
         let rules = self.get_active_rules(project_id).await?;
 
         for rule in rules {
-            if self.rule_matches(&rule, file_path, node_type) {
+            if self.rule_matches(&rule, file_path, node_type, node_classification) {
                 let should_skip = rule.action_type == ActionType::Skip;
                 let template_id = if should_skip { None } else { rule.template_id.clone() };
 
@@ -342,10 +366,37 @@ impl EnrichmentRuleService {
         Ok(RuleMatchResult::default())
     }
 
-    /// Check if a single rule matches the given path and node type.
+    /// Check if a single rule matches the given path, node type, and optional classification.
     /// Uses globset-based pattern matching (P9-017).
-    fn rule_matches(&self, rule: &EnrichmentRuleResponse, file_path: &str, node_type: &str) -> bool {
+    /// P9-040: Extended to support node_classification matching.
+    fn rule_matches(
+        &self,
+        rule: &EnrichmentRuleResponse,
+        file_path: &str,
+        node_type: &str,
+        node_classification: Option<&str>,
+    ) -> bool {
         use crate::models::RuleType;
+
+        // P9-040: Check node_classification match first if the rule specifies one
+        let classification_match = match (&rule.node_classification, node_classification) {
+            (Some(rule_class), Some(input_class)) => {
+                // Rule has classification requirement and we have input classification
+                rule_class.eq_ignore_ascii_case(input_class)
+            }
+            (Some(_), None) => {
+                // Rule requires classification but none provided - no match
+                false
+            }
+            (None, _) => {
+                // Rule doesn't care about classification - always match this condition
+                true
+            }
+        };
+
+        if !classification_match {
+            return false;
+        }
 
         match rule.rule_type {
             RuleType::Path => {
@@ -361,7 +412,7 @@ impl EnrichmentRuleService {
                     .unwrap_or(false)
             }
             RuleType::Combined => {
-                // Match on both
+                // Match on both path and node_type
                 let path_match = rule.path_pattern.as_ref()
                     .map(|p| Self::pattern_match(p, file_path))
                     .unwrap_or(true);  // If no pattern, always match
@@ -505,6 +556,7 @@ mod tests {
             rule_type: RuleType::Path,
             path_pattern: Some("*.ts".to_string()),
             node_type: None,
+            node_classification: None,
             action_type: ActionType::Skip,
             template_id: None,
             priority: 0,
@@ -523,6 +575,7 @@ mod tests {
             rule_type: RuleType::Path,
             path_pattern: Some("*.ts".to_string()),
             node_type: None,
+            node_classification: None,
             action_type: ActionType::UseTemplate,
             template_id: None,  // Missing!
             priority: 0,
@@ -541,6 +594,7 @@ mod tests {
             rule_type: RuleType::Combined,
             path_pattern: None,  // No pattern
             node_type: None,      // No type
+            node_classification: None,
             action_type: ActionType::Skip,
             template_id: None,
             priority: 0,
@@ -559,6 +613,7 @@ mod tests {
             rule_type: RuleType::Path,
             path_pattern: Some("**/*.test.ts".to_string()),
             node_type: None,
+            node_classification: None,
             action_type: ActionType::Skip,
             template_id: None,
             priority: 10,
@@ -627,6 +682,7 @@ mod tests {
             rule_type,
             path_pattern,
             node_type,
+            node_classification: None,
             action_type: ActionType::UseTemplate,
             template_id: Some("template-1".to_string()),
             template_name: None,

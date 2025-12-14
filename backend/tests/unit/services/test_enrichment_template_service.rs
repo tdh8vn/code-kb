@@ -91,6 +91,7 @@ Extract the following information in JSON format."#
         priority: 50,
         match_condition: None,
         description: None,
+        node_classifications: None,
         created_at: "2024-01-01T00:00:00Z".to_string(),
         updated_at: "2024-01-01T00:00:00Z".to_string(),
     }
@@ -343,8 +344,14 @@ fn test_template_response_deserialization() {
         "required_fields": [],
         "custom_fields": null,
         "validation_rules": null,
+        "output_fields": null,
+        "edge_rules": null,
         "is_active": true,
         "is_system": false,
+        "priority": 50,
+        "match_condition": null,
+        "description": null,
+        "node_classifications": null,
         "created_at": "2024-01-01T00:00:00Z",
         "updated_at": "2024-01-01T00:00:00Z"
     }"#;

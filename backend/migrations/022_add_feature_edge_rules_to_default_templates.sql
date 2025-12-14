@@ -10,15 +10,49 @@
 -- Add output_fields and edge_rules columns to match enrichment_templates schema
 -- ============================================================================
 
--- Add output_fields column (matches enrichment_templates schema)
-ALTER TABLE default_enrichment_templates
-ADD COLUMN IF NOT EXISTS output_fields JSON DEFAULT NULL
-COMMENT 'Additional output fields for LLM extraction (JSON array)';
+-- Check if columns exist and add them if not
+-- MySQL 8.0 doesn't support IF NOT EXISTS for ADD COLUMN, so we use a procedure
 
--- Add edge_rules column (matches enrichment_templates schema)
-ALTER TABLE default_enrichment_templates
-ADD COLUMN IF NOT EXISTS edge_rules JSON DEFAULT NULL
-COMMENT 'Edge creation rules (JSON array)';
+DELIMITER //
+
+DROP PROCEDURE IF EXISTS add_columns_if_not_exists//
+
+CREATE PROCEDURE add_columns_if_not_exists()
+BEGIN
+    -- Add output_fields column if it doesn't exist
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE()
+        AND table_name = 'default_enrichment_templates'
+        AND column_name = 'output_fields'
+    ) THEN
+        ALTER TABLE default_enrichment_templates
+        ADD COLUMN output_fields JSON DEFAULT NULL
+        COMMENT 'Additional output fields for LLM extraction (JSON array)'
+        AFTER required_fields;
+    END IF;
+
+    -- Add edge_rules column if it doesn't exist
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE()
+        AND table_name = 'default_enrichment_templates'
+        AND column_name = 'edge_rules'
+    ) THEN
+        ALTER TABLE default_enrichment_templates
+        ADD COLUMN edge_rules JSON DEFAULT NULL
+        COMMENT 'Edge creation rules (JSON array)'
+        AFTER output_fields;
+    END IF;
+END//
+
+DELIMITER ;
+
+-- Execute the procedure
+CALL add_columns_if_not_exists();
+
+-- Clean up
+DROP PROCEDURE IF EXISTS add_columns_if_not_exists;
 
 -- ============================================================================
 -- UPDATE: Default Class Template with Feature Edge Rule
