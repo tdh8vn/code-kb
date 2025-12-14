@@ -1,0 +1,1 @@
+DELETE FROM graphcode._sqlx_migrations WHERE version = 9;

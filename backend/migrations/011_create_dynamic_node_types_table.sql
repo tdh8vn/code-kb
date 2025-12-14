@@ -3,8 +3,8 @@
 -- These nodes are created via LLM extraction and linked to existing nodes
 
 CREATE TABLE IF NOT EXISTS dynamic_node_types (
-    id VARCHAR(36) PRIMARY KEY,
-    project_id VARCHAR(36) NOT NULL,
+    id CHAR(36) PRIMARY KEY,
+    project_id CHAR(36) NOT NULL,
     rule_name VARCHAR(100) NOT NULL,
     description VARCHAR(500),
 
@@ -41,4 +41,4 @@ CREATE TABLE IF NOT EXISTS dynamic_node_types (
     INDEX idx_dynamic_node_types_project (project_id),
     INDEX idx_dynamic_node_types_priority (project_id, priority DESC),
     INDEX idx_dynamic_node_types_active (project_id, is_active)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

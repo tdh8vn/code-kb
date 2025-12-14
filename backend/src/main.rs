@@ -23,7 +23,7 @@ use crate::services::{
     IndexingJobService, IndexingPubSubService, IndexingWorker,
     EnrichmentTemplateService, CustomEnrichmentService,
     FeatureService, AgentConfigService, EnrichmentRuleService,
-    DynamicNodeTypeService, EnrichmentPlanService,
+    DynamicNodeTypeService, EnrichmentPlanService, ClassificationService,
 };
 use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider};
 
@@ -113,6 +113,9 @@ async fn main() -> std::io::Result<()> {
 
     // Create DynamicNodeTypeService
     let dynamic_node_type_service = DynamicNodeTypeService::new(mysql_pool.clone());
+
+    // Create ClassificationService
+    let classification_service = ClassificationService::new(mysql_pool.clone());
 
     // Create LLMProvider based on configured provider
     // Supports: openrouter, google (gemini), openai, anthropic, ollama
@@ -221,6 +224,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(agent_config_service.clone()))
             .app_data(web::Data::new(enrichment_rule_service.clone()))
             .app_data(web::Data::new(dynamic_node_type_service.clone()))
+            .app_data(web::Data::new(classification_service.clone()))
             .app_data(web::Data::new(custom_enrichment_service_clone.clone()))
             .app_data(web::Data::new(llm_provider.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
@@ -246,6 +250,8 @@ async fn main() -> std::io::Result<()> {
                             .configure(api::enrichment_templates::configure_enrichment_templates)
                             // Dynamic node types routes
                             .configure(api::dynamic_node_types::configure_routes)
+                            // Classification templates routes
+                            .configure(api::classification_templates::configure_routes)
                     )
             )
             // WebSocket routes (outside /api scope)
