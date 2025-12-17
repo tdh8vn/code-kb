@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-17 (Enrichment system enhancements: rule-based filtering, override support, project logging)
+**Last Updated**: 2025-12-17 (Graph visualization rebuild: react-force-graph-2d, full graph API endpoint)
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Phase 3 Complete → Phase 5, 7, 9 In Progress (Phase 4, 6 PAUSED)
 
@@ -16,10 +16,10 @@
 | Phase 4: Embedding & Vector | ⏸️ PAUSED | 0% | 0/14 |
 | Phase 5: LLM Integration | 🔄 In Progress | 34% | 24/70 |
 | Phase 6: Query & Search | ⏸️ PAUSED | 0% | 0/10 |
-| Phase 7: Frontend | 🔄 In Progress | 85% | 29/34 |
+| Phase 7: Frontend | 🔄 In Progress | 94% | 32/34 |
 | Phase 8: Testing & Optimization | 🔴 Not Started | 0% | 0/14 |
 | Phase 9: Enhanced Project Workflow | ✅ Complete | 100% | 39/39 |
-| **Total** | 🔄 In Progress | **62%** | **150/243** |
+| **Total** | 🔄 In Progress | **63%** | **153/243** |
 
 ---
 
@@ -480,9 +480,9 @@
 
 | ID | Task | Priority | Status | Dependencies | Notes |
 |----|------|----------|--------|--------------|-------|
-| P7-026 | GraphViewer (Cytoscape) | 🟡 HIGH | ⬜ | P7-012 | Interactive graph |
-| P7-027 | NodeDetails panel | 🟡 HIGH | ⬜ | P7-026 | Node properties |
-| P7-028 | RelationshipExplorer | 🟡 HIGH | ⬜ | P7-026 | CALLS, DEFINES, etc. |
+| P7-026 | GraphViewer (react-force-graph) | 🟡 HIGH | ✅ | P7-012 | Interactive force-directed graph with react-force-graph-2d |
+| P7-027 | NodeDetails panel | 🟡 HIGH | ✅ | P7-026 | Node properties, relationships, call graph navigation |
+| P7-028 | Full Graph API Endpoint | 🟡 HIGH | ✅ | P7-026 | GET /graph/full returns all nodes and edges |
 
 ### 7.7 Feature & System Prompt UI (NEW)
 
