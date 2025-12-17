@@ -138,7 +138,8 @@ export const EDGE_TYPE_COLORS: Record<string, string> = {
 }
 
 // For react-force-graph-2d
-export interface ForceGraphNode {
+// Base node properties (our custom data)
+export interface ForceGraphNodeData {
   id: string
   name: string
   nodeType: string
@@ -150,11 +151,25 @@ export interface ForceGraphNode {
   endLine?: number
 }
 
+// Extended node with d3-force simulation properties (added by react-force-graph)
+export interface ForceGraphNode extends ForceGraphNodeData {
+  x?: number
+  y?: number
+  vx?: number
+  vy?: number
+  fx?: number
+  fy?: number
+  index?: number
+  [key: string]: unknown // Allow additional properties from d3-force
+}
+
 export interface ForceGraphLink {
-  source: string
-  target: string
+  source: string | ForceGraphNode
+  target: string | ForceGraphNode
   edgeType: string
   color: string
+  index?: number
+  [key: string]: unknown // Allow additional properties from d3-force
 }
 
 export interface ForceGraphData {

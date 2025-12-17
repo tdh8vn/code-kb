@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Layout } from '@/components/layout'
 import { GraphViewer, NodePanel, GraphControls, GraphLegend } from '@/components/graph'
@@ -25,6 +25,7 @@ const ALL_NODE_TYPES = [
   'Interface',
   'Enum',
   'Constructor',
+  'DynamicNode',
 ]
 
 export function GraphPage() {
@@ -37,6 +38,9 @@ export function GraphPage() {
   const [selectedNodeTypes, setSelectedNodeTypes] = useState<string[]>(ALL_NODE_TYPES)
   const [graphData, setGraphData] = useState<ForceGraphData>({ nodes: [], links: [] })
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const graphRefMethods = useRef<any>(null)
+
   // Fetch graph stats
   const {
     data: stats,
@@ -48,55 +52,55 @@ export function GraphPage() {
     enabled: !!projectId,
   })
 
-  // Fetch initial nodes
+  // Fetch FULL graph data (all nodes and edges)
   const {
-    data: nodesData,
-    isLoading: nodesLoading,
-    error: nodesError,
-    refetch: refetchNodes,
+    data: fullGraphData,
+    isLoading: graphLoading,
+    error: graphError,
+    refetch: refetchGraph,
   } = useQuery<GraphData>({
-    queryKey: ['graph-nodes', projectId, searchQuery],
-    queryFn: () =>
-      graphApi.getNodes(projectId!, {
-        limit: 500,
-        search: searchQuery || undefined,
-      }),
+    queryKey: ['full-graph', projectId],
+    queryFn: () => graphApi.getFullGraph(projectId!),
     enabled: !!projectId,
   })
 
-  // Fetch edges
-  const { data: edgesData } = useQuery<GraphData>({
-    queryKey: ['graph-edges', projectId],
-    queryFn: () =>
-      graphApi.getEdges(projectId!, {
-        limit: 1000,
-      }),
-    enabled: !!projectId,
-  })
-
-  // Combine and filter data
+  // Filter and transform data
   useEffect(() => {
-    if (!nodesData) return
+    if (!fullGraphData) return
 
-    const allNodes = nodesData.nodes.filter((node) =>
+    // Filter nodes by selected types and search query
+    let filteredNodes = fullGraphData.nodes.filter((node) =>
       selectedNodeTypes.includes(node.node_type)
     )
 
-    const allEdges = edgesData?.edges || []
+    // Apply search filter
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase()
+      filteredNodes = filteredNodes.filter(
+        (node) =>
+          node.name.toLowerCase().includes(query) ||
+          node.qualified_name.toLowerCase().includes(query)
+      )
+    }
 
     // Filter edges to only include visible nodes
-    const nodeIds = new Set(allNodes.map((n) => n.qualified_name))
-    const filteredEdges = allEdges.filter(
+    const nodeIds = new Set(filteredNodes.map((n) => n.qualified_name))
+    const filteredEdges = fullGraphData.edges.filter(
       (e) => nodeIds.has(e.source) && nodeIds.has(e.target)
     )
 
     const forceData = toForceGraphData({
-      nodes: allNodes,
+      nodes: filteredNodes,
       edges: filteredEdges,
     })
 
     setGraphData(forceData)
-  }, [nodesData, edgesData, selectedNodeTypes])
+  }, [fullGraphData, selectedNodeTypes, searchQuery])
+
+  // Handle graph ready - store ref to graph methods
+  const handleGraphReady = useCallback((methods: unknown) => {
+    graphRefMethods.current = methods
+  }, [])
 
   // Handle node click
   const handleNodeClick = useCallback(
@@ -159,15 +163,23 @@ export function GraphPage() {
   }, [])
 
   const handleZoomIn = useCallback(() => {
-    // Note: need to implement via ForceGraph2D ref
+    if (graphRefMethods.current) {
+      const currentZoom = graphRefMethods.current.zoom()
+      graphRefMethods.current.zoom(currentZoom * 1.5, 300)
+    }
   }, [])
 
   const handleZoomOut = useCallback(() => {
-    // Note: need to implement via ForceGraph2D ref
+    if (graphRefMethods.current) {
+      const currentZoom = graphRefMethods.current.zoom()
+      graphRefMethods.current.zoom(currentZoom / 1.5, 300)
+    }
   }, [])
 
   const handleFitView = useCallback(() => {
-    // Note: need to implement via ForceGraph2D ref
+    if (graphRefMethods.current) {
+      graphRefMethods.current.zoomToFit(400, 50)
+    }
   }, [])
 
   const handleReset = useCallback(() => {
@@ -175,11 +187,11 @@ export function GraphPage() {
     setNodeEdges([])
     setSearchQuery('')
     setSelectedNodeTypes(ALL_NODE_TYPES)
-    refetchNodes()
-  }, [refetchNodes])
+    refetchGraph()
+  }, [refetchGraph])
 
   // Loading state
-  if (nodesLoading || statsLoading) {
+  if (graphLoading || statsLoading) {
     return (
       <Layout>
         <div className="h-[calc(100vh-64px)] flex flex-col">
@@ -198,7 +210,7 @@ export function GraphPage() {
   }
 
   // Error state
-  if (nodesError || statsError) {
+  if (graphError || statsError) {
     return (
       <Layout>
         <div className="h-[calc(100vh-64px)] flex items-center justify-center">
@@ -208,8 +220,8 @@ export function GraphPage() {
               Failed to load graph
             </h3>
             <p className="text-gray-600 mb-4">
-              {nodesError instanceof Error
-                ? nodesError.message
+              {graphError instanceof Error
+                ? graphError.message
                 : 'An error occurred while loading the graph'}
             </p>
             <div className="flex gap-2 justify-center">
@@ -219,7 +231,7 @@ export function GraphPage() {
                   Back to Project
                 </Button>
               </Link>
-              <Button onClick={() => refetchNodes()}>
+              <Button onClick={() => refetchGraph()}>
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Retry
               </Button>
@@ -312,6 +324,7 @@ export function GraphPage() {
               data={graphData}
               onNodeClick={handleNodeClick}
               selectedNodeId={selectedNode?.id}
+              onGraphReady={handleGraphReady}
             />
 
             {/* Legend overlay */}

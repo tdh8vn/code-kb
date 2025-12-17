@@ -70,6 +70,12 @@ export const graphApi = {
     return response.data
   },
 
+  // Get ALL nodes and edges (no pagination)
+  getFullGraph: async (projectId: string): Promise<GraphData> => {
+    const response = await apiClient.get<GraphData>(`/projects/${projectId}/graph/full`)
+    return response.data
+  },
+
   // Execute custom Cypher query (read-only)
   executeQuery: async (projectId: string, cypher: string): Promise<CypherQueryResponse> => {
     const request: CypherQueryRequest = { cypher }

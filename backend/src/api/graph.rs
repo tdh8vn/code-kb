@@ -722,6 +722,111 @@ pub async fn get_call_graph(
     Ok(HttpResponse::Ok().json(GraphData { nodes, edges }))
 }
 
+/// GET /api/projects/{project_id}/graph/full
+/// Get ALL nodes and edges from the graph (no pagination)
+pub async fn get_full_graph(
+    project_service: web::Data<ProjectService>,
+    falkordb_client: web::Data<FalkorDBClient>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    // Verify project exists
+    let _ = project_service.get_project_internal(&project_id).await?;
+
+    let graph_name = get_graph_name(&project_id);
+
+    // Check if graph exists
+    let graph_exists = falkordb_client
+        .graph_exists(&graph_name)
+        .map_err(|e| AppError::InternalError(format!("Failed to check graph: {}", e)))?;
+
+    if !graph_exists {
+        return Ok(HttpResponse::Ok().json(GraphData {
+            nodes: vec![],
+            edges: vec![],
+        }));
+    }
+
+    let mut all_nodes = Vec::new();
+    let mut all_edges = Vec::new();
+
+    // Query ALL nodes by type (no limit)
+    let node_types = [
+        "Function", "Class", "Method", "Module", "File", "Package",
+        "Folder", "Interface", "Enum", "Constructor", "DynamicNode",
+    ];
+
+    for node_type in &node_types {
+        let cypher = format!(
+            "MATCH (n:{}) \
+             RETURN n.qualified_name, n.name, n.file_path, n.start_line, n.end_line",
+            node_type
+        );
+
+        match falkordb_client.query_with_stats(&graph_name, &cypher) {
+            Ok(result) => {
+                for row in &result.data {
+                    if let Some(node) = parse_node_from_result(row, node_type) {
+                        all_nodes.push(node);
+                    }
+                }
+            }
+            Err(e) => {
+                log::warn!("Failed to query {} nodes: {}", node_type, e);
+            }
+        }
+    }
+
+    // Query ALL edges by type (no limit)
+    let edge_types = [
+        "CALLS", "DEFINES", "DEFINES_METHOD", "INHERITS", "IMPLEMENTS",
+        "IMPORTS", "EXPORTS", "CONTAINS_PACKAGE", "CONTAINS_FOLDER",
+        "CONTAINS_FILE", "CONTAINS_MODULE", "DEPENDS_ON_EXTERNAL",
+        "OVERRIDES", "USES_TYPE", "DEPENDS_ON", "BELONGS_TO_FEATURE",
+        "HAS_FEATURE", "REFERENCES", "DEFINED_IN",
+    ];
+
+    for edge_type in &edge_types {
+        let cypher = format!(
+            "MATCH (a)-[r:{}]->(b) \
+             RETURN a.qualified_name, b.qualified_name",
+            edge_type
+        );
+
+        match falkordb_client.query_with_stats(&graph_name, &cypher) {
+            Ok(result) => {
+                for row in &result.data {
+                    if row.len() >= 2 && !row[0].is_empty() && !row[1].is_empty() {
+                        all_edges.push(GraphEdge {
+                            id: format!("{}->{}:{}", row[0], row[1], edge_type),
+                            edge_type: edge_type.to_string(),
+                            source: row[0].clone(),
+                            target: row[1].clone(),
+                            properties: HashMap::new(),
+                        });
+                    }
+                }
+            }
+            Err(e) => {
+                log::warn!("Failed to query {} edges: {}", edge_type, e);
+            }
+        }
+    }
+
+    log::info!(
+        "Full graph query: {} nodes, {} edges for project {}",
+        all_nodes.len(),
+        all_edges.len(),
+        project_id
+    );
+
+    Ok(HttpResponse::Ok().json(GraphData {
+        nodes: all_nodes,
+        edges: all_edges,
+    }))
+}
+
 /// GET /api/projects/{project_id}/graph/stats
 /// Get statistics about the graph
 pub async fn get_stats(
@@ -923,6 +1028,7 @@ pub fn configure_graph(cfg: &mut web::ServiceConfig) {
             .route("/nodes", web::get().to(get_nodes))
             .route("/node/{qname:.*}", web::get().to(get_node))
             .route("/edges", web::get().to(get_edges))
+            .route("/full", web::get().to(get_full_graph))
             .route("/call-graph/{qname:.*}", web::get().to(get_call_graph))
             .route("/stats", web::get().to(get_stats))
             .route("/query", web::post().to(execute_query)),

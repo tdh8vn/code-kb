@@ -1,89 +1,49 @@
-import { useRef, useEffect } from 'react'
-import { Orb, OrbEventType } from '@memgraph/orb'
+import { useRef, useEffect, useCallback, useState } from 'react'
+import ForceGraph2D from 'react-force-graph-2d'
 import type { ForceGraphData, ForceGraphNode, ForceGraphLink } from '@/types/graph'
 import { NODE_TYPE_COLORS, EDGE_TYPE_COLORS } from '@/types/graph'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type GraphRef = any
 
 interface GraphViewerProps {
   data: ForceGraphData
   onNodeClick?: (node: ForceGraphNode) => void
   onNodeHover?: (node: ForceGraphNode | null) => void
   selectedNodeId?: string | null
+  onGraphReady?: (ref: GraphRef) => void
 }
 
 // Helper function to determine node size based on type
 function getNodeSize(nodeType: string): number {
   switch (nodeType) {
     case 'Project':
-      return 40
+      return 20
     case 'Package':
-      return 30
-    case 'Folder':
-      return 25
-    case 'File':
-      return 20
-    case 'Module':
-      return 20
-    case 'Class':
-      return 18
-    case 'Interface':
-      return 18
-    case 'Enum':
       return 15
+    case 'Folder':
+      return 12
+    case 'File':
+      return 10
+    case 'Module':
+      return 10
+    case 'Class':
+      return 8
+    case 'Interface':
+      return 8
+    case 'Enum':
+      return 6
     case 'Function':
-      return 12
+      return 5
     case 'Method':
-      return 10
+      return 4
     case 'Constructor':
-      return 10
+      return 4
+    case 'DynamicNode':
+      return 6
     default:
-      return 12
+      return 5
   }
-}
-
-// Convert ForceGraphData to Orb format with proper ID handling
-function toOrbData(data: ForceGraphData) {
-  // Create a set of valid node IDs for validation
-  const nodeIdSet = new Set(data.nodes.map(n => n.id))
-
-  // Convert nodes
-  const nodes = data.nodes.map((node) => ({
-    id: node.id,
-    label: node.name,
-    data: { ...node },
-  }))
-
-  // Convert edges - handle both string IDs and object references
-  const edges = data.links
-    .filter(link => {
-      // Get source and target IDs, handling both string and object forms
-      const sourceId = typeof link.source === 'string'
-        ? link.source
-        : (link.source as unknown as ForceGraphNode)?.id
-      const targetId = typeof link.target === 'string'
-        ? link.target
-        : (link.target as unknown as ForceGraphNode)?.id
-
-      // Only include edges where both source and target exist in nodes
-      return sourceId && targetId && nodeIdSet.has(sourceId) && nodeIdSet.has(targetId)
-    })
-    .map((link, index) => {
-      const sourceId = typeof link.source === 'string'
-        ? link.source
-        : (link.source as unknown as ForceGraphNode)?.id
-      const targetId = typeof link.target === 'string'
-        ? link.target
-        : (link.target as unknown as ForceGraphNode)?.id
-
-      return {
-        id: `edge-${index}`,
-        start: sourceId,
-        end: targetId,
-        label: link.edgeType,
-        data: { ...link },
-      }
-    })
-
-  return { nodes, edges }
 }
 
 export function GraphViewer({
@@ -91,141 +51,111 @@ export function GraphViewer({
   onNodeClick,
   onNodeHover,
   selectedNodeId,
+  onGraphReady,
 }: GraphViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const orbRef = useRef<Orb | null>(null)
-  const selectedIdRef = useRef<string | null>(selectedNodeId || null)
-  const dataRef = useRef<ForceGraphData>(data)
+  const graphRef = useRef<GraphRef>(null)
+  const [dimensions, setDimensions] = useState({ width: 800, height: 600 })
 
-  // Keep refs in sync
-  useEffect(() => {
-    selectedIdRef.current = selectedNodeId || null
-  }, [selectedNodeId])
-
-  useEffect(() => {
-    dataRef.current = data
-  }, [data])
-
-  // Initialize Orb once
+  // Update dimensions on container resize
   useEffect(() => {
     if (!containerRef.current) return
 
-    // Clean up any existing canvas
-    while (containerRef.current.firstChild) {
-      containerRef.current.removeChild(containerRef.current.firstChild)
-    }
-
-    try {
-      // Create Orb instance
-      const orb = new Orb(containerRef.current)
-
-      // Set up default styles based on node/edge types
-      orb.data.setDefaultStyle({
-        getNodeStyle(node) {
-          const nodeData = node.data as ForceGraphNode
-          const nodeType = nodeData?.nodeType || 'Unknown'
-          const isSelected = selectedIdRef.current === node.id
-          const baseColor = NODE_TYPE_COLORS[nodeType] || '#64748b'
-
-          return {
-            size: getNodeSize(nodeType),
-            color: baseColor,
-            borderWidth: isSelected ? 4 : 1,
-            borderColor: isSelected ? '#2563eb' : baseColor,
-            fontSize: 11,
-            fontColor: '#374151',
-            label: nodeData?.name || '',
-          }
-        },
-        getEdgeStyle(edge) {
-          const edgeData = edge.data as ForceGraphLink
-          const edgeType = edgeData?.edgeType || 'CALLS'
-          return {
-            color: EDGE_TYPE_COLORS[edgeType] || '#94a3b8',
-            width: 1.5,
-            fontSize: 9,
-            fontColor: '#6b7280',
-            label: '',
-          }
-        },
-      })
-
-      // Event handlers
-      orb.events.on(OrbEventType.NODE_CLICK, (event) => {
-        if (event.node && onNodeClick) {
-          const nodeData = event.node.data as ForceGraphNode
-          if (nodeData) {
-            onNodeClick(nodeData)
-          }
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect
+        if (width > 0 && height > 0) {
+          setDimensions({ width, height })
         }
-      })
-
-      orb.events.on(OrbEventType.NODE_HOVER, (event) => {
-        if (onNodeHover) {
-          if (event.node) {
-            const nodeData = event.node.data as ForceGraphNode
-            onNodeHover(nodeData || null)
-          } else {
-            onNodeHover(null)
-          }
-        }
-      })
-
-      orbRef.current = orb
-
-      // Load initial data if available
-      if (dataRef.current.nodes.length > 0) {
-        const orbData = toOrbData(dataRef.current)
-        orb.data.setup(orbData)
-        orb.view.render(() => {
-          setTimeout(() => {
-            orb.view.recenter()
-          }, 100)
-        })
       }
-    } catch (error) {
-      console.error('Failed to initialize Orb:', error)
+    })
+
+    resizeObserver.observe(containerRef.current)
+
+    // Initial size
+    const rect = containerRef.current.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) {
+      setDimensions({ width: rect.width, height: rect.height })
     }
 
-    return () => {
-      orbRef.current = null
-    }
-  }, [onNodeClick, onNodeHover])
+    return () => resizeObserver.disconnect()
+  }, [])
 
-  // Update data when it changes
+  // Expose graph methods to parent
   useEffect(() => {
-    if (!orbRef.current) return
-    if (!data.nodes.length) return
-
-    const orbData = toOrbData(data)
-
-    try {
-      orbRef.current.data.setup(orbData)
-      orbRef.current.view.render(() => {
-        setTimeout(() => {
-          orbRef.current?.view.recenter()
-        }, 100)
-      })
-    } catch (error) {
-      console.error('Error updating Orb data:', error)
+    if (graphRef.current && onGraphReady) {
+      onGraphReady(graphRef.current)
     }
-  }, [data])
+  }, [onGraphReady])
 
-  // Update styles when selection changes
+  // Center on selected node when it changes
   useEffect(() => {
-    if (!orbRef.current) return
+    if (selectedNodeId && graphRef.current) {
+      const node = data.nodes.find(n => n.id === selectedNodeId)
+      if (node && 'x' in node && 'y' in node) {
+        graphRef.current.centerAt(node.x as number, node.y as number, 500)
+      }
+    }
+  }, [selectedNodeId, data.nodes])
 
-    try {
-      orbRef.current.view.render()
-    } catch (error) {
-      console.error('Error updating Orb selection:', error)
+  // Node click handler
+  const handleNodeClick = useCallback((node: ForceGraphNode) => {
+    if (onNodeClick) {
+      onNodeClick(node)
+    }
+  }, [onNodeClick])
+
+  // Node hover handler
+  const handleNodeHover = useCallback((node: ForceGraphNode | null) => {
+    if (onNodeHover) {
+      onNodeHover(node)
+    }
+  }, [onNodeHover])
+
+  // Custom node canvas rendering
+  const nodeCanvasObject = useCallback((node: ForceGraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
+    const isSelected = node.id === selectedNodeId
+    const size = getNodeSize(node.nodeType)
+    const color = NODE_TYPE_COLORS[node.nodeType] || '#64748b'
+
+    // Draw node circle
+    ctx.beginPath()
+    ctx.arc(node.x as number, node.y as number, size, 0, 2 * Math.PI)
+    ctx.fillStyle = color
+    ctx.fill()
+
+    // Draw selection ring
+    if (isSelected) {
+      ctx.strokeStyle = '#2563eb'
+      ctx.lineWidth = 3 / globalScale
+      ctx.stroke()
+    }
+
+    // Draw label if zoomed in enough
+    if (globalScale > 0.5) {
+      const label = node.name
+      const fontSize = Math.max(10 / globalScale, 3)
+      ctx.font = `${fontSize}px Sans-Serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillStyle = '#374151'
+      ctx.fillText(label, node.x as number, (node.y as number) + size + fontSize)
     }
   }, [selectedNodeId])
+
+  // Custom link rendering
+  const linkColor = useCallback((link: ForceGraphLink) => {
+    return EDGE_TYPE_COLORS[link.edgeType] || '#94a3b8'
+  }, [])
 
   // Empty state
   if (!data.nodes.length) {
     return (
-      <div className="w-full h-full bg-gray-50 dark:bg-gray-900 rounded-lg flex items-center justify-center" style={{ minHeight: '400px' }}>
+      <div
+        ref={containerRef}
+        className="w-full h-full bg-gray-50 dark:bg-gray-900 rounded-lg flex items-center justify-center"
+        style={{ minHeight: '400px' }}
+      >
         <div className="text-center text-gray-500 dark:text-gray-400">
           <svg className="w-16 h-16 mx-auto mb-4 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M13 10V3L4 14h7v7l9-11h-7z" />
@@ -242,6 +172,39 @@ export function GraphViewer({
       ref={containerRef}
       className="w-full h-full bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden"
       style={{ minHeight: '400px' }}
-    />
+    >
+      <ForceGraph2D
+        ref={graphRef}
+        graphData={data}
+        width={dimensions.width}
+        height={dimensions.height}
+        nodeId="id"
+        nodeLabel={(node: ForceGraphNode) => `${node.name} (${node.nodeType})`}
+        nodeCanvasObject={nodeCanvasObject}
+        nodePointerAreaPaint={(node: ForceGraphNode, color, ctx) => {
+          const size = getNodeSize(node.nodeType)
+          ctx.beginPath()
+          ctx.arc(node.x as number, node.y as number, size + 2, 0, 2 * Math.PI)
+          ctx.fillStyle = color
+          ctx.fill()
+        }}
+        linkSource="source"
+        linkTarget="target"
+        linkColor={linkColor}
+        linkWidth={1.5}
+        linkDirectionalArrowLength={4}
+        linkDirectionalArrowRelPos={1}
+        onNodeClick={handleNodeClick}
+        onNodeHover={handleNodeHover}
+        cooldownTicks={100}
+        warmupTicks={50}
+        d3AlphaDecay={0.02}
+        d3VelocityDecay={0.3}
+        enableNodeDrag={true}
+        enableZoomInteraction={true}
+        enablePanInteraction={true}
+        backgroundColor="transparent"
+      />
+    </div>
   )
 }

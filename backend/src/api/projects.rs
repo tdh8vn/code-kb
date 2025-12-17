@@ -327,7 +327,7 @@ pub async fn get_enrichment_plan(
 pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
     use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate, get_index_plan};
-    use crate::api::graph::{get_nodes, get_node, get_edges, get_call_graph, get_stats, execute_query};
+    use crate::api::graph::{get_nodes, get_node, get_edges, get_full_graph, get_call_graph, get_stats, execute_query};
     use crate::api::features::{
         list_features, get_feature, create_feature, update_feature, delete_feature,
         assign_entity_to_feature, remove_entity_from_feature,
@@ -386,6 +386,7 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/graph/nodes", web::get().to(get_nodes))
             .route("/{id}/graph/node/{qname:.*}", web::get().to(get_node))
             .route("/{id}/graph/edges", web::get().to(get_edges))
+            .route("/{id}/graph/full", web::get().to(get_full_graph))
             .route("/{id}/graph/call-graph/{qname:.*}", web::get().to(get_call_graph))
             .route("/{id}/graph/stats", web::get().to(get_stats))
             .route("/{id}/graph/query", web::post().to(execute_query))
