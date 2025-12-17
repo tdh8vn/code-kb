@@ -1,6 +1,6 @@
 # 📋 BACKLOG - Graph-Code Project
 
-**Last Updated**: 2025-12-12 (Enrichment Plan API, Processing endpoints, OpenRouter client improvements)
+**Last Updated**: 2025-12-17 (Enrichment system enhancements: rule-based filtering, override support, project logging)
 **Project**: Graph-Code - Multi-language Code Analysis System
 **Status**: Phase 3 Complete → Phase 5, 7, 9 In Progress (Phase 4, 6 PAUSED)
 
@@ -633,6 +633,8 @@
 |----|-------|----------|--------|--------------|-------|
 | BUG-001 | Docker build fails on Windows (missing .dockerignore) | 🟡 HIGH | ✅ | P1-001 | Fixed: Created `backend/.dockerignore` |
 | BUG-002 | Rust nightly "never type fallback" warnings | 🟢 MEDIUM | ✅ | P1-001 | Fixed with `[lints.rust] dependency_on_unit_never_type_fallback = "allow"` in Cargo.toml |
+| BUG-003 | Class/Method nodes missing file_path (empty string) | 🔴 CRITICAL | ✅ | P2-009 | Fixed: definition_processor.rs now propagates file_path correctly |
+| BUG-004 | Enrichment queries fail to match nodes (tenant_id issue) | 🔴 CRITICAL | ✅ | P9-018 | Fixed: Removed incorrect tenant_id requirement from enrichment queries |
 
 ---
 
@@ -651,6 +653,8 @@
 | E-009 | Metrics dashboard | 🟢 MEDIUM | ⬜ | Prometheus/Grafana |
 | E-010 | Multi-language UI | 🟢 LOW | ⬜ | i18n support |
 | E-011 | User-configurable stdlib lists | 🟢 MEDIUM | ⬜ | P2-010 | Allow users to define custom stdlib modules per project |
+| E-012 | Override existing enrichment | 🟡 HIGH | ✅ | P5-029 | Added override_existing flag to re-enrich already-processed entities |
+| E-013 | Per-project logging | 🟡 HIGH | ✅ | P9-032 | Added project_logger.rs for detailed per-project log files |
 
 ---
 
