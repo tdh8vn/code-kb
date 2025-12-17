@@ -273,8 +273,8 @@ impl EnrichmentTemplateService {
             (id, project_id, entity_type, template_name, template_version,
              system_prompt, prompt_template, required_fields, custom_fields,
              validation_rules, output_fields, edge_rules, is_active, is_system,
-             priority, match_condition, description, node_classifications)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?, ?)
+             priority, match_condition, description, node_classifications, override_existing)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&template_id)
@@ -294,6 +294,7 @@ impl EnrichmentTemplateService {
         .bind(&match_condition_json)
         .bind(&request.description)
         .bind(&node_classifications_json)
+        .bind(request.override_existing)
         .execute(&self.db_pool)
         .await
         .map_err(|e| AppError::Database(format!("Failed to create template: {}", e)))?;
@@ -366,6 +367,10 @@ impl EnrichmentTemplateService {
         // P9-040: Handle node_classifications
         if request.node_classifications.is_some() {
             updates.push("node_classifications = ?");
+        }
+        // Handle override_existing
+        if request.override_existing.is_some() {
+            updates.push("override_existing = ?");
         }
 
         if updates.is_empty() {
@@ -440,6 +445,10 @@ impl EnrichmentTemplateService {
             let json = serde_json::to_value(classifications)
                 .map_err(|e| AppError::BadRequest(format!("Invalid node_classifications: {}", e)))?;
             query = query.bind(json);
+        }
+        // Bind override_existing
+        if let Some(override_existing) = request.override_existing {
+            query = query.bind(override_existing);
         }
 
         query = query.bind(template_id).bind(project_id);
@@ -813,6 +822,8 @@ impl EnrichmentTemplateService {
             description: Some(default.description),
             // P9-040: Copy node_classifications from default template
             node_classifications: default.node_classifications,
+            // Copy override_existing from default template
+            override_existing: default.override_existing,
         };
 
         self.create_template(project_id, create_request).await
@@ -969,6 +980,8 @@ impl EnrichmentTemplateService {
             description: Some(default.description),
             // P9-040: Copy node_classifications from default template
             node_classifications: default.node_classifications,
+            // Copy override_existing from default template
+            override_existing: default.override_existing,
             created_at: chrono::Utc::now().to_rfc3339(),
             updated_at: chrono::Utc::now().to_rfc3339(),
         }
@@ -1119,6 +1132,7 @@ impl EnrichmentTemplateService {
             }
         }
     }
+
 }
 
 #[cfg(test)]

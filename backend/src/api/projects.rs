@@ -349,6 +349,12 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::agent_config::{
         get_agent_config, update_agent_config,
     };
+    use crate::api::classification_templates::{
+        list_classification_templates, get_classification_template, create_classification_template,
+        update_classification_template, delete_classification_template, test_classification,
+    };
+    use crate::api::classification_templates::{classify_node, classify_nodes_batch};
+    use crate::api::processing::{enrich_entities, start_enrichment, get_enrichment_status, cancel_enrichment};
 
     cfg.service(
         web::scope("/projects")
@@ -418,6 +424,11 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/enrichment-rules/{rule_id}", web::put().to(update_rule))
             .route("/{id}/enrichment-rules/{rule_id}", web::delete().to(delete_rule))
             .route("/{id}/enrichment-rules/{rule_id}/toggle", web::post().to(toggle_rule))
+            // Processing routes (enrichment)
+            .route("/{id}/enrich", web::post().to(enrich_entities))
+            .route("/{id}/enrichment/start", web::post().to(start_enrichment))
+            .route("/{id}/enrichment/status", web::get().to(get_enrichment_status))
+            .route("/{id}/enrichment/cancel", web::post().to(cancel_enrichment))
             // Dynamic node types routes
             .route("/{id}/dynamic-node-types", web::get().to(list_types))
             .route("/{id}/dynamic-node-types", web::post().to(create_type))
@@ -429,7 +440,17 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/dynamic-node-types/{type_id}/toggle", web::post().to(toggle_type))
             // Agent config routes (P9-012)
             .route("/{id}/agent-config", web::get().to(get_agent_config))
-            .route("/{id}/agent-config", web::put().to(update_agent_config)),
+            .route("/{id}/agent-config", web::put().to(update_agent_config))
+            // Classification template routes (P9-040)
+            .route("/{id}/classification-templates", web::get().to(list_classification_templates))
+            .route("/{id}/classification-templates", web::post().to(create_classification_template))
+            .route("/{id}/classification-templates/test", web::post().to(test_classification))
+            .route("/{id}/classification-templates/{template_id}", web::get().to(get_classification_template))
+            .route("/{id}/classification-templates/{template_id}", web::put().to(update_classification_template))
+            .route("/{id}/classification-templates/{template_id}", web::delete().to(delete_classification_template))
+            // Classification routes
+            .route("/{id}/classify", web::post().to(classify_node))
+            .route("/{id}/classify/batch", web::post().to(classify_nodes_batch)),
     );
 }
 

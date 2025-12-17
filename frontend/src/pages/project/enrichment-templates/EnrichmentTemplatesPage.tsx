@@ -1,4 +1,5 @@
 // P7-035: EnrichmentTemplateListPage - List templates per entity type
+// P9-040: Dynamic classification values from project configuration
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Layout } from '@/components/layout'
@@ -7,6 +8,7 @@ import { Modal } from '@/components/ui/Modal'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { TemplateEditor, TemplateFormData } from '@/components/enrichment-templates'
 import { enrichmentTemplatesApi } from '@/services/api/enrichment-templates'
+import { classificationTemplatesApi } from '@/services/api/classification-templates'
 import type {
   EnrichmentTemplate,
   DefaultEnrichmentTemplate,
@@ -26,6 +28,9 @@ export function EnrichmentTemplatesPage() {
   const [error, setError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<TabType>('all')
 
+  // P9-040: Dynamic classification values from project classification templates
+  const [availableClassifications, setAvailableClassifications] = useState<Record<string, string[]>>({})
+
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
@@ -34,10 +39,11 @@ export function EnrichmentTemplatesPage() {
   const [selectedEntityType, setSelectedEntityType] = useState<EnrichmentEntityType>('Class')
   const [saving, setSaving] = useState(false)
 
-  // Load templates
+  // Load templates and classifications
   useEffect(() => {
     loadTemplates()
     loadDefaultTemplates()
+    loadAvailableClassifications()
   }, [projectId])
 
   const loadTemplates = async () => {
@@ -61,6 +67,18 @@ export function EnrichmentTemplatesPage() {
       setDefaultTemplates(data)
     } catch (e) {
       console.error('Failed to load default templates:', e)
+    }
+  }
+
+  // P9-040: Load available classification values for this project
+  const loadAvailableClassifications = async () => {
+    if (!projectId) return
+    try {
+      const classifications = await classificationTemplatesApi.getAvailableClassifications(projectId)
+      setAvailableClassifications(classifications)
+    } catch (e) {
+      console.error('Failed to load classifications:', e)
+      // Not critical - will fall back to hardcoded values
     }
   }
 
@@ -101,6 +119,8 @@ export function EnrichmentTemplatesPage() {
           edge_rules: data.edge_rules,
           // P9-031: Include priority
           priority: data.priority,
+          // Include override_existing
+          override_existing: data.override_existing,
         })
         setShowEditModal(false)
       } else {
@@ -259,6 +279,7 @@ export function EnrichmentTemplatesPage() {
           onSave={handleSaveTemplate}
           onCancel={() => setShowCreateModal(false)}
           isLoading={saving}
+          availableClassifications={availableClassifications}
         />
       </Modal>
 
@@ -281,6 +302,7 @@ export function EnrichmentTemplatesPage() {
               setEditingTemplate(null)
             }}
             isLoading={saving}
+            availableClassifications={availableClassifications}
           />
         )}
       </Modal>

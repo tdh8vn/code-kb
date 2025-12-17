@@ -63,7 +63,7 @@ SET
     output_fields = JSON_ARRAY(
         JSON_OBJECT(
             'name', 'feature_code',
-            'field_type', 'string',
+            'field_type', 'String',
             'description', 'Feature code this class belongs to (from defined features list)',
             'required', true
         )
@@ -90,7 +90,7 @@ SET
     output_fields = JSON_ARRAY(
         JSON_OBJECT(
             'name', 'feature_code',
-            'field_type', 'string',
+            'field_type', 'String',
             'description', 'Feature code this method belongs to (from defined features list)',
             'required', true
         )
@@ -118,7 +118,7 @@ SET
     output_fields = JSON_ARRAY(
         JSON_OBJECT(
             'name', 'feature_codes',
-            'field_type', 'string_array',
+            'field_type', 'Array',
             'description', 'Feature codes this module belongs to (from defined features list)',
             'required', true
         )

@@ -1,4 +1,5 @@
 // P9-036: PostIndexConfigPage - Configuration page after indexing
+// P9-040: Dynamic classification values from project configuration
 import { useState, useCallback, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
@@ -21,6 +22,7 @@ import { DynamicNodeTypeEditor } from '@/components/dynamic-node-types'
 import { featuresApi } from '@/services/api/features'
 import { agentConfigApi } from '@/services/api/agent-config'
 import { projectsApi } from '@/services/api/projects'
+import { classificationTemplatesApi } from '@/services/api/classification-templates'
 import type { AgentConfig } from '@/types/agent-config'
 import type { BulkImportFeaturesRequest, BulkImportFeaturesResponse, Feature } from '@/types/feature'
 
@@ -52,6 +54,8 @@ export function PostIndexConfigPage() {
   const [features, setFeatures] = useState<Feature[]>([])
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null)
   const [templates, setTemplates] = useState<Array<{ id: string; template_name: string; entity_type: string }>>([])
+  // P9-040: Dynamic classification values
+  const [availableClassifications, setAvailableClassifications] = useState<Record<string, string[]>>({})
 
   // Load initial data
   useEffect(() => {
@@ -100,6 +104,14 @@ export function PostIndexConfigPage() {
           })))
         } catch {
           // Templates may not be available
+        }
+
+        // P9-040: Load classification values for this project
+        try {
+          const classifications = await classificationTemplatesApi.getAvailableClassifications(projectId)
+          setAvailableClassifications(classifications)
+        } catch {
+          // Not critical - will fall back to hardcoded values
         }
       } catch (err: any) {
         setError(err.message || 'Failed to load project data')
@@ -312,6 +324,7 @@ export function PostIndexConfigPage() {
               projectId={projectId}
               templates={templates}
               onRulesChange={handleRulesChange}
+              availableClassifications={availableClassifications}
             />
           </TabsContent>
 

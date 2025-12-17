@@ -1,9 +1,11 @@
 // Standalone page for Enrichment Rules
+// P9-040: Dynamic classification values from project configuration
 import { useParams, Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { Layout } from '@/components/layout'
 import { EnrichmentRuleEditor } from '@/components/enrichment-rules'
 import { enrichmentTemplatesApi } from '@/services/api/enrichment-templates'
+import { classificationTemplatesApi } from '@/services/api/classification-templates'
 import { ArrowLeft } from 'lucide-react'
 
 interface Template {
@@ -15,10 +17,13 @@ interface Template {
 export function EnrichmentRulesPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const [templates, setTemplates] = useState<Template[]>([])
+  // P9-040: Dynamic classification values
+  const [availableClassifications, setAvailableClassifications] = useState<Record<string, string[]>>({})
 
   useEffect(() => {
     if (projectId) {
       loadTemplates()
+      loadAvailableClassifications()
     }
   }, [projectId])
 
@@ -33,6 +38,18 @@ export function EnrichmentRulesPage() {
       })))
     } catch (e) {
       console.error('Failed to load templates:', e)
+    }
+  }
+
+  // P9-040: Load available classification values for this project
+  const loadAvailableClassifications = async () => {
+    if (!projectId) return
+    try {
+      const classifications = await classificationTemplatesApi.getAvailableClassifications(projectId)
+      setAvailableClassifications(classifications)
+    } catch (e) {
+      console.error('Failed to load classifications:', e)
+      // Not critical - will fall back to hardcoded values
     }
   }
 
@@ -70,6 +87,7 @@ export function EnrichmentRulesPage() {
             projectId={projectId}
             templates={templates}
             onRulesChange={loadTemplates}
+            availableClassifications={availableClassifications}
           />
         </div>
       </div>

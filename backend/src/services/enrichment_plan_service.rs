@@ -118,6 +118,7 @@ impl EnrichmentPlanService {
                 match_condition: None, // Will be fetched if needed for detailed matching
                 description: template.description.clone(), // P9-031
                 node_classifications: template.node_classifications.clone(), // P9-040
+                override_existing: template.override_existing, // Whether to override already enriched nodes
                 created_at: template.created_at.clone(),
                 updated_at: template.created_at.clone(),
             };

@@ -173,7 +173,11 @@ docker-compose up -d falkordb mysql
 docker exec -it falkordb redis-cli
 
 # Access MySQL
-docker exec -it mysql mysql -u root -p
+docker exec -it graphcode_mysql mysql -u graphcode_user -p'graphcode_pass' graphcode
+
+# Alternative MySQL access commands
+docker exec -it graphcode_mysql mysql -u root -p'graphcode_pass' graphcode
+docker exec -it graphcode_mysql mysql -u graphcode_user -p'graphcode_pass' -e "SHOW TABLES;" graphcode
 
 # Database migrations
 cd backend
@@ -484,7 +488,7 @@ MYSQL_HOST=localhost
 MYSQL_PORT=3306
 MYSQL_DATABASE=graphcode
 MYSQL_USER=graphcode_user
-MYSQL_PASSWORD=your_password
+MYSQL_PASSWORD=graphcode_pass
 
 # FalkorDB (Graph + Vector)
 FALKORDB_HOST=localhost

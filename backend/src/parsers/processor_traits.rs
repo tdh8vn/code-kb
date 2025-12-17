@@ -113,10 +113,10 @@ pub trait DefinitionProcessor: Send + Sync {
     ) -> ParserResult<ProcessingResult>;
 
     /// Extract function definitions from an AST.
-    fn extract_functions(&self, root: Node, source: &[u8], language: Language) -> Vec<FunctionDef>;
+    fn extract_functions(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef>;
 
     /// Extract class definitions from an AST.
-    fn extract_classes(&self, root: Node, source: &[u8], language: Language) -> Vec<ClassDef>;
+    fn extract_classes(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<ClassDef>;
 
     /// Resolve external packages after all files have been processed.
     ///

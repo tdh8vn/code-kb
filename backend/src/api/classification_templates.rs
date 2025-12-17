@@ -64,6 +64,35 @@ impl<T> ClassificationTemplateApiResponse<T> {
 }
 
 // ============================================================================
+// CLASSIFICATION VALUES (DYNAMIC)
+// ============================================================================
+
+/// GET /api/projects/{id}/classifications
+///
+/// Get all available classification values for a project.
+/// Returns a map of node_type -> list of classification values from all active templates.
+/// This allows frontend to dynamically populate classification dropdowns without hardcoding.
+pub async fn get_available_classifications(
+    path: web::Path<ProjectPath>,
+    service: web::Data<ClassificationService>,
+    project_service: web::Data<ProjectService>,
+) -> Result<impl Responder, AppError> {
+    // Verify project exists
+    project_service.get_project_internal(&path.project_id).await?;
+
+    let classifications = service
+        .get_available_classifications(&path.project_id)
+        .await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "success": true,
+        "data": {
+            "classifications": classifications
+        }
+    })))
+}
+
+// ============================================================================
 // CLASSIFICATION TEMPLATES CRUD
 // ============================================================================
 
@@ -278,6 +307,7 @@ pub async fn classify_nodes_batch(
 /// Configure classification template routes.
 ///
 /// Routes:
+/// - GET  /api/projects/{id}/classifications - Get available classification values
 /// - GET  /api/projects/{id}/classification-templates
 /// - GET  /api/projects/{id}/classification-templates/{template_id}
 /// - POST /api/projects/{id}/classification-templates
@@ -288,7 +318,11 @@ pub async fn classify_nodes_batch(
 /// - POST /api/projects/{id}/classify/batch
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
-        web::scope("/api/projects/{id}")
+        web::scope("/projects/{id}")
+            .route(
+                "/classifications",
+                web::get().to(get_available_classifications),
+            )
             .route(
                 "/classification-templates",
                 web::get().to(list_classification_templates),

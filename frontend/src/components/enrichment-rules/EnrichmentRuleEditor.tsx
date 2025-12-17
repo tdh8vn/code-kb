@@ -1,4 +1,5 @@
 // P9-020: EnrichmentRuleEditor - Editor for enrichment rules
+// P9-040: Dynamic classification values from project configuration
 import { useState, useCallback, useEffect } from 'react'
 import {
   Plus,
@@ -32,6 +33,8 @@ interface EnrichmentRuleEditorProps {
   projectId: string
   templates?: Array<{ id: string; template_name: string; entity_type: string }>
   onRulesChange?: () => void
+  /** P9-040: Dynamic classification values from project classification templates */
+  availableClassifications?: Record<string, string[]>
 }
 
 interface EditingRule {
@@ -63,8 +66,8 @@ const DEFAULT_RULE: EditingRule = {
 
 const NODE_TYPES = ['Function', 'Class', 'Method', 'Module', 'Interface', 'Enum']
 
-// P9-040: Common classification values for suggestions
-const CLASSIFICATIONS = [
+// P9-040: Fallback classification values (used only when no dynamic values are available)
+const FALLBACK_CLASSIFICATIONS = [
   'Entity', 'DTO', 'Service', 'Controller', 'Repository', 'View',
   'BatchJob', 'Exception', 'Config', 'Utility', 'Factory', 'Mapper',
   'Validator', 'Client', 'APIHandler', 'EventHandler', 'CRUD',
@@ -75,6 +78,7 @@ export function EnrichmentRuleEditor({
   projectId,
   templates = [],
   onRulesChange,
+  availableClassifications,
 }: EnrichmentRuleEditorProps) {
   const [rules, setRules] = useState<EnrichmentRule[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -90,6 +94,16 @@ export function EnrichmentRuleEditor({
     ruleName?: string
     action?: string
   } | null>(null)
+
+  // P9-040: Get classification options - prefer dynamic values, fallback to hardcoded
+  const getClassificationOptions = (): string[] => {
+    if (availableClassifications && Object.keys(availableClassifications).length > 0) {
+      // Merge all classification values from all node types
+      const allValues = Object.values(availableClassifications).flat()
+      return [...new Set(allValues)]
+    }
+    return FALLBACK_CLASSIFICATIONS
+  }
 
   // Load rules
   const loadRules = useCallback(async () => {
@@ -398,12 +412,15 @@ export function EnrichmentRuleEditor({
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
             >
               <option value="">Any classification</option>
-              {CLASSIFICATIONS.map((cls) => (
+              {getClassificationOptions().map((cls) => (
                 <option key={cls} value={cls}>{cls}</option>
               ))}
             </select>
             <p className="text-xs text-gray-500 mt-1">
               Match nodes with this classification from Two-Step Enrichment Step 1
+              {availableClassifications && Object.keys(availableClassifications).length > 0 && (
+                <span className="text-green-600 ml-1">(Using project's classification templates)</span>
+              )}
             </p>
           </div>
 

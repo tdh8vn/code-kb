@@ -59,6 +59,8 @@ export interface EnrichmentTemplate {
   priority?: number
   /** P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"]) */
   node_classifications?: string[] | null
+  /** Whether to override existing enriched data when running enrichment (default: false) */
+  override_existing: boolean
   created_at: string
   updated_at: string
 }
@@ -77,6 +79,8 @@ export interface DefaultEnrichmentTemplate {
   edge_rules?: EdgeRule[] | null
   /** P9-040: Node classifications this template applies to */
   node_classifications?: string[] | null
+  /** Whether to override existing enriched data when running enrichment (default: false) */
+  override_existing: boolean
   display_order: number
 }
 
@@ -88,6 +92,8 @@ export interface EnrichmentTemplateInfo {
   is_active: boolean
   is_system: boolean
   field_count: number
+  /** Whether to override existing enriched data when running enrichment (default: false) */
+  override_existing: boolean
   created_at: string
 }
 
@@ -108,6 +114,8 @@ export interface CreateEnrichmentTemplateRequest {
   is_active?: boolean
   /** P9-040: Node classifications this template applies to */
   node_classifications?: string[]
+  /** Whether to override existing enriched data when running enrichment (default: false) */
+  override_existing?: boolean
 }
 
 export interface UpdateEnrichmentTemplateRequest {
@@ -126,6 +134,8 @@ export interface UpdateEnrichmentTemplateRequest {
   priority?: number
   /** P9-040: Node classifications this template applies to */
   node_classifications?: string[]
+  /** Whether to override existing enriched data when running enrichment */
+  override_existing?: boolean
 }
 
 export interface CreateFromDefaultRequest {

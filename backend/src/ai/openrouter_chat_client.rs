@@ -23,7 +23,7 @@ use super::{
 };
 
 /// Maximum number of retries for transient errors
-const MAX_RETRIES: u32 = 3;
+const MAX_RETRIES: u32 = 5;
 /// Base delay for exponential backoff (in milliseconds)
 const BASE_DELAY_MS: u64 = 1000;
 /// Maximum delay between retries (in milliseconds)

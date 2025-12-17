@@ -1,10 +1,19 @@
 // P9-040: Node Classification Types for Two-Step Enrichment
 
 // ============================================================================
-// CLASSIFICATION ENUMS
+// CLASSIFICATION ENUMS (DEPRECATED)
+// ============================================================================
+// NOTE: These hardcoded types are DEPRECATED. Classification values should now
+// be loaded dynamically from the project's Classification Templates using:
+//   classificationTemplatesApi.getAvailableClassifications(projectId)
+//
+// These types remain for backward compatibility but will be removed in future.
 // ============================================================================
 
-/** Class classifications */
+/**
+ * Class classifications
+ * @deprecated Use dynamic classifications from classificationTemplatesApi.getAvailableClassifications()
+ */
 export type ClassClassification =
   | 'Entity'
   | 'DTO'
@@ -22,7 +31,10 @@ export type ClassClassification =
   | 'Client'
   | 'Unknown'
 
-/** Method classifications */
+/**
+ * Method classifications
+ * @deprecated Use dynamic classifications from classificationTemplatesApi.getAvailableClassifications()
+ */
 export type MethodClassification =
   | 'APIHandler'
   | 'EventHandler'

@@ -89,8 +89,7 @@ impl std::str::FromStr for EnrichmentEntityType {
 // ============================================================================
 
 /// Field type enumeration for enrichment output fields
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FieldType {
     /// Simple types: String, Integer, Float, Boolean
     Simple(String),
@@ -100,6 +99,170 @@ pub enum FieldType {
     Array { Array: String },
     /// Object with nested field definitions
     Object { Object: Vec<FieldDefinition> },
+}
+
+// Custom serializer for FieldType
+impl Serialize for FieldType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+
+        match self {
+            FieldType::Simple(s) => s.serialize(serializer),
+            FieldType::Enum { Enum: values } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("Enum", values)?;
+                map.end()
+            }
+            FieldType::Array { Array: inner_type } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("Array", inner_type)?;
+                map.end()
+            }
+            FieldType::Object { Object: fields } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("Object", fields)?;
+                map.end()
+            }
+        }
+    }
+}
+
+/// Custom deserializer for FieldType that handles multiple formats
+mod field_type_deserializer {
+    use serde::{self, Deserialize, Deserializer};
+    use serde_json::Value;
+    use super::FieldType;
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<FieldType, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+
+        match value {
+            // Simple string format: "String" or "Array"
+            Value::String(s) => {
+                match s.as_str() {
+                    "Array" => Ok(FieldType::Array { Array: "String".to_string() }),
+                    _ => Ok(FieldType::Simple(s)),
+                }
+            }
+
+            // Object format: {"Enum": [...]} or {"Array": "String"} or {"Object": [...]}
+            Value::Object(mut map) => {
+                if let Some(enum_val) = map.remove("Enum") {
+                    match enum_val {
+                        Value::Array(arr) => {
+                            let strings: Result<Vec<String>, _> = arr
+                                .into_iter()
+                                .map(|v| match v {
+                                    Value::String(s) => Ok(s),
+                                    _ => Err(serde::de::Error::custom("Expected string in Enum array")),
+                                })
+                                .collect();
+                            Ok(FieldType::Enum { Enum: strings? })
+                        }
+                        Value::Object(mut obj) => {
+                            // Handle nested case: {"Enum": {"Enum": [...]}}
+                            if let Some(nested_val) = obj.remove("Enum") {
+                                match nested_val {
+                                    Value::Array(arr) => {
+                                        let strings: Result<Vec<String>, _> = arr
+                                            .into_iter()
+                                            .map(|v| match v {
+                                                Value::String(s) => Ok(s),
+                                                _ => Err(serde::de::Error::custom("Expected string in nested Enum array")),
+                                            })
+                                            .collect();
+                                        Ok(FieldType::Enum { Enum: strings? })
+                                    }
+                                    _ => Err(serde::de::Error::custom(format!("Expected array in nested Enum, got: {:?}", nested_val))),
+                                }
+                            } else {
+                                Err(serde::de::Error::custom("Invalid nested Enum object format"))
+                            }
+                        }
+                        _ => Err(serde::de::Error::custom("Expected array or object for Enum field")),
+                    }
+                } else if let Some(array_val) = map.remove("Array") {
+                    // Array can be either a string (e.g., "String") or an object (e.g., {"Object": {...}})
+                    match array_val {
+                        Value::String(s) => Ok(FieldType::Array { Array: s }),
+                        Value::Object(mut obj) => {
+                            // Handle nested case: {"Array": {"Array": "String"}}
+                            if let Some(nested_val) = obj.get("Array") {
+                                match nested_val {
+                                    Value::String(s) => Ok(FieldType::Array { Array: s.clone() }),
+                                    _ => Err(serde::de::Error::custom(format!("Expected string in nested Array, got: {:?}", nested_val))),
+                                }
+                            } else {
+                                // Convert the object to JSON string for storage
+                                let json_str = serde_json::to_string(&obj)
+                                    .map_err(|e| serde::de::Error::custom(format!("Failed to serialize Array object: {}", e)))?;
+                                Ok(FieldType::Array { Array: json_str })
+                            }
+                        }
+                        _ => {
+                            // Debug: log the actual value
+                            eprintln!("DEBUG: Array field value: {:?}", array_val);
+                            Err(serde::de::Error::custom(format!("Expected string or object for Array field, got: {:?}", array_val)))
+                        }
+                    }
+                } else if let Some(object_val) = map.remove("Object") {
+                    match object_val {
+                        Value::Array(arr) => {
+                            // Deserialize nested FieldDefinitions
+                            match serde_json::from_value(Value::Array(arr)) {
+                                Ok(fields) => Ok(FieldType::Object { Object: fields }),
+                                Err(e) => Err(serde::de::Error::custom(format!("Failed to deserialize Object fields: {}", e))),
+                            }
+                        }
+                        Value::Object(_) => {
+                            // Object contains a schema definition, convert to JSON string
+                            let schema_str = serde_json::to_string(&object_val)
+                                .map_err(|e| serde::de::Error::custom(format!("Failed to serialize Object schema: {}", e)))?;
+                            Ok(FieldType::Object { Object: vec![
+                                super::FieldDefinition {
+                                    field_name: "schema".to_string(),
+                                    field_type: FieldType::Simple("Object".to_string()),
+                                    description: schema_str,
+                                    is_required: false,
+                                    default_value: None,
+                                    example: None,
+                                }
+                            ]})
+                        }
+                        _ => {
+                            // Debug: log the actual value
+                            eprintln!("DEBUG: Object field value: {:?}", object_val);
+                            Err(serde::de::Error::custom(format!("Expected array or object for Object field, got: {:?}", object_val)))
+                        }
+                    }
+                } else if let Some(simple_val) = map.remove("Simple") {
+                    // Handle wrapped case: {"Simple": "String"}
+                    match simple_val {
+                        Value::String(s) => Ok(FieldType::Simple(s)),
+                        _ => Err(serde::de::Error::custom(format!("Expected string in Simple wrapper, got: {:?}", simple_val))),
+                    }
+                } else {
+                    Err(serde::de::Error::custom(format!("Unknown field type object format. Keys: {:?}", map.keys().collect::<Vec<_>>())))
+                }
+            }
+
+            _ => Err(serde::de::Error::custom("Invalid field type format")),
+        }
+    }
+}
+
+/// Custom deserializer for field_type that handles both string and object formats
+fn deserialize_field_type<'de, D>(deserializer: D) -> Result<FieldType, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    field_type_deserializer::deserialize(deserializer)
 }
 
 impl Default for FieldType {
@@ -113,8 +276,8 @@ impl Default for FieldType {
 pub struct FieldDefinition {
     /// Field name (e.g., "business_purpose", "feature_code")
     pub field_name: String,
-    /// Field type
-    #[serde(default)]
+    /// Field type (accepts both string and object formats)
+    #[serde(default, deserialize_with = "deserialize_field_type")]
     pub field_type: FieldType,
     /// Human-readable description for the LLM
     pub description: String,
@@ -191,6 +354,8 @@ pub struct EnrichmentTemplateRow {
     pub description: Option<String>,
     /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
     pub node_classifications: Option<serde_json::Value>,
+    /// Whether to override existing enriched data when running enrichment (default: false)
+    pub override_existing: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -211,6 +376,8 @@ pub struct DefaultEnrichmentTemplateRow {
     pub edge_rules: Option<serde_json::Value>,
     /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
     pub node_classifications: Option<serde_json::Value>,
+    /// Whether to override existing enriched data when running enrichment (default: false)
+    pub override_existing: bool,
     pub display_order: i32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
@@ -247,6 +414,8 @@ pub struct EnrichmentTemplateResponse {
     pub description: Option<String>,
     /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
     pub node_classifications: Option<Vec<String>>,
+    /// Whether to override existing enriched data when running enrichment (default: false)
+    pub override_existing: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -307,6 +476,7 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             match_condition,
             description: row.description,
             node_classifications,
+            override_existing: row.override_existing,
             created_at: row.created_at.to_rfc3339(),
             updated_at: row.updated_at.to_rfc3339(),
         })
@@ -329,6 +499,8 @@ pub struct DefaultEnrichmentTemplateResponse {
     pub edge_rules: Option<Vec<EdgeRule>>,
     /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
     pub node_classifications: Option<Vec<String>>,
+    /// Whether to override existing enriched data when running enrichment (default: false)
+    pub override_existing: bool,
     pub display_order: i32,
 }
 
@@ -336,7 +508,14 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
     type Error = serde_json::Error;
 
     fn try_from(row: DefaultEnrichmentTemplateRow) -> Result<Self, Self::Error> {
-        let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)?;
+        // Debug log to see what we're trying to parse
+        log::debug!("Parsing required_fields for template {}: {:?}", row.id, row.required_fields);
+
+        let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)
+            .map_err(|e| {
+                log::error!("Failed to parse required_fields for template {}: {}", row.id, e);
+                e
+            })?;
         let output_fields: Option<Vec<OutputFieldDef>> = row
             .output_fields
             .as_ref()
@@ -365,6 +544,7 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
             output_fields,
             edge_rules,
             node_classifications,
+            override_existing: row.override_existing,
             display_order: row.display_order,
         })
     }
@@ -388,6 +568,8 @@ pub struct EnrichmentTemplateInfo {
     pub description: Option<String>,
     /// P9-040: Node classifications this template applies to
     pub node_classifications: Option<Vec<String>>,
+    /// Whether to override existing enriched data when running enrichment (default: false)
+    pub override_existing: bool,
     pub created_at: String,
 }
 
@@ -422,6 +604,7 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
             has_conditions,
             description: row.description,
             node_classifications,
+            override_existing: row.override_existing,
             created_at: row.created_at.to_rfc3339(),
         })
     }
@@ -467,6 +650,9 @@ pub struct CreateEnrichmentTemplateRequest {
     pub description: Option<String>,
     /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
     pub node_classifications: Option<Vec<String>>,
+    /// Whether to override existing enriched data when running enrichment (default: false)
+    #[serde(default)]
+    pub override_existing: bool,
 }
 
 fn default_priority() -> i32 {
@@ -512,6 +698,8 @@ pub struct UpdateEnrichmentTemplateRequest {
     pub is_active: Option<bool>,
     /// P9-040: Node classifications this template applies to (e.g., ["Entity", "DTO"])
     pub node_classifications: Option<Vec<String>>,
+    /// Whether to override existing enriched data when running enrichment
+    pub override_existing: Option<bool>,
 }
 
 /// Request to create from default template
@@ -562,6 +750,7 @@ pub struct FeatureContext {
     pub name: String,
     pub description: String,
 }
+
 
 // ============================================================================
 // TESTS

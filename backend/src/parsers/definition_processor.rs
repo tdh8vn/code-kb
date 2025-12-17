@@ -898,7 +898,7 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
 
         // Extract top-level functions
         let root = tree.root_node();
-        let functions = self.extract_functions(root, source, language);
+        let functions = self.extract_functions(root, source, language, file_path);
 
         for func in functions {
             // Create Function node
@@ -906,7 +906,7 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
         }
 
         // Extract classes
-        let classes = self.extract_classes(root, source, language);
+        let classes = self.extract_classes(root, source, language, file_path);
 
         for class in classes {
             // Create Class node
@@ -914,7 +914,7 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
         }
 
         // Extract and ingest methods from classes
-        let methods = self.extract_methods(root, source, language);
+        let methods = self.extract_methods(root, source, language, file_path);
         for method in methods {
             self.ingest_method(&method, &module_qn, language, &mut result)?;
         }
@@ -927,17 +927,19 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
         Ok(result)
     }
 
-    fn extract_functions(&self, root: Node, source: &[u8], language: Language) -> Vec<FunctionDef> {
+    fn extract_functions(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef> {
         use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+
+        let path_buf = file_path.to_path_buf();
 
         // Use language-specific extractor
         match language {
-            Language::Python => python::extract_functions(root, source, &PathBuf::from("")),
+            Language::Python => python::extract_functions(root, source, &path_buf),
             Language::JavaScript | Language::TypeScript => {
-                javascript::extract_functions(root, source, &PathBuf::from(""), language)
+                javascript::extract_functions(root, source, &path_buf, language)
             }
-            Language::Java => java::extract_functions(root, source, &PathBuf::from("")),
-            Language::Rust => rust_lang::extract_functions(root, source, &PathBuf::from("")),
+            Language::Java => java::extract_functions(root, source, &path_buf),
+            Language::Rust => rust_lang::extract_functions(root, source, &path_buf),
             _ => {
                 // For unsupported languages, return empty vector
                 Vec::new()
@@ -945,17 +947,19 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
         }
     }
 
-    fn extract_classes(&self, root: Node, source: &[u8], language: Language) -> Vec<ClassDef> {
+    fn extract_classes(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<ClassDef> {
         use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+
+        let path_buf = file_path.to_path_buf();
 
         // Use language-specific extractor
         match language {
-            Language::Python => python::extract_classes(root, source, &PathBuf::from("")),
+            Language::Python => python::extract_classes(root, source, &path_buf),
             Language::JavaScript | Language::TypeScript => {
-                javascript::extract_classes(root, source, &PathBuf::from(""))
+                javascript::extract_classes(root, source, &path_buf)
             }
-            Language::Java => java::extract_classes(root, source, &PathBuf::from("")),
-            Language::Rust => rust_lang::extract_classes(root, source, &PathBuf::from("")),
+            Language::Java => java::extract_classes(root, source, &path_buf),
+            Language::Rust => rust_lang::extract_classes(root, source, &path_buf),
             _ => {
                 // For unsupported languages, return empty vector
                 Vec::new()
@@ -1042,17 +1046,19 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
 
 impl DefinitionProcessorImpl {
     /// Extract methods from all classes.
-    fn extract_methods(&self, root: Node, source: &[u8], language: Language) -> Vec<FunctionDef> {
+    fn extract_methods(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef> {
         use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+
+        let path_buf = file_path.to_path_buf();
 
         // Use language-specific method extractor
         match language {
-            Language::Python => python::extract_methods(root, source, &PathBuf::from("")),
+            Language::Python => python::extract_methods(root, source, &path_buf),
             Language::JavaScript | Language::TypeScript => {
-                javascript::extract_methods(root, source, &PathBuf::from(""), language)
+                javascript::extract_methods(root, source, &path_buf, language)
             }
-            Language::Java => java::extract_methods(root, source, &PathBuf::from("")),
-            Language::Rust => rust_lang::extract_methods(root, source, &PathBuf::from("")),
+            Language::Java => java::extract_methods(root, source, &path_buf),
+            Language::Rust => rust_lang::extract_methods(root, source, &path_buf),
             _ => {
                 // For unsupported languages, return empty vector
                 Vec::new()

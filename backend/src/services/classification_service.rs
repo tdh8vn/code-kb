@@ -15,18 +15,19 @@ use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 use uuid::Uuid;
 
-use crate::ai::{LLMProvider, LLMConfig, ChatMessage};
+use crate::ai::{LLMProvider, LLMConfig};
 use crate::error::AppError;
 use crate::models::classification_template::{
     ClassificationTemplateRow, ClassificationTemplateResponse, ClassificationTemplateInfo,
     CreateClassificationTemplateRequest, UpdateClassificationTemplateRequest,
-    ListClassificationTemplatesQuery, ClassificationInput, ClassificationMetadata,
+    ListClassificationTemplatesQuery, ClassificationInput,
     ClassificationTemplateContext, TestClassificationRequest, TestClassificationResponse,
 };
 use crate::models::node_classification::{
     DetectionRule, DetectionConditions, DetectionMethod, ClassificationResult,
 };
 use crate::models::project_config::ProjectConfigRow;
+use super::project_logger::{log_info, log_debug, log_error, log_step_start, log_step_end, log_data};
 
 /// LLM response for classification
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +256,43 @@ impl ClassificationService {
 
         row.try_into()
             .map_err(|e: serde_json::Error| AppError::InternalError(e.to_string()))
+    }
+
+    /// Get all available classification values for a project.
+    /// Returns a map of node_type -> list of classification values from all active templates.
+    pub async fn get_available_classifications(
+        &self,
+        project_id: &str,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, AppError> {
+        let rows = sqlx::query_as::<_, ClassificationTemplateRow>(
+            r#"SELECT id, project_id, node_type, template_name, classification_values,
+                      detection_rules, prompt_template, model_config, is_active,
+                      created_at, updated_at
+               FROM classification_templates
+               WHERE project_id = ? AND is_active = TRUE
+               ORDER BY node_type"#
+        )
+        .bind(project_id)
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+
+        let mut classifications: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+
+        for row in rows {
+            let node_type = row.node_type.clone();
+            // classification_values is serde_json::Value (not optional)
+            if let Ok(values) = serde_json::from_value::<Vec<String>>(row.classification_values.clone()) {
+                let entry = classifications.entry(node_type).or_insert_with(Vec::new);
+                for v in values {
+                    if !entry.contains(&v) {
+                        entry.push(v);
+                    }
+                }
+            }
+        }
+
+        Ok(classifications)
     }
 
     /// List classification templates for a project.
@@ -529,15 +567,40 @@ impl ClassificationService {
             debug!("Classifying {} via LLM with {} classification values",
                 input.qualified_name, template.classification_values.len());
 
+            // Log LLM classification request
+            log_step_start(project_id, "CLASSIFY_LLM", &format!(
+                "Classification for {} ({})", input.qualified_name, input.node_type
+            ));
+            log_debug(project_id, "CLASSIFY_REQUEST", &format!(
+                "Valid classifications: {:?}", template.classification_values
+            ));
+            log_data(project_id, "CLASSIFY_PROMPT", "prompt", &prompt);
+
             // Call LLM
             match self.classify_with_llm(llm_provider.as_ref(), &prompt, &template.classification_values).await {
                 Ok(result) => {
                     let elapsed = start.elapsed();
+                    // Log LLM classification response
+                    log_info(project_id, "CLASSIFY_RESPONSE", &format!(
+                        "Classification: {}, Confidence: {:.2}, Reason: {:?}",
+                        result.node_classification, result.confidence, result.reason
+                    ));
+                    log_step_end(project_id, "CLASSIFY_LLM", &format!(
+                        "Classification for {}", input.qualified_name
+                    ), true);
+
                     info!("LLM classified {} as {} (conf: {:.2}) in {:?}",
                         input.qualified_name, result.node_classification, result.confidence, elapsed);
                     return Ok(result);
                 }
                 Err(e) => {
+                    log_error(project_id, "CLASSIFY_LLM", &format!(
+                        "LLM classification failed for {}: {}", input.qualified_name, e
+                    ));
+                    log_step_end(project_id, "CLASSIFY_LLM", &format!(
+                        "Classification for {}", input.qualified_name
+                    ), false);
+
                     warn!("LLM classification failed for {}: {}", input.qualified_name, e);
                     // Fall through to Unknown
                 }

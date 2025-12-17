@@ -43,10 +43,12 @@ use super::indexing_job_service::{
     IndexingJobService, IndexingJob, IndexingStage, IndexingStats, StageProgress,
 };
 use super::indexing_pubsub_service::IndexingPubSubService;
+use super::project_logger::{log_info, log_debug, log_warn, log_error, log_step_start, log_step_end, log_data, log_separator};
 use super::project_service::ProjectService;
 use super::storage_service::StorageService;
 use super::custom_enrichment_service::{CustomEnrichmentService, CustomEnrichmentInput};
 use super::dynamic_node_type_service::DynamicNodeTypeService;
+use super::enrichment_rule_service::EnrichmentRuleService;
 
 /// Worker configuration
 #[derive(Debug, Clone)]
@@ -100,6 +102,8 @@ pub struct IndexingWorker {
     dynamic_node_type_service: Option<DynamicNodeTypeService>,
     /// Optional LLMProvider for dynamic node extraction
     llm_provider: Option<Arc<dyn LLMProvider>>,
+    /// EnrichmentRuleService for rule-based filtering and priority ordering
+    rule_service: Option<EnrichmentRuleService>,
     config: WorkerConfig,
     state: Arc<RwLock<WorkerState>>,
     shutdown_tx: broadcast::Sender<()>,
@@ -126,6 +130,7 @@ impl IndexingWorker {
             custom_enrichment_service: None,
             dynamic_node_type_service: None,
             llm_provider: None,
+            rule_service: None,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -152,6 +157,7 @@ impl IndexingWorker {
             custom_enrichment_service: None,
             dynamic_node_type_service: None,
             llm_provider: None,
+            rule_service: None,
             config,
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -167,6 +173,7 @@ impl IndexingWorker {
         project_service: ProjectService,
         falkordb_client: FalkorDBClient,
         custom_enrichment_service: Option<CustomEnrichmentService>,
+        rule_service: Option<EnrichmentRuleService>,
     ) -> Self {
         let (shutdown_tx, _) = broadcast::channel(1);
         Self {
@@ -178,6 +185,7 @@ impl IndexingWorker {
             custom_enrichment_service,
             dynamic_node_type_service: None,
             llm_provider: None,
+            rule_service,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -195,6 +203,7 @@ impl IndexingWorker {
         custom_enrichment_service: Option<CustomEnrichmentService>,
         dynamic_node_type_service: Option<DynamicNodeTypeService>,
         llm_provider: Option<Arc<dyn LLMProvider>>,
+        rule_service: Option<EnrichmentRuleService>,
     ) -> Self {
         let (shutdown_tx, _) = broadcast::channel(1);
         Self {
@@ -206,6 +215,7 @@ impl IndexingWorker {
             custom_enrichment_service,
             dynamic_node_type_service,
             llm_provider,
+            rule_service,
             config: WorkerConfig::default(),
             state: Arc::new(RwLock::new(WorkerState::Idle)),
             shutdown_tx,
@@ -732,54 +742,127 @@ impl IndexingWorker {
         let graph_name = get_graph_name(project_id);
         let batch_size = job.config.enrichment_batch_size;
 
-        log::info!("Starting LLM enrichment for job {} with batch size {}", job_id, batch_size);
+        log_separator(project_id, "LLM ENRICHMENT STAGE");
+        log_info(project_id, "ENRICHMENT", &format!(
+            "Starting LLM enrichment for job {} with batch_size={}",
+            job_id, batch_size
+        ));
+        log_data(project_id, "ENRICHMENT", "graph_name", &graph_name);
+
+        // Check if any active rule has override_existing=true
+        let override_existing = if let Some(ref rule_service) = self.rule_service {
+            rule_service.has_override_existing_rule(project_id).await.unwrap_or(false)
+        } else {
+            false
+        };
+        log_info(project_id, "ENRICHMENT", &format!(
+            "override_existing={} (will {} already-enriched entities)",
+            override_existing,
+            if override_existing { "include" } else { "skip" }
+        ));
 
         // Query entities from FalkorDB that need enrichment
-        // Get Classes, Methods, and Modules
-        let entities = self.query_entities_for_enrichment(project_id, &graph_name).await?;
+        log_step_start(project_id, "ENRICHMENT", "Query entities for enrichment");
+        let entities = self.query_entities_for_enrichment(project_id, &graph_name, override_existing).await?;
+        log_step_end(project_id, "ENRICHMENT", "Query entities for enrichment", true);
+
+        // Sort entities by rule priority (highest priority rules first)
+        log_step_start(project_id, "ENRICHMENT", "Sort entities by rule priority");
+        let entities = self.sort_entities_by_rule_priority(project_id, entities).await?;
         let total_entities = entities.len();
+        log_step_end(project_id, "ENRICHMENT", "Sort entities by rule priority", true);
+
+        // Log entity breakdown by type
+        let class_count = entities.iter().filter(|e| e.entity_type == EnrichmentEntityType::Class).count();
+        let method_count = entities.iter().filter(|e| e.entity_type == EnrichmentEntityType::Method).count();
+        let module_count = entities.iter().filter(|e| e.entity_type == EnrichmentEntityType::Module).count();
+        log_info(project_id, "ENRICHMENT", &format!(
+            "Entity breakdown: {} Classes, {} Methods, {} Modules (total: {})",
+            class_count, method_count, module_count, total_entities
+        ));
 
         if total_entities == 0 {
-            log::info!("No entities to enrich for job {}", job_id);
+            log_warn(project_id, "ENRICHMENT", "No entities to enrich - all may already be enriched");
             return Ok(());
         }
 
-        log::info!("Found {} entities to enrich for job {}", total_entities, job_id);
+        // Log sample entities
+        for (i, entity) in entities.iter().take(5).enumerate() {
+            log_debug(project_id, "ENRICHMENT", &format!(
+                "Sample entity [{}]: type={:?}, qn={}, file_path={}",
+                i, entity.entity_type, entity.qualified_name, entity.file_path
+            ));
+        }
 
         let mut entities_done = 0;
         let mut cost_spent = 0.0;
+        let mut batch_num = 0;
 
         // Process entities in batches
         for batch in entities.chunks(batch_size) {
+            batch_num += 1;
+            log_step_start(project_id, "ENRICHMENT", &format!("Process batch {} ({} entities)", batch_num, batch.len()));
+
             // Check cost limit
             if let Some(max_cost) = job.config.max_enrichment_cost {
                 if cost_spent > max_cost {
-                    log::warn!("Cost limit reached for job {}: ${:.2}", job_id, cost_spent);
+                    log_warn(project_id, "ENRICHMENT", &format!(
+                        "Cost limit reached: ${:.2} > ${:.2}", cost_spent, max_cost
+                    ));
                     break;
                 }
             }
 
             // Enrich batch
             let inputs: Vec<CustomEnrichmentInput> = batch.to_vec();
+            log_debug(project_id, "ENRICHMENT", &format!(
+                "Calling enrich_entities_batch with {} inputs", inputs.len()
+            ));
+
             match enrichment_service.enrich_entities_batch(project_id, inputs).await {
                 Ok(result) => {
                     entities_done += result.success_count + result.failed_count;
-                    cost_spent += (result.success_count as f64) * 0.00002; // $0.02 per 1K
+                    cost_spent += (result.success_count as f64) * 0.00002;
 
-                    if result.failed_count > 0 {
-                        log::warn!(
-                            "Enrichment batch had {} failures out of {} for job {}",
-                            result.failed_count,
-                            result.results.len(),
-                            job_id
-                        );
+                    log_info(project_id, "ENRICHMENT", &format!(
+                        "Batch {} result: success={}, failed={}, time={}ms",
+                        batch_num, result.success_count, result.failed_count, result.total_processing_time_ms
+                    ));
+
+                    // Log details for each result
+                    for res in &result.results {
+                        if res.validation_passed {
+                            log_debug(project_id, "ENRICHMENT", &format!(
+                                "  [OK] {} - classification={:?}, template={}, edges={}",
+                                res.qualified_name,
+                                res.node_classification,
+                                res.template_id,
+                                res.edges_created.len()
+                            ));
+                            // Log edges created
+                            for edge in &res.edges_created {
+                                log_info(project_id, "ENRICHMENT", &format!(
+                                    "    EDGE CREATED: {} -[{}]-> {} (source_field={})",
+                                    res.qualified_name, edge.edge_type, edge.target_qualified_name, edge.source_field
+                                ));
+                            }
+                        } else {
+                            log_warn(project_id, "ENRICHMENT", &format!(
+                                "  [FAIL] {} - errors: {:?}",
+                                res.qualified_name, res.validation_errors
+                            ));
+                        }
                     }
                 }
                 Err(e) => {
-                    log::error!("Enrichment batch failed for job {}: {}", job_id, e);
+                    log_error(project_id, "ENRICHMENT", &format!(
+                        "Batch {} failed: {}", batch_num, e
+                    ));
                     entities_done += batch.len();
                 }
             }
+
+            log_step_end(project_id, "ENRICHMENT", &format!("Process batch {}", batch_num), true);
 
             // Update progress
             self.job_service.update_progress(job_id, entities_done, total_entities, None).await?;
@@ -792,104 +875,310 @@ impl IndexingWorker {
             ).await?;
         }
 
-        log::info!(
-            "LLM enrichment completed for job {}: {} entities, ${:.4} cost",
-            job_id, entities_done, cost_spent
-        );
+        log_separator(project_id, "ENRICHMENT COMPLETE");
+        log_info(project_id, "ENRICHMENT", &format!(
+            "LLM enrichment completed: {} entities processed, ${:.4} cost, {} batches",
+            entities_done, cost_spent, batch_num
+        ));
 
         Ok(())
     }
 
     /// Query entities from FalkorDB for enrichment
+    /// Query entities for enrichment from FalkorDB.
+    ///
+    /// # Arguments
+    /// * `project_id` - Project ID for logging
+    /// * `graph_name` - FalkorDB graph name
+    /// * `override_existing` - If true, include already-enriched entities (for re-enrichment)
     async fn query_entities_for_enrichment(
         &self,
         project_id: &str,
         graph_name: &str,
+        override_existing: bool,
     ) -> Result<Vec<CustomEnrichmentInput>, AppError> {
         let mut entities = Vec::new();
 
-        // Query Classes
-        let class_query = format!(
-            r#"MATCH (c:Class {{tenant_id: '{}'}})
-            WHERE c.custom_enriched IS NULL OR c.custom_enriched = false
+        // Diagnostic: Check total Classes and their enrichment status
+        let diagnostic_query = r#"MATCH (c:Class)
+            RETURN count(c) as total,
+                   sum(CASE WHEN c.custom_enriched = true THEN 1 ELSE 0 END) as enriched,
+                   sum(CASE WHEN NOT EXISTS(c.custom_enriched) OR c.custom_enriched = false THEN 1 ELSE 0 END) as not_enriched"#;
+
+        match self.falkordb_client.query_with_stats(graph_name, diagnostic_query) {
+            Ok(result) => {
+                if result.data.len() > 1 {
+                    let row = &result.data[1];
+                    log::info!("[ENRICHMENT] Class diagnostic: total={}, already_enriched={}, need_enrichment={}",
+                        row.get(0).unwrap_or(&"?".to_string()),
+                        row.get(1).unwrap_or(&"?".to_string()),
+                        row.get(2).unwrap_or(&"?".to_string())
+                    );
+                }
+            }
+            Err(e) => {
+                log::warn!("[ENRICHMENT] Class diagnostic query failed: {}", e);
+            }
+        }
+
+        // Build WHERE clause based on override_existing flag
+        let enriched_filter = if override_existing {
+            "" // No filter - include all entities
+        } else {
+            "WHERE NOT EXISTS(c.custom_enriched) OR c.custom_enriched = false"
+        };
+
+        // Query Classes - conditionally filter by enrichment status
+        let class_query = format!(r#"MATCH (c:Class)
+            {}
             RETURN c.qualified_name as qn, c.name as name, c.file_path as file_path,
-                   c.language as language, c.source_code as source_code, c.docstring as docstring
-            LIMIT 1000"#,
-            project_id
-        );
+                   CASE
+                     WHEN c.qualified_name ENDS WITH 'Test' THEN 'java'
+                     WHEN c.qualified_name CONTAINS '.java.' THEN 'java'
+                     WHEN c.qualified_name CONTAINS '.py.' THEN 'python'
+                     WHEN c.qualified_name CONTAINS '.js.' THEN 'javascript'
+                     WHEN c.qualified_name CONTAINS '.ts.' THEN 'typescript'
+                     WHEN c.qualified_name CONTAINS '.cpp.' OR c.qualified_name CONTAINS '.cc.' THEN 'cpp'
+                     WHEN c.qualified_name CONTAINS '.c.' THEN 'c'
+                     WHEN c.qualified_name CONTAINS '.go.' THEN 'go'
+                     WHEN c.qualified_name CONTAINS '.rs.' THEN 'rust'
+                     WHEN c.qualified_name CONTAINS '.php.' THEN 'php'
+                     WHEN c.qualified_name CONTAINS '.rb.' THEN 'ruby'
+                     WHEN c.qualified_name CONTAINS '.swift.' THEN 'swift'
+                     WHEN c.qualified_name CONTAINS '.kt.' THEN 'kotlin'
+                     WHEN c.qualified_name CONTAINS '.cs.' THEN 'csharp'
+                     ELSE 'java'
+                   END as language,
+                   '' as source_code, '' as docstring
+            LIMIT 1000"#, enriched_filter);
 
-        if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &class_query) {
-            for row in result.data.iter().skip(1) { // Skip header
-                if row.len() >= 5 {
-                    entities.push(CustomEnrichmentInput {
-                        qualified_name: row.get(0).cloned().unwrap_or_default(),
-                        entity_type: EnrichmentEntityType::Class,
-                        name: row.get(1).cloned().unwrap_or_default(),
-                        file_path: row.get(2).cloned().unwrap_or_default(),
-                        language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
-                        source_code: row.get(4).cloned().unwrap_or_default(),
-                        context: row.get(5).cloned().filter(|s| !s.is_empty()),
-                        ..Default::default()
-                    });
+        match self.falkordb_client.query_with_stats(graph_name, &class_query) {
+            Ok(result) => {
+                log::info!("[ENRICHMENT] Class query returned {} rows (including header)", result.data.len());
+                if !result.data.is_empty() {
+                    log::info!("[ENRICHMENT] Class query header: {:?}", result.data.first());
+                    if result.data.len() > 1 {
+                        log::info!("[ENRICHMENT] Class query first data row: {:?}", result.data.get(1));
+                    } else {
+                        log::warn!("[ENRICHMENT] Class query returned header only - no Class entities found (all may have custom_enriched=true)");
+                    }
                 }
+                let mut skipped_rows = 0;
+                for row in result.data.iter().skip(1) { // Skip header
+                    if row.len() >= 5 {
+                        entities.push(CustomEnrichmentInput {
+                            qualified_name: row.get(0).cloned().unwrap_or_default(),
+                            entity_type: EnrichmentEntityType::Class,
+                            name: row.get(1).cloned().unwrap_or_default(),
+                            file_path: row.get(2).cloned().unwrap_or_default(),
+                            language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                            source_code: row.get(4).cloned().unwrap_or_default(),
+                            context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                            ..Default::default()
+                        });
+                    } else {
+                        skipped_rows += 1;
+                        log::warn!("[ENRICHMENT] Skipping Class row with {} columns (expected >= 5): {:?}", row.len(), row);
+                    }
+                }
+                if skipped_rows > 0 {
+                    log::warn!("[ENRICHMENT] Skipped {} Class rows due to insufficient columns", skipped_rows);
+                }
+                log::info!("[ENRICHMENT] Added {} Class entities for enrichment", entities.len());
+            }
+            Err(e) => {
+                log::error!("[ENRICHMENT] Error querying classes for enrichment: {}", e);
             }
         }
 
-        // Query Methods
-        let method_query = format!(
-            r#"MATCH (m:Method {{tenant_id: '{}'}})
-            WHERE m.custom_enriched IS NULL OR m.custom_enriched = false
+        // Query Methods with start_line/end_line for code extraction
+        let method_filter = if override_existing {
+            "" // No filter - include all entities
+        } else {
+            "WHERE NOT EXISTS(m.custom_enriched) OR m.custom_enriched = false"
+        };
+        let method_query = format!(r#"MATCH (m:Method)
+            {}
             RETURN m.qualified_name as qn, m.name as name, m.file_path as file_path,
-                   m.language as language, m.source_code as source_code, m.docstring as docstring
-            LIMIT 1000"#,
-            project_id
-        );
+                   CASE
+                     WHEN m.qualified_name ENDS WITH 'Test' THEN 'java'
+                     WHEN m.qualified_name CONTAINS '.java.' THEN 'java'
+                     WHEN m.qualified_name CONTAINS '.py.' THEN 'python'
+                     WHEN m.qualified_name CONTAINS '.js.' THEN 'javascript'
+                     WHEN m.qualified_name CONTAINS '.ts.' THEN 'typescript'
+                     WHEN m.qualified_name CONTAINS '.cpp.' OR m.qualified_name CONTAINS '.cc.' THEN 'cpp'
+                     WHEN m.qualified_name CONTAINS '.c.' THEN 'c'
+                     WHEN m.qualified_name CONTAINS '.go.' THEN 'go'
+                     WHEN m.qualified_name CONTAINS '.rs.' THEN 'rust'
+                     WHEN m.qualified_name CONTAINS '.php.' THEN 'php'
+                     WHEN m.qualified_name CONTAINS '.rb.' THEN 'ruby'
+                     WHEN m.qualified_name CONTAINS '.swift.' THEN 'swift'
+                     WHEN m.qualified_name CONTAINS '.kt.' THEN 'kotlin'
+                     WHEN m.qualified_name CONTAINS '.cs.' THEN 'csharp'
+                     ELSE 'java'
+                   END as language,
+                   '' as source_code, '' as docstring,
+                   m.start_line as start_line, m.end_line as end_line
+            LIMIT 1000"#, method_filter);
 
-        if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &method_query) {
-            for row in result.data.iter().skip(1) {
-                if row.len() >= 5 {
-                    entities.push(CustomEnrichmentInput {
-                        qualified_name: row.get(0).cloned().unwrap_or_default(),
-                        entity_type: EnrichmentEntityType::Method,
-                        name: row.get(1).cloned().unwrap_or_default(),
-                        file_path: row.get(2).cloned().unwrap_or_default(),
-                        language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
-                        source_code: row.get(4).cloned().unwrap_or_default(),
-                        context: row.get(5).cloned().filter(|s| !s.is_empty()),
-                        ..Default::default()
-                    });
+        match self.falkordb_client.query_with_stats(graph_name, &method_query) {
+            Ok(result) => {
+                log::debug!("Method query returned {} rows (including header)", result.data.len());
+                for row in result.data.iter().skip(1) {
+                    if row.len() >= 5 {
+                        // Parse start_line and end_line (indices 6 and 7)
+                        let start_line = row.get(6)
+                            .and_then(|s| s.parse::<i32>().ok());
+                        let end_line = row.get(7)
+                            .and_then(|s| s.parse::<i32>().ok());
+
+                        entities.push(CustomEnrichmentInput {
+                            qualified_name: row.get(0).cloned().unwrap_or_default(),
+                            entity_type: EnrichmentEntityType::Method,
+                            name: row.get(1).cloned().unwrap_or_default(),
+                            file_path: row.get(2).cloned().unwrap_or_default(),
+                            language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                            source_code: row.get(4).cloned().unwrap_or_default(),
+                            context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                            start_line,
+                            end_line,
+                            ..Default::default()
+                        });
+                    }
                 }
+            }
+            Err(e) => {
+                log::error!("Error querying methods for enrichment: {}", e);
             }
         }
 
-        // Query Modules
-        let module_query = format!(
-            r#"MATCH (m:Module {{tenant_id: '{}'}})
-            WHERE m.custom_enriched IS NULL OR m.custom_enriched = false
+        // Query Modules - use same filter pattern (note: 'm' is reused as node alias)
+        let module_filter = if override_existing {
+            "" // No filter - include all entities
+        } else {
+            "WHERE NOT EXISTS(m.custom_enriched) OR m.custom_enriched = false"
+        };
+        let module_query = format!(r#"MATCH (m:Module)
+            {}
             RETURN m.qualified_name as qn, m.name as name, m.file_path as file_path,
-                   m.language as language, m.source_code as source_code, m.docstring as docstring
-            LIMIT 500"#,
-            project_id
-        );
+                   CASE
+                     WHEN m.qualified_name CONTAINS '.java.' THEN 'java'
+                     WHEN m.qualified_name CONTAINS '.py.' THEN 'python'
+                     WHEN m.qualified_name CONTAINS '.js.' THEN 'javascript'
+                     WHEN m.qualified_name CONTAINS '.ts.' THEN 'typescript'
+                     WHEN m.qualified_name CONTAINS '.cpp.' OR m.qualified_name CONTAINS '.cc.' THEN 'cpp'
+                     WHEN m.qualified_name CONTAINS '.c.' THEN 'c'
+                     WHEN m.qualified_name CONTAINS '.go.' THEN 'go'
+                     WHEN m.qualified_name CONTAINS '.rs.' THEN 'rust'
+                     WHEN m.qualified_name CONTAINS '.php.' THEN 'php'
+                     WHEN m.qualified_name CONTAINS '.rb.' THEN 'ruby'
+                     WHEN m.qualified_name CONTAINS '.swift.' THEN 'swift'
+                     WHEN m.qualified_name CONTAINS '.kt.' THEN 'kotlin'
+                     WHEN m.qualified_name CONTAINS '.cs.' THEN 'csharp'
+                     ELSE 'java'
+                   END as language,
+                   '' as source_code, '' as docstring
+            LIMIT 500"#, module_filter);
 
-        if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &module_query) {
-            for row in result.data.iter().skip(1) {
-                if row.len() >= 5 {
-                    entities.push(CustomEnrichmentInput {
-                        qualified_name: row.get(0).cloned().unwrap_or_default(),
-                        entity_type: EnrichmentEntityType::Module,
-                        name: row.get(1).cloned().unwrap_or_default(),
-                        file_path: row.get(2).cloned().unwrap_or_default(),
-                        language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
-                        source_code: row.get(4).cloned().unwrap_or_default(),
-                        context: row.get(5).cloned().filter(|s| !s.is_empty()),
-                        ..Default::default()
-                    });
+        match self.falkordb_client.query_with_stats(graph_name, &module_query) {
+            Ok(result) => {
+                log::debug!("Module query returned {} rows (including header)", result.data.len());
+                for row in result.data.iter().skip(1) {
+                    if row.len() >= 5 {
+                        entities.push(CustomEnrichmentInput {
+                            qualified_name: row.get(0).cloned().unwrap_or_default(),
+                            entity_type: EnrichmentEntityType::Module,
+                            name: row.get(1).cloned().unwrap_or_default(),
+                            file_path: row.get(2).cloned().unwrap_or_default(),
+                            language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                            source_code: row.get(4).cloned().unwrap_or_default(),
+                            context: row.get(5).cloned().filter(|s| !s.is_empty()),
+                            ..Default::default()
+                        });
+                    }
                 }
+            }
+            Err(e) => {
+                log::error!("Error querying modules for enrichment: {}", e);
             }
         }
 
+        log::info!("Total entities found for enrichment: {}", entities.len());
         Ok(entities)
+    }
+
+    /// Sort entities by enrichment rule priority (highest priority first)
+    ///
+    /// This ensures entities matching higher-priority rules are processed first.
+    /// Entities without matching rules are placed at the end.
+    async fn sort_entities_by_rule_priority(
+        &self,
+        project_id: &str,
+        mut entities: Vec<CustomEnrichmentInput>,
+    ) -> Result<Vec<CustomEnrichmentInput>, AppError> {
+        let rule_service = match &self.rule_service {
+            Some(rs) => rs,
+            None => {
+                log::debug!("No rule service available, skipping priority sorting");
+                return Ok(entities);
+            }
+        };
+
+        // Get all active rules in priority order
+        let rules = rule_service.get_active_rules(project_id).await?;
+        if rules.is_empty() {
+            log::debug!("No active rules found, skipping priority sorting");
+            return Ok(entities);
+        }
+
+        log_info(project_id, "RULE_SORT", &format!(
+            "Sorting {} entities by {} active rules (by priority)",
+            entities.len(), rules.len()
+        ));
+
+        // Create a map of entity -> matched rule priority
+        // Higher priority = processed first, so we use negative priority for sorting
+        let mut entity_priorities: Vec<(CustomEnrichmentInput, i32)> = Vec::new();
+
+        for entity in entities.drain(..) {
+            let node_type_str = match entity.entity_type {
+                EnrichmentEntityType::Class => "Class",
+                EnrichmentEntityType::Method => "Method",
+                EnrichmentEntityType::Module => "Module",
+            };
+
+            // Find matching rule for this entity
+            let mut matched_priority: Option<i32> = None;
+            for rule in &rules {
+                if rule_service.rule_matches_entity(&rule, &entity.file_path, node_type_str) {
+                    matched_priority = Some(rule.priority);
+                    break; // First matching rule (highest priority)
+                }
+            }
+
+            // Use matched priority or i32::MIN for entities without matching rules
+            let priority = matched_priority.unwrap_or(i32::MIN);
+            entity_priorities.push((entity, priority));
+        }
+
+        // Sort by priority descending (highest first)
+        entity_priorities.sort_by(|a, b| b.1.cmp(&a.1));
+
+        // Log sorting result
+        let matched_count = entity_priorities.iter().filter(|(_, p)| *p != i32::MIN).count();
+        let unmatched_count = entity_priorities.len() - matched_count;
+        log_info(project_id, "RULE_SORT", &format!(
+            "Sorting complete: {} entities with matching rules, {} without (will be skipped)",
+            matched_count, unmatched_count
+        ));
+
+        // Extract sorted entities
+        let sorted_entities: Vec<CustomEnrichmentInput> = entity_priorities
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+
+        Ok(sorted_entities)
     }
 
     /// Simulated enrichment when LLM is not available
@@ -1029,10 +1318,7 @@ impl IndexingWorker {
         let graph_name = get_graph_name(project_id);
 
         // Query for File nodes count
-        let query = format!(
-            r#"MATCH (f:File {{tenant_id: '{}'}}) RETURN count(f) as count"#,
-            project_id
-        );
+        let query = r#"MATCH (f:File) RETURN count(f) as count"#.to_string();
 
         match self.falkordb_client.query_with_stats(&graph_name, &query) {
             Ok(result) => {
@@ -1061,13 +1347,10 @@ impl IndexingWorker {
         let graph_name = get_graph_name(project_id);
 
         // Query for entities that haven't been enriched yet
-        let query = format!(
-            r#"MATCH (n {{tenant_id: '{}'}})
+        let query = r#"MATCH (n)
             WHERE (n:Class OR n:Method OR n:Module)
-            AND (n.custom_enriched IS NULL OR n.custom_enriched = false)
-            RETURN count(n) as count"#,
-            project_id
-        );
+            AND (NOT EXISTS(n.custom_enriched) OR n.custom_enriched = false)
+            RETURN count(n) as count"#.to_string();
 
         match self.falkordb_client.query_with_stats(&graph_name, &query) {
             Ok(result) => {

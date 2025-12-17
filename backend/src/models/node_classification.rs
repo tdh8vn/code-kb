@@ -4,15 +4,27 @@
 //! - Classification values for different node types (Class, Method, Function, etc.)
 //! - Detection rules for pre-LLM classification (heuristics)
 //! - Classification result structures
+//!
+//! NOTE: The ClassClassification and MethodClassification enums are DEPRECATED.
+//! Classification values should now be loaded dynamically from each project's
+//! Classification Templates stored in the `classification_templates` table.
+//! These enums remain for backward compatibility and common default values.
+//!
+//! Use `ClassificationService::get_available_classifications()` to get
+//! the dynamic classification values for a project.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 // ============================================================================
-// CLASS CLASSIFICATION
+// CLASS CLASSIFICATION (DEPRECATED - Use dynamic classifications)
 // ============================================================================
 
 /// Classification values for Class/ClassType nodes
+///
+/// **DEPRECATED**: This enum contains common defaults only.
+/// Use `ClassificationService::get_available_classifications()` to get
+/// project-specific classification values from Classification Templates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum ClassClassification {
@@ -460,20 +472,6 @@ pub struct NodeMetadata {
     /// For modules: exports
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exports: Option<Vec<String>>,
-}
-
-// ============================================================================
-// CLASSIFICATION INPUT
-// ============================================================================
-
-/// Input for classification service
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ClassificationInput {
-    /// Node type (Class, Method, Module, Function, Enum, etc.)
-    pub node_type: String,
-
-    /// Node metadata
-    pub metadata: NodeMetadata,
 }
 
 // ============================================================================

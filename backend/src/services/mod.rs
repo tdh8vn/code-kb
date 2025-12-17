@@ -1,4 +1,5 @@
 pub mod auth_service;
+pub mod project_logger;
 pub mod project_service;
 pub mod token_blacklist_service;
 pub mod rate_limiter_service;

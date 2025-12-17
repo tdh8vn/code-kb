@@ -58,6 +58,7 @@ use crate::models::{
     DynamicNodeTypeResponse, EdgeRule, MatchStrategy, OutputFieldDef, OutputFieldType,
     DynamicNodeResult, CreatedEdge, DynamicNodeProcessingProgress,
 };
+use crate::services::project_logger::{log_info, log_debug, log_warn, log_error, log_step_start, log_step_end, log_data, log_separator};
 use crate::services::{StorageService, PatternMatcher};
 
 use super::{
@@ -309,8 +310,24 @@ impl DynamicNodeProcessor {
         // Build extraction prompt
         let extraction_prompt = self.build_extraction_prompt(file_path, &content, rule);
 
+        // Log LLM request for DynamicNode extraction
+        log_step_start(project_id, "DYN_LLM_CALL", &format!(
+            "Extraction for {} (rule: {})", file_path, rule.rule_name
+        ));
+        log_debug(project_id, "DYN_LLM_REQUEST", &format!(
+            "Target type: {}, Temperature: {}", rule.target_node_type, self.config.llm_temperature
+        ));
+        log_data(project_id, "DYN_LLM_PROMPT", "prompt", &extraction_prompt);
+
         // Call LLM for extraction
         let extracted_data = self.extract_data(&extraction_prompt, rule).await?;
+
+        // Log LLM response
+        log_data(project_id, "DYN_LLM_RESPONSE", "extracted_data",
+            &serde_json::to_string_pretty(&extracted_data).unwrap_or_default());
+        log_step_end(project_id, "DYN_LLM_CALL", &format!(
+            "Extraction for {}", file_path
+        ), true);
 
         // Validate extracted data against output fields
         self.validate_extracted_data(&extracted_data, &rule.output_fields)?;
@@ -579,6 +596,11 @@ Example format:
     }
 
     /// Create a DynamicNode in FalkorDB
+    ///
+    /// Creates a node with:
+    /// - Primary label: DynamicNode
+    /// - Secondary label: The dynamic_type (e.g., View, Config) for efficient queries
+    /// - node_type property: Same as dynamic_type for compatibility with enrichment queries
     fn create_dynamic_node(
         &self,
         project_id: &str,
@@ -595,13 +617,19 @@ Example format:
         let extracted_data_str = serde_json::to_string(extracted_data)
             .map_err(|e| AppError::InternalError(format!("Failed to serialize extracted data: {}", e)))?;
 
-        // Build Cypher query - escape single quotes in values
+        // Sanitize dynamic_type for use as a label (remove special chars, spaces)
+        let sanitized_label = sanitize_label(dynamic_type);
+
+        // Build Cypher query with secondary label based on dynamic_type
+        // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
+        // Using DynamicNode:{dynamic_type} labels for efficient queries (e.g., MATCH (n:View))
         let query = format!(
-            r#"MERGE (n:DynamicNode {{tenant_id: '{}', qualified_name: '{}'}})
+            r#"MERGE (n:DynamicNode:{} {{qualified_name: '{}'}})
             ON CREATE SET
                 n.id = '{}',
                 n.name = '{}',
                 n.dynamic_type = '{}',
+                n.node_type = '{}',
                 n.file_path = '{}',
                 n.rule_id = '{}',
                 n.extracted_data = '{}',
@@ -610,16 +638,18 @@ Example format:
             ON MATCH SET
                 n.name = '{}',
                 n.dynamic_type = '{}',
+                n.node_type = '{}',
                 n.file_path = '{}',
                 n.rule_id = '{}',
                 n.extracted_data = '{}',
                 n.modified_at = {}
             RETURN n.id as id"#,
-            escape_cypher_string(project_id),
+            sanitized_label,
             escape_cypher_string(qualified_name),
             escape_cypher_string(&node_id),
             escape_cypher_string(name),
             escape_cypher_string(dynamic_type),
+            escape_cypher_string(dynamic_type),  // node_type = dynamic_type
             escape_cypher_string(file_path),
             escape_cypher_string(rule_id),
             escape_cypher_string(&extracted_data_str),
@@ -627,6 +657,7 @@ Example format:
             now,
             escape_cypher_string(name),
             escape_cypher_string(dynamic_type),
+            escape_cypher_string(dynamic_type),  // node_type = dynamic_type
             escape_cypher_string(file_path),
             escape_cypher_string(rule_id),
             escape_cypher_string(&extracted_data_str),
@@ -656,25 +687,44 @@ Example format:
         let mut created_edges = Vec::new();
         let graph_name = get_graph_name(project_id);
 
-        for rule in edge_rules {
+        log_step_start(project_id, "DYN_EDGE_RULES", &format!(
+            "Processing {} edge rules for DynamicNode: {}",
+            edge_rules.len(), source_qualified_name
+        ));
+        log_data(project_id, "DYN_EDGE_RULES", "extracted_data", &serde_json::to_string_pretty(extracted_data).unwrap_or_default());
+
+        for (rule_idx, rule) in edge_rules.iter().enumerate() {
+            log_debug(project_id, "DYN_EDGE_RULES", &format!(
+                "Rule[{}]: field='{}', edge_type='{}', target_type='{}', strategy={:?}",
+                rule_idx, rule.field, rule.edge_type, rule.target_node_type, rule.match_strategy
+            ));
+
             // Get values from the specified field
             let values = self.get_field_values(extracted_data, &rule.field);
 
             if values.is_empty() {
-                debug!("No values found for field '{}' in edge rule", rule.field);
+                log_warn(project_id, "DYN_EDGE_RULES", &format!(
+                    "Rule[{}]: No values found for field '{}' in extracted_data",
+                    rule_idx, rule.field
+                ));
                 continue;
             }
 
-            debug!(
-                "Processing edge rule: {} -> {} via field '{}' ({} values)",
-                rule.edge_type, rule.target_node_type, rule.field, values.len()
-            );
+            log_info(project_id, "DYN_EDGE_RULES", &format!(
+                "Rule[{}]: Found {} values for field '{}': {:?}",
+                rule_idx, values.len(), rule.field, values
+            ));
 
             // For each value, try to find matching target node and create edge
-            for value in values {
+            for (val_idx, value) in values.iter().enumerate() {
+                log_debug(project_id, "DYN_EDGE_RULES", &format!(
+                    "Rule[{}] Value[{}]: Searching for target '{}' (type={}, strategy={:?})",
+                    rule_idx, val_idx, value, rule.target_node_type, rule.match_strategy
+                ));
+
                 let target_qn = self.find_target_node(
                     project_id,
-                    &value,
+                    value,
                     &rule.target_node_type,
                     &rule.match_strategy,
                     rule.regex_pattern.as_deref(),
@@ -682,34 +732,54 @@ Example format:
                 )?;
 
                 if let Some(target_qualified_name) = target_qn {
+                    log_info(project_id, "DYN_EDGE_RULES", &format!(
+                        "Rule[{}] Value[{}]: Found target: {}",
+                        rule_idx, val_idx, target_qualified_name
+                    ));
+
                     // Create edge
-                    self.create_edge(
+                    match self.create_edge(
                         &graph_name,
                         source_qualified_name,
                         &target_qualified_name,
                         &rule.edge_type,
-                        project_id,
-                    )?;
+                    ) {
+                        Ok(_) => {
+                            log_info(project_id, "DYN_EDGE_RULES", &format!(
+                                "DYNAMIC EDGE CREATED: {} -[{}]-> {}",
+                                source_qualified_name, rule.edge_type, target_qualified_name
+                            ));
 
-                    created_edges.push(CreatedEdge {
-                        edge_type: rule.edge_type.clone(),
-                        target_qualified_name: target_qualified_name.clone(),
-                        target_node_type: rule.target_node_type.clone(),
-                        source_field: rule.field.clone(),
-                    });
-
-                    debug!(
-                        "Created edge {} -> {} -> {}",
-                        source_qualified_name, rule.edge_type, target_qualified_name
-                    );
+                            created_edges.push(CreatedEdge {
+                                edge_type: rule.edge_type.clone(),
+                                target_qualified_name: target_qualified_name.clone(),
+                                target_node_type: rule.target_node_type.clone(),
+                                source_field: rule.field.clone(),
+                            });
+                        }
+                        Err(e) => {
+                            log_error(project_id, "DYN_EDGE_RULES", &format!(
+                                "Failed to create edge {} -[{}]-> {}: {}",
+                                source_qualified_name, rule.edge_type, target_qualified_name, e
+                            ));
+                        }
+                    }
                 } else {
-                    debug!(
-                        "No target node found for value '{}' (strategy: {})",
-                        value, rule.match_strategy
-                    );
+                    log_warn(project_id, "DYN_EDGE_RULES", &format!(
+                        "Rule[{}] Value[{}]: NO TARGET FOUND for '{}' (type={}, strategy={:?})",
+                        rule_idx, val_idx, value, rule.target_node_type, rule.match_strategy
+                    ));
                 }
             }
         }
+
+        log_step_end(project_id, "DYN_EDGE_RULES", &format!(
+            "Edge rules for {}", source_qualified_name
+        ), true);
+        log_info(project_id, "DYN_EDGE_RULES", &format!(
+            "Total DynamicNode edges created: {} for {}",
+            created_edges.len(), source_qualified_name
+        ));
 
         Ok(created_edges)
     }
@@ -743,6 +813,11 @@ Example format:
     ) -> Result<Option<String>, AppError> {
         let graph_name = get_graph_name(project_id);
 
+        log_debug(project_id, "DYN_FIND_TARGET", &format!(
+            "Searching for target node: value='{}', type='{}', strategy={:?}, regex={:?}, property={:?}",
+            value, target_node_type, match_strategy, regex_pattern, target_property
+        ));
+
         // Determine which property to match against
         let property = match (match_strategy, target_property) {
             (_, Some(prop)) => prop.to_string(),
@@ -752,18 +827,36 @@ Example format:
             (MatchStrategy::Regex, None) => "qualified_name".to_string(),
         };
 
+        log_debug(project_id, "DYN_FIND_TARGET", &format!(
+            "Using property '{}' for matching", property
+        ));
+
         // Transform value based on strategy
         let match_value = match match_strategy {
             MatchStrategy::Regex => {
                 if let Some(pattern) = regex_pattern {
+                    log_debug(project_id, "DYN_FIND_TARGET", &format!(
+                        "Applying regex pattern '{}' to value '{}'", pattern, value
+                    ));
                     // Apply regex to extract matching part
                     match Regex::new(pattern) {
-                        Ok(re) => re
-                            .captures(value)
-                            .and_then(|caps| caps.get(1).or(caps.get(0)))
-                            .map(|m| m.as_str().to_string())
-                            .unwrap_or_else(|| value.to_string()),
-                        Err(_) => value.to_string(),
+                        Ok(re) => {
+                            let extracted = re
+                                .captures(value)
+                                .and_then(|caps| caps.get(1).or(caps.get(0)))
+                                .map(|m| m.as_str().to_string())
+                                .unwrap_or_else(|| value.to_string());
+                            log_debug(project_id, "DYN_FIND_TARGET", &format!(
+                                "Regex extracted: '{}'", extracted
+                            ));
+                            extracted
+                        }
+                        Err(e) => {
+                            log_warn(project_id, "DYN_FIND_TARGET", &format!(
+                                "Invalid regex pattern '{}': {}", pattern, e
+                            ));
+                            value.to_string()
+                        }
                     }
                 } else {
                     value.to_string()
@@ -773,26 +866,49 @@ Example format:
         };
 
         // Build and execute query
+        // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (n:{} {{tenant_id: '{}'}})
+            r#"MATCH (n:{})
             WHERE n.{} = '{}'
             RETURN n.qualified_name as qn
             LIMIT 1"#,
             target_node_type,
-            escape_cypher_string(project_id),
             property,
             escape_cypher_string(&match_value)
         );
 
+        log_debug(project_id, "DYN_FIND_TARGET", &format!(
+            "Executing query on graph '{}': {}", graph_name, query.replace('\n', " ")
+        ));
+
         let result = self.falkordb_client
             .query_with_stats(&graph_name, &query)
-            .map_err(|e| AppError::DatabaseError(format!("Failed to find target node: {}", e)))?;
+            .map_err(|e| {
+                log_error(project_id, "DYN_FIND_TARGET", &format!(
+                    "Query failed: {}", e
+                ));
+                AppError::DatabaseError(format!("Failed to find target node: {}", e))
+            })?;
+
+        log_debug(project_id, "DYN_FIND_TARGET", &format!(
+            "Query returned {} rows", result.data.len()
+        ));
 
         // Extract qualified_name from result
         // Skip header row if present (data[0] is typically headers)
         if result.data.len() > 1 && !result.data[1].is_empty() {
-            return Ok(Some(result.data[1][0].clone()));
+            let found_qn = result.data[1][0].clone();
+            log_info(project_id, "DYN_FIND_TARGET", &format!(
+                "FOUND target node: {} (searched for '{}' in {}.{})",
+                found_qn, match_value, target_node_type, property
+            ));
+            return Ok(Some(found_qn));
         }
+
+        log_warn(project_id, "DYN_FIND_TARGET", &format!(
+            "NO TARGET FOUND for '{}' (type={}, property={}, match_value='{}')",
+            value, target_node_type, property, match_value
+        ));
 
         Ok(None)
     }
@@ -804,16 +920,14 @@ Example format:
         source_qn: &str,
         target_qn: &str,
         edge_type: &str,
-        tenant_id: &str,
     ) -> Result<(), AppError> {
+        // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (source {{tenant_id: '{}', qualified_name: '{}'}})
-            MATCH (target {{tenant_id: '{}', qualified_name: '{}'}})
+            r#"MATCH (source {{qualified_name: '{}'}})
+            MATCH (target {{qualified_name: '{}'}})
             MERGE (source)-[r:{}]->(target)
             RETURN count(r) as cnt"#,
-            escape_cypher_string(tenant_id),
             escape_cypher_string(source_qn),
-            escape_cypher_string(tenant_id),
             escape_cypher_string(target_qn),
             edge_type
         );
@@ -838,12 +952,10 @@ Example format:
     pub fn delete_project_nodes(&self, project_id: &str) -> Result<usize, AppError> {
         let graph_name = get_graph_name(project_id);
 
-        let query = format!(
-            r#"MATCH (n:DynamicNode {{tenant_id: '{}'}})
+        // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
+        let query = r#"MATCH (n:DynamicNode)
             DETACH DELETE n
-            RETURN count(n) as deleted"#,
-            escape_cypher_string(project_id)
-        );
+            RETURN count(n) as deleted"#.to_string();
 
         let result = self.falkordb_client
             .query_with_stats(&graph_name, &query)
@@ -868,11 +980,11 @@ Example format:
     ) -> Result<usize, AppError> {
         let graph_name = get_graph_name(project_id);
 
+        // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (n:DynamicNode {{tenant_id: '{}', rule_id: '{}'}})
+            r#"MATCH (n:DynamicNode {{rule_id: '{}'}})
             DETACH DELETE n
             RETURN count(n) as deleted"#,
-            escape_cypher_string(project_id),
             escape_cypher_string(rule_id)
         );
 
@@ -1643,7 +1755,6 @@ Example format:
                 &qualified_name,
                 related_qn,
                 "REFERENCES",
-                project_id,
             ) {
                 debug!("Could not create edge to {}: {}", related_qn, e);
             } else {
@@ -1662,7 +1773,6 @@ Example format:
                 &get_graph_name(project_id),
                 &qualified_name,
                 feature_code,
-                project_id,
             ) {
                 debug!("Could not create feature edge to {}: {}", feature_code, e);
             } else {
@@ -1814,16 +1924,14 @@ When done, respond with a JSON object:
         graph_name: &str,
         source_qn: &str,
         feature_code: &str,
-        tenant_id: &str,
     ) -> Result<(), AppError> {
+        // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (source {{tenant_id: '{}', qualified_name: '{}'}})
-            MATCH (feature:Feature {{tenant_id: '{}', code: '{}'}})
+            r#"MATCH (source {{qualified_name: '{}'}})
+            MATCH (feature:Feature {{code: '{}'}})
             MERGE (source)-[r:BELONGS_TO_FEATURE]->(feature)
             RETURN count(r) as cnt"#,
-            escape_cypher_string(tenant_id),
             escape_cypher_string(source_qn),
-            escape_cypher_string(tenant_id),
             escape_cypher_string(feature_code)
         );
 
@@ -1838,6 +1946,33 @@ When done, respond with a JSON object:
 /// Escape a string for use in Cypher queries
 fn escape_cypher_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
+/// Sanitize a string for use as a Cypher label
+///
+/// Labels in Cypher must:
+/// - Start with a letter
+/// - Contain only alphanumeric characters and underscores
+///
+/// Examples:
+/// - "View" -> "View"
+/// - "API Config" -> "APIConfig"
+/// - "123test" -> "Label123test"
+fn sanitize_label(s: &str) -> String {
+    // Remove non-alphanumeric characters (except spaces which we'll remove)
+    let cleaned: String = s
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+
+    // Ensure it starts with a letter
+    if cleaned.is_empty() {
+        "DynamicType".to_string()
+    } else if !cleaned.chars().next().unwrap().is_alphabetic() {
+        format!("Label{}", cleaned)
+    } else {
+        cleaned
+    }
 }
 
 /// Get human-readable type name for a JSON value
@@ -1870,6 +2005,30 @@ mod tests {
         assert_eq!(escape_cypher_string("it's a test"), "it\\'s a test");
         assert_eq!(escape_cypher_string("back\\slash"), "back\\\\slash");
         assert_eq!(escape_cypher_string("both' \\and"), "both\\' \\\\and");
+    }
+
+    #[test]
+    fn test_sanitize_label() {
+        // Normal cases
+        assert_eq!(sanitize_label("View"), "View");
+        assert_eq!(sanitize_label("Config"), "Config");
+        assert_eq!(sanitize_label("JSPView"), "JSPView");
+
+        // With spaces (removed)
+        assert_eq!(sanitize_label("API Config"), "APIConfig");
+        assert_eq!(sanitize_label("My View"), "MyView");
+
+        // With special characters (removed)
+        assert_eq!(sanitize_label("View-Type"), "ViewType");
+        assert_eq!(sanitize_label("config_file"), "configfile");
+
+        // Starting with number (prefixed)
+        assert_eq!(sanitize_label("123View"), "Label123View");
+        assert_eq!(sanitize_label("2DView"), "Label2DView");
+
+        // Empty string (fallback)
+        assert_eq!(sanitize_label(""), "DynamicType");
+        assert_eq!(sanitize_label("---"), "DynamicType");
     }
 
     #[test]

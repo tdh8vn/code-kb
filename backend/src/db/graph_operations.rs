@@ -27,6 +27,9 @@ impl GraphOperations {
         // Create vector indexes for embeddings
         self.create_vector_indexes(&graph_name)?;
 
+        // Create indexes for enrichment queries (Phase 4.2)
+        self.create_enrichment_indexes(&graph_name)?;
+
         log::info!("Initialized graph for project: {}", project_id);
         Ok(())
     }
@@ -120,12 +123,179 @@ impl GraphOperations {
         Ok(())
     }
 
+    /// Create indexes for enrichment queries (Phase 4.2)
+    ///
+    /// These indexes optimize:
+    /// - Querying unenriched entities (custom_enriched = false)
+    /// - Classification-based filtering (node_classification)
+    /// - DynamicNode type queries (node_type)
+    fn create_enrichment_indexes(&self, graph_name: &str) -> Result<(), RedisError> {
+        let enrichable_types = vec![
+            NodeType::Class,
+            NodeType::Method,
+            NodeType::Function,
+            NodeType::Module,
+        ];
+
+        // Index for custom_enriched property (used to find unenriched entities)
+        for node_type in &enrichable_types {
+            let query = format!(
+                "CREATE INDEX FOR (n:{}) ON (n.custom_enriched)",
+                node_type.as_str()
+            );
+            let _ = self.client.query(graph_name, &query);
+        }
+
+        // Index for node_classification property (used for classification-based queries)
+        for node_type in &enrichable_types {
+            let query = format!(
+                "CREATE INDEX FOR (n:{}) ON (n.node_classification)",
+                node_type.as_str()
+            );
+            let _ = self.client.query(graph_name, &query);
+        }
+
+        // Index for DynamicNode.node_type and dynamic_type (used in edge rule queries)
+        let dynamic_node_indexes = vec![
+            "CREATE INDEX FOR (n:DynamicNode) ON (n.node_type)",
+            "CREATE INDEX FOR (n:DynamicNode) ON (n.dynamic_type)",
+            "CREATE INDEX FOR (n:DynamicNode) ON (n.qualified_name)",
+            "CREATE INDEX FOR (n:DynamicNode) ON (n.file_path)",
+        ];
+        for query in dynamic_node_indexes {
+            let _ = self.client.query(graph_name, query);
+        }
+
+        // Index for file_path (used for location-based queries)
+        for node_type in &enrichable_types {
+            let query = format!(
+                "CREATE INDEX FOR (n:{}) ON (n.file_path)",
+                node_type.as_str()
+            );
+            let _ = self.client.query(graph_name, &query);
+        }
+
+        // Index for feature_code (used for BELONGS_TO_FEATURE queries)
+        for node_type in &enrichable_types {
+            let query = format!(
+                "CREATE INDEX FOR (n:{}) ON (n.feature_code)",
+                node_type.as_str()
+            );
+            let _ = self.client.query(graph_name, &query);
+        }
+
+        log::info!("Created enrichment indexes for graph: {}", graph_name);
+        Ok(())
+    }
+
     /// Delete a project graph
     pub fn delete_project_graph(&self, project_id: &str) -> Result<(), RedisError> {
         let graph_name = get_graph_name(project_id);
         self.client.delete_graph(&graph_name)?;
         log::info!("Deleted graph for project: {}", project_id);
         Ok(())
+    }
+
+    /// Migrate existing graph data for enrichment fixes (Phase 5.3)
+    ///
+    /// This function performs the following migrations:
+    /// 1. Adds secondary labels to DynamicNode based on dynamic_type
+    /// 2. Adds node_type property to DynamicNode if missing
+    /// 3. Updates file_path on Class/Method from Module if empty
+    /// 4. Creates enrichment indexes if they don't exist
+    ///
+    /// Returns (nodes_updated, errors)
+    pub fn migrate_enrichment_data(&self, project_id: &str) -> Result<MigrationResult, RedisError> {
+        let graph_name = get_graph_name(project_id);
+        let mut result = MigrationResult::default();
+
+        log::info!("Starting enrichment data migration for graph: {}", graph_name);
+
+        // 1. Add View label to DynamicNode where dynamic_type = 'View'
+        let add_view_label = r#"
+            MATCH (n:DynamicNode)
+            WHERE n.dynamic_type = 'View' AND NOT n:View
+            SET n:View
+            RETURN count(n) as updated
+        "#;
+        if let Ok(query_result) = self.client.query_with_stats(&graph_name, add_view_label) {
+            if let Some(count) = query_result.data.get(1).and_then(|row| row.first()).and_then(|s| s.parse::<usize>().ok()) {
+                result.dynamic_nodes_updated += count;
+                log::info!("Added View label to {} DynamicNode nodes", count);
+            }
+        }
+
+        // 2. Add node_type property to DynamicNode if missing
+        let add_node_type = r#"
+            MATCH (n:DynamicNode)
+            WHERE n.node_type IS NULL AND n.dynamic_type IS NOT NULL
+            SET n.node_type = n.dynamic_type
+            RETURN count(n) as updated
+        "#;
+        if let Ok(query_result) = self.client.query_with_stats(&graph_name, add_node_type) {
+            if let Some(count) = query_result.data.get(1).and_then(|row| row.first()).and_then(|s| s.parse::<usize>().ok()) {
+                result.dynamic_nodes_updated += count;
+                log::info!("Added node_type to {} DynamicNode nodes", count);
+            }
+        }
+
+        // 3. Update file_path on Class nodes from Module (if empty)
+        let update_class_file_path = r#"
+            MATCH (m:Module)-[:CONTAINS_CLASS]->(c:Class)
+            WHERE (c.file_path IS NULL OR c.file_path = '') AND m.file_path IS NOT NULL
+            SET c.file_path = m.file_path
+            RETURN count(c) as updated
+        "#;
+        if let Ok(query_result) = self.client.query_with_stats(&graph_name, update_class_file_path) {
+            if let Some(count) = query_result.data.get(1).and_then(|row| row.first()).and_then(|s| s.parse::<usize>().ok()) {
+                result.classes_updated += count;
+                log::info!("Updated file_path on {} Class nodes", count);
+            }
+        }
+
+        // Alternative approach: Get file_path from DEFINES relationship
+        let update_class_from_defines = r#"
+            MATCH (m:Module)-[:DEFINES]->(c:Class)
+            WHERE (c.file_path IS NULL OR c.file_path = '') AND m.file_path IS NOT NULL
+            SET c.file_path = m.file_path
+            RETURN count(c) as updated
+        "#;
+        if let Ok(query_result) = self.client.query_with_stats(&graph_name, update_class_from_defines) {
+            if let Some(count) = query_result.data.get(1).and_then(|row| row.first()).and_then(|s| s.parse::<usize>().ok()) {
+                result.classes_updated += count;
+                log::info!("Updated file_path on {} Class nodes via DEFINES", count);
+            }
+        }
+
+        // 4. Update file_path on Method nodes from Class or Module
+        let update_method_file_path = r#"
+            MATCH (c:Class)-[:DEFINES_METHOD]->(m:Method)
+            WHERE (m.file_path IS NULL OR m.file_path = '') AND c.file_path IS NOT NULL
+            SET m.file_path = c.file_path
+            RETURN count(m) as updated
+        "#;
+        if let Ok(query_result) = self.client.query_with_stats(&graph_name, update_method_file_path) {
+            if let Some(count) = query_result.data.get(1).and_then(|row| row.first()).and_then(|s| s.parse::<usize>().ok()) {
+                result.methods_updated += count;
+                log::info!("Updated file_path on {} Method nodes", count);
+            }
+        }
+
+        // 5. Create enrichment indexes
+        if let Err(e) = self.create_enrichment_indexes(&graph_name) {
+            result.errors.push(format!("Failed to create enrichment indexes: {}", e));
+        } else {
+            result.indexes_created = true;
+        }
+
+        log::info!(
+            "Enrichment migration completed: {} DynamicNode, {} Class, {} Method updated",
+            result.dynamic_nodes_updated,
+            result.classes_updated,
+            result.methods_updated
+        );
+
+        Ok(result)
     }
 
     /// Create a node in the graph
@@ -264,6 +434,16 @@ impl GraphOperations {
         );
         self.client.query(graph_name, &query)
     }
+}
+
+/// Result of enrichment data migration
+#[derive(Debug, Default)]
+pub struct MigrationResult {
+    pub dynamic_nodes_updated: usize,
+    pub classes_updated: usize,
+    pub methods_updated: usize,
+    pub indexes_created: bool,
+    pub errors: Vec<String>,
 }
 
 #[cfg(test)]

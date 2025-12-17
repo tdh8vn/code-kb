@@ -1,5 +1,6 @@
 // P7-036: TemplateEditor - Edit enrichment templates (JSON/Visual mode)
 // P9-030: Added output_fields and edge_rules for edge creation
+// P9-040: Dynamic classification values from project configuration
 import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -21,6 +22,8 @@ interface TemplateEditorProps {
   onSave: (data: TemplateFormData) => Promise<void>
   onCancel: () => void
   isLoading?: boolean
+  /** P9-040: Dynamic classification values from project classification templates */
+  availableClassifications?: Record<string, string[]>
 }
 
 export interface TemplateFormData {
@@ -39,6 +42,8 @@ export interface TemplateFormData {
   priority?: number
   /** P9-040: Node classifications this template applies to (Two-Step Enrichment) */
   node_classifications?: string[]
+  /** Whether to override existing enriched data when running enrichment (default: false) */
+  override_existing?: boolean
 }
 
 type EditorMode = 'visual' | 'json' | 'preview'
@@ -49,6 +54,7 @@ export function TemplateEditor({
   onSave,
   onCancel,
   isLoading = false,
+  availableClassifications,
 }: TemplateEditorProps) {
   const [mode, setMode] = useState<EditorMode>('visual')
   const [formData, setFormData] = useState<TemplateFormData>({
@@ -63,6 +69,7 @@ export function TemplateEditor({
     edge_rules: template?.edge_rules || [],
     priority: template?.priority ?? 50, // P9-031: default 50
     node_classifications: template?.node_classifications || [], // P9-040
+    override_existing: template?.override_existing ?? false, // default: false
   })
   const [jsonValue, setJsonValue] = useState('')
   const [jsonError, setJsonError] = useState<string | null>(null)
@@ -174,10 +181,32 @@ export function TemplateEditor({
             </div>
           </div>
 
+          {/* Override Existing Checkbox */}
+          <div className="flex items-center gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+            <input
+              type="checkbox"
+              id="override_existing"
+              checked={formData.override_existing ?? false}
+              onChange={(e) => setFormData({ ...formData, override_existing: e.target.checked })}
+              className="h-4 w-4 text-amber-600 border-gray-300 rounded focus:ring-amber-500"
+            />
+            <div>
+              <label htmlFor="override_existing" className="text-sm font-medium text-gray-700 dark:text-gray-300 cursor-pointer">
+                Override existing enrichment data
+              </label>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                When enabled, nodes that have already been enriched will be re-enriched using this template.
+                When disabled (default), only non-enriched nodes will be processed.
+              </p>
+            </div>
+          </div>
+
           {/* P9-040: Node Classifications (Two-Step Enrichment) */}
           <NodeClassificationsInput
             value={formData.node_classifications || []}
             onChange={(values) => setFormData({ ...formData, node_classifications: values })}
+            availableClassifications={availableClassifications}
+            entityType={formData.entity_type}
           />
 
           {/* System Prompt */}
@@ -313,25 +342,46 @@ export function TemplateEditor({
 interface NodeClassificationsInputProps {
   value: string[]
   onChange: (values: string[]) => void
+  /** Dynamic classification values from project configuration */
+  availableClassifications?: Record<string, string[]>
+  /** Current entity type for filtering suggestions */
+  entityType?: string
 }
 
-// Common classification values for suggestions
-const CLASS_CLASSIFICATIONS = [
+// Fallback classification values (used only when no dynamic values are available)
+const FALLBACK_CLASSIFICATIONS = [
   'Entity', 'DTO', 'Service', 'Controller', 'Repository', 'View',
   'BatchJob', 'Exception', 'Config', 'Utility', 'Factory', 'Mapper',
-  'Validator', 'Client', 'Unknown'
+  'Validator', 'Client', 'APIHandler', 'EventHandler', 'CRUD',
+  'BusinessLogic', 'Getter', 'Setter', 'Constructor', 'Callback',
+  'Lifecycle', 'Unknown'
 ]
 
-const METHOD_CLASSIFICATIONS = [
-  'APIHandler', 'EventHandler', 'CRUD', 'Validator', 'BusinessLogic',
-  'Getter', 'Setter', 'Constructor', 'Factory', 'Callback', 'Lifecycle', 'Unknown'
-]
-
-function NodeClassificationsInput({ value, onChange }: NodeClassificationsInputProps) {
+function NodeClassificationsInput({
+  value,
+  onChange,
+  availableClassifications,
+  entityType
+}: NodeClassificationsInputProps) {
   const [inputValue, setInputValue] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
 
-  const allSuggestions = [...new Set([...CLASS_CLASSIFICATIONS, ...METHOD_CLASSIFICATIONS])]
+  // Get suggestions: prefer dynamic values, fallback to hardcoded
+  const getDynamicSuggestions = (): string[] => {
+    if (availableClassifications) {
+      // If entity type is specified, get classifications for that type
+      if (entityType && availableClassifications[entityType]) {
+        return availableClassifications[entityType]
+      }
+      // Otherwise, merge all available classifications
+      const allValues = Object.values(availableClassifications).flat()
+      return [...new Set(allValues)]
+    }
+    // Fallback to hardcoded values only if no dynamic values available
+    return FALLBACK_CLASSIFICATIONS
+  }
+
+  const allSuggestions = getDynamicSuggestions()
   const filteredSuggestions = allSuggestions.filter(
     s => !value.includes(s) && s.toLowerCase().includes(inputValue.toLowerCase())
   )
@@ -348,6 +398,8 @@ function NodeClassificationsInput({ value, onChange }: NodeClassificationsInputP
     onChange(value.filter(v => v !== classification))
   }
 
+  const hasProjectClassifications = availableClassifications && Object.keys(availableClassifications).length > 0
+
   return (
     <div>
       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -356,6 +408,11 @@ function NodeClassificationsInput({ value, onChange }: NodeClassificationsInputP
       <p className="text-xs text-gray-500 mb-2">
         Limit this template to nodes with specific classifications from Step 1.
         Leave empty to apply to all classifications.
+        {hasProjectClassifications && (
+          <span className="text-green-600 dark:text-green-400 ml-1">
+            (Using project's classification templates)
+          </span>
+        )}
       </p>
       <div className="flex flex-wrap gap-2 mb-2">
         {value.map((classification) => (

@@ -437,6 +437,46 @@ impl EnrichmentRuleService {
         super::pattern_matcher::validate_pattern(pattern)
             .map_err(|e| e.to_string())
     }
+
+    /// Public method to check if a rule matches an entity (without classification).
+    /// Used by indexing worker for priority-based sorting.
+    pub fn rule_matches_entity(
+        &self,
+        rule: &EnrichmentRuleResponse,
+        file_path: &str,
+        node_type: &str,
+    ) -> bool {
+        self.rule_matches(rule, file_path, node_type, None)
+    }
+
+    /// Check if any active enrichment rule references a template with override_existing=true.
+    ///
+    /// This is used to determine whether to include already-enriched entities in the
+    /// enrichment query. If ANY active rule uses a template that has override_existing=true,
+    /// then we should query all entities (including already enriched ones).
+    pub async fn has_override_existing_rule(&self, project_id: &str) -> Result<bool, AppError> {
+        // Query: join enrichment_rules with enrichment_templates
+        // where rule is active, action_type = 'use_template', and template has override_existing = true
+        let result = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT COUNT(*) FROM enrichment_rules r
+            INNER JOIN enrichment_templates t ON r.template_id = t.id
+            WHERE r.project_id = ?
+              AND r.is_active = true
+              AND r.action_type = 'use_template'
+              AND t.override_existing = true
+            "#,
+        )
+        .bind(project_id)
+        .fetch_one(&self.db_pool)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to check override_existing: {}", e)))?;
+
+        log::info!("[ENRICHMENT] override_existing check: {} rules with override_existing=true for project {}",
+            result, project_id);
+
+        Ok(result > 0)
+    }
 }
 
 #[cfg(test)]

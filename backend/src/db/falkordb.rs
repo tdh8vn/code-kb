@@ -142,7 +142,10 @@ fn parse_query_result(value: Value) -> QueryResult {
         stats: QueryStats::default(),
     };
 
+    log::trace!("Parsing FalkorDB result: {:?}", value);
+
     if let Value::Array(arr) = value {
+        log::trace!("Top-level array has {} elements", arr.len());
         for item in arr {
             match item {
                 Value::Array(row) => {
@@ -162,13 +165,31 @@ fn parse_query_result(value: Value) -> QueryResult {
                                 }
                             }
                         } else {
-                            // This is a flat array - single row (could be header or single data row)
-                            let string_row: Vec<String> = row
-                                .into_iter()
-                                .map(|v| value_to_string(v))
-                                .collect();
-                            if !string_row.is_empty() {
-                                result.data.push(string_row);
+                            // This is a flat array - could be header row, single data row, or stats array
+                            // Check if this looks like a stats array (contains strings like "Cached execution" or "Query internal")
+                            let first_val = row.first().map(|v| value_to_string(v.clone())).unwrap_or_default();
+                            if first_val.starts_with("Cached execution") ||
+                               first_val.starts_with("Query internal") ||
+                               first_val.starts_with("Labels added") ||
+                               first_val.starts_with("Nodes created") ||
+                               first_val.starts_with("Nodes deleted") ||
+                               first_val.starts_with("Relationships created") ||
+                               first_val.starts_with("Relationships deleted") ||
+                               first_val.starts_with("Properties set") {
+                                // This is a stats array, parse each element as a stats line
+                                for stat_val in row {
+                                    let stat_str = value_to_string(stat_val);
+                                    parse_stats_line(&stat_str, &mut result.stats);
+                                }
+                            } else {
+                                // This is a header or data row
+                                let string_row: Vec<String> = row
+                                    .into_iter()
+                                    .map(|v| value_to_string(v))
+                                    .collect();
+                                if !string_row.is_empty() {
+                                    result.data.push(string_row);
+                                }
                             }
                         }
                     }

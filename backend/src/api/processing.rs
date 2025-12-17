@@ -557,11 +557,13 @@ pub async fn cancel_enrichment(
 
 /// Configure processing routes
 pub fn configure_processing(cfg: &mut web::ServiceConfig) {
-    cfg
-        // Legacy synchronous enrichment (kept for backward compatibility)
-        .route("/projects/{id}/enrich", web::post().to(enrich_entities))
-        // New background job-based enrichment
-        .route("/projects/{id}/enrichment/start", web::post().to(start_enrichment))
-        .route("/projects/{id}/enrichment/status", web::get().to(get_enrichment_status))
-        .route("/projects/{id}/enrichment/cancel", web::post().to(cancel_enrichment));
+    cfg.service(
+        web::scope("/projects/{id}")
+            // Legacy synchronous enrichment (kept for backward compatibility)
+            .route("/enrich", web::post().to(enrich_entities))
+            // New background job-based enrichment
+            .route("/enrichment/start", web::post().to(start_enrichment))
+            .route("/enrichment/status", web::get().to(get_enrichment_status))
+            .route("/enrichment/cancel", web::post().to(cancel_enrichment))
+    );
 }

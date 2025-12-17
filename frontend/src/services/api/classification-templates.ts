@@ -17,7 +17,33 @@ import type {
   BatchClassifyResponse,
 } from '@/types/node-classification'
 
+/** Response for available classifications */
+interface AvailableClassificationsResponse {
+  success: boolean
+  data: {
+    classifications: Record<string, string[]>
+  }
+}
+
 export const classificationTemplatesApi = {
+  // ============================================================================
+  // DYNAMIC CLASSIFICATION VALUES
+  // ============================================================================
+
+  /**
+   * Get all available classification values for a project.
+   * Returns a map of node_type -> list of classification values from all active templates.
+   * Use this to dynamically populate classification dropdowns instead of hardcoding.
+   */
+  getAvailableClassifications: async (
+    projectId: string
+  ): Promise<Record<string, string[]>> => {
+    const response = await apiClient.get<AvailableClassificationsResponse>(
+      `/projects/${projectId}/classifications`
+    )
+    return response.data.data.classifications
+  },
+
   // ============================================================================
   // CLASSIFICATION TEMPLATES
   // ============================================================================

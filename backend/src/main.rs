@@ -16,6 +16,7 @@ use actix_cors::Cors;
 use dotenv::dotenv;
 
 use crate::api::middleware::JwtAuth;
+use crate::api::classification_templates;
 use crate::config::Config;
 use crate::db::{mysql, redis, falkordb};
 use crate::services::{
@@ -180,6 +181,7 @@ async fn main() -> std::io::Result<()> {
         custom_enrichment_service,
         Some(dynamic_node_type_service.clone()),
         llm_provider.clone(),
+        Some(enrichment_rule_service.clone()),
     );
 
     log::info!("🔧 Starting indexing worker...");
@@ -234,6 +236,8 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     // Public auth routes (no JWT required)
                     .configure(api::auth::configure_auth_public)
+                    // Public enrichment template defaults (no JWT required)
+                    .configure(api::enrichment_templates::configure_enrichment_templates)
                     // Protected routes with JWT auth
                     .service(
                         web::scope("")
@@ -242,16 +246,10 @@ async fn main() -> std::io::Result<()> {
                             .configure(api::auth::configure_auth_protected)
                             // Project routes (includes feature routes)
                             .configure(api::projects::configure_projects)
-                            // Processing routes (dynamic nodes, enrichment)
-                            .configure(api::processing::configure_processing)
-                            // Agent config routes
+                              // Agent config routes
                             .configure(api::agent_config::configure)
-                            // Enrichment template routes
-                            .configure(api::enrichment_templates::configure_enrichment_templates)
                             // Dynamic node types routes
                             .configure(api::dynamic_node_types::configure_routes)
-                            // Classification templates routes
-                            .configure(api::classification_templates::configure_routes)
                     )
             )
             // WebSocket routes (outside /api scope)
