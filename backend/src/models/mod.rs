@@ -13,6 +13,7 @@ pub mod dynamic_node_type;
 pub mod enrichment_plan;
 pub mod node_classification;
 pub mod classification_template;
+pub mod export;
 
 pub use user::*;
 pub use project::*;
@@ -29,3 +30,4 @@ pub use dynamic_node_type::*;
 pub use enrichment_plan::*;
 pub use node_classification::*;
 pub use classification_template::*;
+pub use export::*;

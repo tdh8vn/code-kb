@@ -4,6 +4,7 @@ import { useProject, useDeleteProject } from '@/hooks/useProjects'
 import { Button, Skeleton } from '@/components/ui'
 import { StageIndicatorCompact } from '@/components/indexing'
 import { FeatureMappingDialog } from '@/components/features'
+import { ExportAnalysisButton } from '@/components/export'
 import {
   ArrowLeft,
   Upload,
@@ -24,6 +25,7 @@ import {
   FileSearch,
   Target,
   Tag,
+  FileSpreadsheet,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -403,7 +405,7 @@ export function ProjectDetailPage() {
             </div>
           </WorkflowSection>
 
-          {/* Step 4: Explorer (Coming Soon) */}
+          {/* Step 4: Explorer */}
           <WorkflowSection
             step={4}
             title="Explorer"
@@ -412,7 +414,7 @@ export function ProjectDetailPage() {
             isActive={project.status === 'enriched'}
             isDisabled={!['enriched'].includes(project.status)}
           >
-            <div className="grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <ActionCard
                 icon={Network}
                 label="View Graph"
@@ -420,12 +422,25 @@ export function ProjectDetailPage() {
                 onClick={() => navigate(`/projects/${id}/graph`)}
                 isDisabled={!['enriched'].includes(project.status)}
                 color="green"
-                fullWidth
+              />
+              <ActionCard
+                icon={FileSpreadsheet}
+                label="Export Analysis"
+                description="Download Excel report for estimation"
+                onClick={() => {}}
+                isDisabled={!['enriched'].includes(project.status)}
+                color="green"
               />
             </div>
+            {/* Export Analysis Button with full options */}
+            {['enriched'].includes(project.status) && id && (
+              <div className="mt-4 pt-4 border-t border-gray-200">
+                <ExportAnalysisButton projectId={id} />
+              </div>
+            )}
             {!['enriched'].includes(project.status) && (
               <div className="mt-3 text-center">
-                <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">Coming soon - Complete enrichment first</span>
+                <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">Complete enrichment first</span>
               </div>
             )}
           </WorkflowSection>

@@ -25,6 +25,7 @@ use crate::services::{
     EnrichmentTemplateService, CustomEnrichmentService,
     FeatureService, AgentConfigService, EnrichmentRuleService,
     DynamicNodeTypeService, EnrichmentPlanService, ClassificationService,
+    ExportService,
 };
 use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider};
 
@@ -117,6 +118,14 @@ async fn main() -> std::io::Result<()> {
 
     // Create ClassificationService
     let classification_service = ClassificationService::new(mysql_pool.clone());
+
+    // Create ExportService for analysis export
+    let export_dir = std::path::PathBuf::from(&config.storage.path).join("exports");
+    let export_service = ExportService::new(
+        falkordb_client.clone(),
+        project_service.clone(),
+        export_dir,
+    );
 
     // Create LLMProvider based on configured provider
     // Supports: openrouter, google (gemini), openai, anthropic, ollama
@@ -227,6 +236,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(enrichment_rule_service.clone()))
             .app_data(web::Data::new(dynamic_node_type_service.clone()))
             .app_data(web::Data::new(classification_service.clone()))
+            .app_data(web::Data::new(export_service.clone()))
             .app_data(web::Data::new(custom_enrichment_service_clone.clone()))
             .app_data(web::Data::new(llm_provider.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))

@@ -355,6 +355,7 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     };
     use crate::api::classification_templates::{classify_node, classify_nodes_batch};
     use crate::api::processing::{enrich_entities, start_enrichment, get_enrichment_status, cancel_enrichment};
+    use crate::api::export::{start_analysis_export, get_export_status, download_export};
 
     cfg.service(
         web::scope("/projects")
@@ -451,7 +452,11 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/classification-templates/{template_id}", web::delete().to(delete_classification_template))
             // Classification routes
             .route("/{id}/classify", web::post().to(classify_node))
-            .route("/{id}/classify/batch", web::post().to(classify_nodes_batch)),
+            .route("/{id}/classify/batch", web::post().to(classify_nodes_batch))
+            // Export routes (Analysis export for presales)
+            .route("/{id}/export/analysis", web::post().to(start_analysis_export))
+            .route("/{id}/export/analysis/status/{job_id}", web::get().to(get_export_status))
+            .route("/{id}/export/analysis/download/{job_id}", web::get().to(download_export)),
     );
 }
 

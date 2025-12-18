@@ -89,6 +89,9 @@ walkdir = "2.5"
 notify = "7.0"
 notify-debouncer-mini = "0.5"
 
+# Excel Export
+rust_xlsxwriter = "0.79"
+
 # ONNX Runtime (Phase 4 - Embedding generation)
 # Disabled for Phase 1 - will enable in Phase 4
 # ort = { version = "2.0.0-rc.10", features = ["download-binaries"] }
