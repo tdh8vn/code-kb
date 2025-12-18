@@ -655,6 +655,7 @@
 | E-011 | User-configurable stdlib lists | 🟢 MEDIUM | ⬜ | P2-010 | Allow users to define custom stdlib modules per project |
 | E-012 | Override existing enrichment | 🟡 HIGH | ✅ | P5-029 | Added override_existing flag to re-enrich already-processed entities |
 | E-013 | Per-project logging | 🟡 HIGH | ✅ | P9-032 | Added project_logger.rs for detailed per-project log files |
+| E-014 | Enhanced Export Analysis Report | 🟡 HIGH | ⬜ | Improve export data: add LOC to all entities, improve batch job detection (check annotations/interfaces), add call chain depth analysis, database operations parsing, better common function/class detection |
 
 ---
 
