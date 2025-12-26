@@ -519,7 +519,7 @@ impl StructureProcessorTrait for IngestingStructureProcessor {
             self.inner.project_name.clone(),
         );
 
-        // Identify structure
+        // Identify structure (packages and folders)
         let result = processor.identify_structure();
 
         // Ingest packages
@@ -542,17 +542,67 @@ impl StructureProcessorTrait for IngestingStructureProcessor {
             self.ingest_relationship(rel);
         }
 
+        // Collect and ingest files
+        let mut files_count = 0;
+        let mut file_relationships_count = 0;
+
+        for entry in walkdir::WalkDir::new(repo_path)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let path = entry.path();
+
+            // Skip directories - only process files
+            if path.is_dir() {
+                continue;
+            }
+
+            // Skip hidden files
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.starts_with('.') {
+                    continue;
+                }
+            }
+
+            // Skip files in ignored directories
+            let should_skip = path.ancestors().any(|ancestor| {
+                if let Some(name) = ancestor.file_name().and_then(|n| n.to_str()) {
+                    self.inner.ignore_patterns.contains(name)
+                } else {
+                    false
+                }
+            });
+
+            if should_skip {
+                continue;
+            }
+
+            // Process the file using the processor (which has structural_elements populated)
+            if let Some((file_node, rel)) = processor.process_file(path) {
+                // Ingest File node
+                self.ingest_file(&file_node);
+                files_count += 1;
+
+                // Ingest CONTAINS_FILE relationship
+                self.ingest_relationship(&rel);
+                file_relationships_count += 1;
+            }
+        }
+
         // Return counts
         let packages_count = result.packages.len();
         let folders_count = result.folders.len();
-        let relationships_count = result.package_relationships.len() + result.folder_relationships.len();
+        let relationships_count = result.package_relationships.len()
+            + result.folder_relationships.len()
+            + file_relationships_count;
 
-        let mut processing_result = ProcessingResult::with_structure(packages_count, folders_count, 0);
+        let mut processing_result = ProcessingResult::with_structure(packages_count, folders_count, files_count);
         processing_result.relationships_count = relationships_count;
 
         log::info!(
-            "Structure ingested: {} packages, {} folders, {} relationships",
-            packages_count, folders_count, relationships_count
+            "Structure ingested: {} packages, {} folders, {} files, {} relationships",
+            packages_count, folders_count, files_count, relationships_count
         );
 
         Ok(processing_result)

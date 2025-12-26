@@ -14,7 +14,7 @@ interface DetectionRulesBuilderProps {
 const DEFAULT_RULE: DetectionRule = {
   classification: '',
   conditions: {
-    annotations: [],
+    markers: [],
     name_patterns: [],
     extends_classes: [],
     implements_interfaces: [],
@@ -238,13 +238,13 @@ function ConditionsEditor({ conditions, onChange }: ConditionsEditorProps) {
         A node matches if ANY of the following conditions are met (OR logic):
       </p>
 
-      {/* Annotations */}
+      {/* Markers */}
       <ConditionField
-        label="Annotations"
-        placeholder="@Entity, @Service, @Controller"
-        values={conditions.annotations || []}
-        onChange={(values) => onChange({ ...conditions, annotations: values })}
-        hint="Match nodes with any of these annotations"
+        label="Markers"
+        placeholder="@Entity, @Service, @dataclass"
+        values={conditions.markers || []}
+        onChange={(values) => onChange({ ...conditions, markers: values })}
+        hint="Match nodes with any of these markers (Java annotations, Python decorators, etc.)"
       />
 
       {/* Name Patterns */}
@@ -362,7 +362,7 @@ function ConditionField({ label, placeholder, values, onChange, hint }: Conditio
 // Helper functions
 function countConditions(conditions: DetectionConditions): number {
   return (
-    (conditions.annotations?.length || 0) +
+    (conditions.markers?.length || 0) +
     (conditions.name_patterns?.length || 0) +
     (conditions.extends_classes?.length || 0) +
     (conditions.implements_interfaces?.length || 0) +

@@ -11,19 +11,9 @@ interface GraphControlsProps {
   onFitView: () => void
   onReset: () => void
   selectedNodeTypes: string[]
+  /** All available node types (system + dynamic) */
+  allNodeTypes: string[]
 }
-
-const ALL_NODE_TYPES = [
-  'Function',
-  'Class',
-  'Method',
-  'Module',
-  'File',
-  'Package',
-  'Interface',
-  'Enum',
-  'Constructor',
-]
 
 export function GraphControls({
   onSearch,
@@ -33,6 +23,7 @@ export function GraphControls({
   onFitView,
   onReset,
   selectedNodeTypes,
+  allNodeTypes,
 }: GraphControlsProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [showFilters, setShowFilters] = useState(false)
@@ -51,7 +42,7 @@ export function GraphControls({
   }
 
   const handleSelectAll = () => {
-    onFilterChange(ALL_NODE_TYPES)
+    onFilterChange(allNodeTypes)
   }
 
   const handleSelectNone = () => {
@@ -121,7 +112,7 @@ export function GraphControls({
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {ALL_NODE_TYPES.map((nodeType) => {
+            {allNodeTypes.map((nodeType) => {
               const isSelected = selectedNodeTypes.includes(nodeType)
               const color = NODE_TYPE_COLORS[nodeType] || '#64748b'
               return (

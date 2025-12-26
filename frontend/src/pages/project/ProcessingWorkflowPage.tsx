@@ -445,7 +445,7 @@ export function ProcessingWorkflowPage() {
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-2">Entity Types</label>
                         <div className="flex gap-3">
-                          {['Class', 'Method', 'Module'].map((type) => (
+                          {['Class', 'Method', 'Module', 'File'].map((type) => (
                             <label key={type} className="flex items-center gap-2">
                               <input
                                 type="checkbox"

@@ -16,7 +16,6 @@ const GraphBrowserPage = lazy(() => import('./pages/project/GraphBrowserPage').t
 const EnrichmentTemplatesPage = lazy(() => import('./pages/project/enrichment-templates/EnrichmentTemplatesPage').then(m => ({ default: m.EnrichmentTemplatesPage })))
 const FeaturesPage = lazy(() => import('./pages/project/features/FeaturesPage').then(m => ({ default: m.FeaturesPage })))
 const SystemPromptPage = lazy(() => import('./pages/project/system-prompt/SystemPromptPage').then(m => ({ default: m.SystemPromptPage })))
-const ProjectConfigPage = lazy(() => import('./pages/project/config/ProjectConfigPage').then(m => ({ default: m.ProjectConfigPage })))
 const IndexPlanPage = lazy(() => import('./pages/project/IndexPlanPage').then(m => ({ default: m.IndexPlanPage })))
 const EnrichmentPlanPage = lazy(() => import('./pages/project/EnrichmentPlanPage').then(m => ({ default: m.EnrichmentPlanPage })))
 const PostIndexConfigPage = lazy(() => import('./pages/project/PostIndexConfigPage').then(m => ({ default: m.PostIndexConfigPage })))
@@ -24,6 +23,7 @@ const EnrichmentRulesPage = lazy(() => import('./pages/project/enrichment-rules/
 const DynamicNodeTypesPage = lazy(() => import('./pages/project/dynamic-node-types/DynamicNodeTypesPage').then(m => ({ default: m.DynamicNodeTypesPage })))
 const ProcessingWorkflowPage = lazy(() => import('./pages/project/ProcessingWorkflowPage').then(m => ({ default: m.ProcessingWorkflowPage })))
 const ClassificationTemplatesPage = lazy(() => import('./pages/project/classification-templates/ClassificationTemplatesPage').then(m => ({ default: m.ClassificationTemplatesPage })))
+const EmbeddingPage = lazy(() => import('./pages/project/EmbeddingPage').then(m => ({ default: m.EmbeddingPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -164,13 +164,10 @@ function App() {
                   </ProtectedRoute>
                 }
               />
+              {/* /config redirects to /post-index-config (Agent Config) */}
               <Route
                 path="/projects/:id/config"
-                element={
-                  <ProtectedRoute>
-                    <ProjectConfigPage />
-                  </ProtectedRoute>
-                }
+                element={<Navigate to="../post-index-config" replace />}
               />
               <Route
                 path="/projects/:id/post-index-config"
@@ -209,6 +206,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <ClassificationTemplatesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/embedding"
+                element={
+                  <ProtectedRoute>
+                    <EmbeddingPage />
                   </ProtectedRoute>
                 }
               />

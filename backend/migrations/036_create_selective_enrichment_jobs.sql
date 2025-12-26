@@ -1,0 +1,37 @@
+-- Migration 036: Create selective_enrichment_jobs table
+-- Tracks selective enrichment jobs for running individual templates/rules on entity subsets
+
+CREATE TABLE IF NOT EXISTS selective_enrichment_jobs (
+    id CHAR(36) PRIMARY KEY,
+    project_id CHAR(36) NOT NULL,
+    job_type VARCHAR(50) NOT NULL,
+    template_id CHAR(36) NULL,
+    rule_id CHAR(36) NULL,
+    filter_node_types JSON,
+    filter_file_paths JSON,
+    filter_qualified_names JSON,
+    force_override BOOLEAN DEFAULT FALSE,
+    dry_run BOOLEAN DEFAULT FALSE,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    total_entities INT DEFAULT 0,
+    processed_entities INT DEFAULT 0,
+    enriched_entities INT DEFAULT 0,
+    skipped_entities INT DEFAULT 0,
+    failed_entities INT DEFAULT 0,
+    estimated_cost DOUBLE DEFAULT 0,
+    actual_cost DOUBLE DEFAULT 0,
+    estimated_time_seconds INT DEFAULT 0,
+    result_summary JSON,
+    error_message TEXT,
+    started_at BIGINT NULL,
+    completed_at BIGINT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    CONSTRAINT fk_selective_jobs_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    CONSTRAINT fk_selective_jobs_template FOREIGN KEY (template_id) REFERENCES classification_templates(id) ON DELETE SET NULL,
+    CONSTRAINT fk_selective_jobs_rule FOREIGN KEY (rule_id) REFERENCES enrichment_rules(id) ON DELETE SET NULL,
+    INDEX idx_selective_jobs_project (project_id),
+    INDEX idx_selective_jobs_status (status),
+    INDEX idx_selective_jobs_type (job_type),
+    INDEX idx_selective_jobs_created (created_at DESC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

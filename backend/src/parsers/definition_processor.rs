@@ -155,12 +155,20 @@ fn is_primitive_type(type_name: &str, language: Language) -> bool {
     let base_type = extract_base_type_name(type_name);
 
     match language {
-        Language::Java => JAVA_PRIMITIVES.contains(&base_type),
+        Language::Java | Language::Kotlin => JAVA_PRIMITIVES.contains(&base_type),
         Language::Python => PYTHON_PRIMITIVES.contains(&base_type),
         Language::JavaScript | Language::TypeScript => JS_TS_PRIMITIVES.contains(&base_type),
         Language::Cpp | Language::C => CPP_PRIMITIVES.contains(&base_type),
         Language::Rust => RUST_PRIMITIVES.contains(&base_type),
         Language::Go => GO_PRIMITIVES.contains(&base_type),
+        // For new languages, use a reasonable fallback
+        Language::Ruby => PYTHON_PRIMITIVES.contains(&base_type), // Ruby is similar to Python
+        Language::Php => JS_TS_PRIMITIVES.contains(&base_type),  // PHP is similar to JS/TS
+        Language::CSharp => JAVA_PRIMITIVES.contains(&base_type), // C# is similar to Java
+        Language::Swift => JAVA_PRIMITIVES.contains(&base_type),  // Swift has similar primitives
+        Language::Scala => JAVA_PRIMITIVES.contains(&base_type),  // Scala runs on JVM
+        Language::Bash => false, // Bash doesn't have strong typing
+        Language::Html => false, // HTML doesn't have types
     }
 }
 
@@ -572,10 +580,34 @@ impl DefinitionProcessorImpl {
             mapping.insert(module_qn.to_string(), file_path.to_path_buf());
         }
 
+        // Create File -> Module relationship (BELONGS_TO_MODULE)
+        // This allows traversal from File to its Module and supports
+        // multi-file modules (Go packages, Rust modules, Python packages)
+        let file_qn = self.calculate_file_qn(file_path);
+        self.ingestor.add_relationship(&file_qn, "BELONGS_TO_MODULE", module_qn);
+
         // Link Module to parent container (Package, Folder, or Project)
         self.link_module_to_parent(module_qn, file_path)?;
 
         Ok(())
+    }
+
+    /// Calculate the qualified name for a File node.
+    ///
+    /// File QN format: project_name.folder1.folder2.filename.ext
+    /// Example: myproject.src.utils.helper.py
+    fn calculate_file_qn(&self, file_path: &Path) -> String {
+        let relative_path = file_path
+            .strip_prefix(&self.repo_path)
+            .unwrap_or(file_path);
+
+        let mut parts = vec![self.project_name.clone()];
+        parts.extend(
+            relative_path
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+        );
+        parts.join(".")
     }
 
     /// Link a Module to its parent container via CONTAINS_MODULE relationship.
@@ -798,10 +830,17 @@ impl DefinitionProcessorImpl {
         match language {
             Language::Python => kind == "module",
             Language::JavaScript | Language::TypeScript => kind == "program",
-            Language::Java => kind == "program",
+            Language::Java | Language::Kotlin => kind == "program",
             Language::Cpp | Language::C => kind == "translation_unit",
             Language::Go => kind == "source_file",
             Language::Rust => kind == "source_file",
+            Language::Ruby => kind == "program",
+            Language::Php => kind == "program",
+            Language::CSharp => kind == "compilation_unit",
+            Language::Swift => kind == "source_file",
+            Language::Scala => kind == "compilation_unit",
+            Language::Bash => kind == "program",
+            Language::Html => kind == "document",
         }
     }
 
@@ -820,9 +859,9 @@ impl DefinitionProcessorImpl {
                     | "method_definition"
                     | "arrow_function"
             ),
-            Language::Java => matches!(
+            Language::Java | Language::Kotlin => matches!(
                 kind,
-                "class_declaration" | "interface_declaration" | "method_declaration"
+                "class_declaration" | "interface_declaration" | "method_declaration" | "function_declaration"
             ),
             Language::Cpp => matches!(
                 kind,
@@ -831,6 +870,13 @@ impl DefinitionProcessorImpl {
             Language::Rust => matches!(kind, "struct_item" | "function_item" | "impl_item"),
             Language::Go => matches!(kind, "type_declaration" | "function_declaration"),
             Language::C => matches!(kind, "struct_specifier" | "function_definition"),
+            Language::Ruby => matches!(kind, "class" | "module" | "method" | "singleton_method"),
+            Language::Php => matches!(kind, "class_declaration" | "method_declaration" | "function_definition"),
+            Language::CSharp => matches!(kind, "class_declaration" | "method_declaration" | "namespace_declaration"),
+            Language::Swift => matches!(kind, "class_declaration" | "function_declaration" | "struct_declaration"),
+            Language::Scala => matches!(kind, "class_definition" | "object_definition" | "function_definition"),
+            Language::Bash => matches!(kind, "function_definition"),
+            Language::Html => false, // HTML doesn't have scope nodes
         }
     }
 
@@ -1116,6 +1162,9 @@ impl DefinitionProcessorImpl {
             props.insert("docstring".to_string(), docstring.clone());
         }
 
+        // Add language
+        props.insert("language".to_string(), language.name().to_string());
+
         // Add timestamps
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1180,15 +1229,13 @@ impl DefinitionProcessorImpl {
         // Add class-specific properties
         props.insert("is_abstract".to_string(), class.is_abstract.to_string());
 
-        // Add annotations if available (e.g., @Repository, @Service, @Entity)
-        if !class.annotations.is_empty() {
-            props.insert("annotations".to_string(), class.annotations.join(","));
-        }
-
         // Add docstring if available
         if let Some(ref docstring) = class.docstring {
             props.insert("docstring".to_string(), docstring.clone());
         }
+
+        // Add language
+        props.insert("language".to_string(), language.name().to_string());
 
         // Add timestamps
         let now = std::time::SystemTime::now()
@@ -1332,6 +1379,9 @@ impl DefinitionProcessorImpl {
         if let Some(ref docstring) = method.docstring {
             props.insert("docstring".to_string(), docstring.clone());
         }
+
+        // Add language
+        props.insert("language".to_string(), language.name().to_string());
 
         // Add timestamps
         let now = std::time::SystemTime::now()

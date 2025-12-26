@@ -17,6 +17,7 @@ use crate::models::ProjectStatus;
 use crate::services::{
     ProjectService, IndexingJobService, IndexingJobConfig,
     IndexingJob, IndexingStage, CostEstimate, StorageService,
+    DynamicNodeTypeService,
 };
 
 /// Start indexing request
@@ -34,9 +35,15 @@ pub struct StartIndexingRequest {
     /// Maximum cost limit for enrichment in USD (default: 100.0)
     #[serde(default = "default_max_cost")]
     pub max_enrichment_cost: Option<f64>,
-    /// Batch size for enrichment (default: 5)
+    /// Batch size for enrichment (default: 20)
     #[serde(default = "default_batch_size")]
     pub enrichment_batch_size: usize,
+    /// Concurrency level for parallel LLM calls (default: 15)
+    #[serde(default = "default_concurrency")]
+    pub enrichment_concurrency: usize,
+    /// Skip trivial accessors (getters/setters) - auto-enrich without LLM (default: true)
+    #[serde(default = "default_true")]
+    pub skip_trivial_accessors: bool,
     /// Embedding model to use (optional)
     pub embedding_model: Option<String>,
     /// Incremental indexing - only process files not yet indexed or that had errors (default: false)
@@ -46,7 +53,8 @@ pub struct StartIndexingRequest {
 
 fn default_true() -> bool { true }
 fn default_max_cost() -> Option<f64> { Some(100.0) }
-fn default_batch_size() -> usize { 5 }
+fn default_batch_size() -> usize { 20 }
+fn default_concurrency() -> usize { 15 }
 
 impl Default for StartIndexingRequest {
     fn default() -> Self {
@@ -57,7 +65,9 @@ impl Default for StartIndexingRequest {
             enable_embedding: false,
             enable_dynamic_nodes: true,
             max_enrichment_cost: Some(100.0),
-            enrichment_batch_size: 5,
+            enrichment_batch_size: 20,
+            enrichment_concurrency: 15,
+            skip_trivial_accessors: true,
             embedding_model: None,
             incremental: false,
         }
@@ -72,6 +82,8 @@ impl From<StartIndexingRequest> for IndexingJobConfig {
             enable_dynamic_nodes: req.enable_dynamic_nodes,
             max_enrichment_cost: req.max_enrichment_cost,
             enrichment_batch_size: req.enrichment_batch_size,
+            enrichment_concurrency: req.enrichment_concurrency,
+            skip_trivial_accessors: req.skip_trivial_accessors,
             embedding_model: req.embedding_model,
             incremental: req.incremental,
             enrichment_only: false, // Always false for normal indexing
@@ -461,15 +473,18 @@ pub struct EstimateQuery {
 /// GET /api/projects/{id}/index-plan
 ///
 /// Get the index plan for a project (file tree with processor assignments).
+/// Also includes Dynamic Node Type matching for non-code files.
 ///
 /// Response: 200 OK with IndexPlan
 pub async fn get_index_plan(
     project_service: web::Data<ProjectService>,
     storage_service: web::Data<StorageService>,
+    dynamic_node_type_service: web::Data<DynamicNodeTypeService>,
     user_id: web::ReqData<String>,
     path: web::Path<String>,
 ) -> Result<impl Responder, AppError> {
     use crate::services::IndexPlanService;
+    use crate::models::dynamic_node_type::ListDynamicNodeTypesQuery;
 
     let project_id = path.into_inner();
 
@@ -496,9 +511,15 @@ pub async fn get_index_plan(
         _ => {}
     }
 
-    // Generate index plan
+    // Fetch Dynamic Node Types for this project (active only)
+    let dynamic_types = dynamic_node_type_service
+        .list(&project_id, ListDynamicNodeTypesQuery { is_active: Some(true), ..Default::default() })
+        .await
+        .unwrap_or_default();
+
+    // Generate index plan with Dynamic Node Type matching
     let index_plan_service = IndexPlanService::new(storage_service.get_ref().clone());
-    let plan = index_plan_service.generate_plan(&project_id)?;
+    let plan = index_plan_service.generate_plan_with_dynamic_types(&project_id, &dynamic_types)?;
 
     Ok(HttpResponse::Ok().json(plan))
 }
@@ -531,7 +552,9 @@ mod tests {
         assert!(!req.enable_enrichment);
         assert!(!req.enable_embedding);
         assert_eq!(req.max_enrichment_cost, Some(100.0));
-        assert_eq!(req.enrichment_batch_size, 5);
+        assert_eq!(req.enrichment_batch_size, 20); // Increased for better throughput
+        assert_eq!(req.enrichment_concurrency, 15); // Default concurrency
+        assert!(req.skip_trivial_accessors); // Skip getters/setters by default
     }
 
     #[test]
@@ -556,6 +579,8 @@ mod tests {
             enable_dynamic_nodes: true,
             max_enrichment_cost: Some(25.0),
             enrichment_batch_size: 10,
+            enrichment_concurrency: 20,
+            skip_trivial_accessors: false,
             embedding_model: Some("custom-model".to_string()),
             incremental: true,
         };
@@ -565,6 +590,8 @@ mod tests {
         assert!(config.enable_embedding);
         assert_eq!(config.max_enrichment_cost, Some(25.0));
         assert_eq!(config.enrichment_batch_size, 10);
+        assert_eq!(config.enrichment_concurrency, 20);
+        assert!(!config.skip_trivial_accessors);
         assert_eq!(config.embedding_model, Some("custom-model".to_string()));
         assert!(config.incremental);
     }

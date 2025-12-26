@@ -14,7 +14,7 @@ export interface EnrichmentPlan {
 }
 
 export interface EnrichmentEntityType {
-  type: 'Class' | 'Method' | 'Module'
+  type: 'Class' | 'Method' | 'Module' | 'File'
   entities_count: number
   entities_with_template: number
   entities_skipped: number
@@ -71,7 +71,7 @@ export interface EnrichmentFileTreeNode {
 
 export interface EntityInfo {
   name: string
-  type: 'Class' | 'Method' | 'Module' | 'Function'
+  type: 'Class' | 'Method' | 'Module' | 'Function' | 'File'
   qualified_name: string
   has_template: boolean
   template_name?: string
@@ -81,7 +81,7 @@ export interface EntityInfo {
   estimated_cost?: number
   line_number?: number
   // P9-031: Entity metadata for template matching
-  annotations?: string[]
+  node_classifications?: string[]  // P9-040: LLM-assigned classifications
   extends_class?: string
   implements_interfaces?: string[]
 }
@@ -103,7 +103,7 @@ export interface EnrichmentPlanResponse {
 }
 
 export interface CreateEnrichmentTemplateRequest {
-  entity_type: 'Class' | 'Method' | 'Module'
+  entity_type: string // Can be system types (Class, Method, Module, File) or dynamic node types
   template_name: string
   prompt_template: string
   required_fields: FieldDefinition[]
@@ -123,8 +123,9 @@ export interface MatchCondition {
   name_pattern?: string
   // Glob pattern for file path (e.g., "**/controller/**")
   path_pattern?: string
-  // Annotations the entity must have (e.g., ["@Controller", "@RestController"])
-  has_annotation?: string[]
+  // Node classifications the entity must have (match ANY, not ALL)
+  // e.g., ["Entity", "Controller", "Service"] - assigned by LLM during classification step
+  node_classifications?: string[]
   // Parent class the entity must extend
   extends_class?: string
   // Interface the entity must implement
@@ -163,4 +164,122 @@ export interface EnrichmentCostEstimate {
 
 export interface StartEnrichmentRequest {
   enrichment_enabled?: boolean
+}
+
+// ============================================================================
+// FILE ENRICHMENT TYPES (Two-Phase File Enrichment)
+// ============================================================================
+
+// File enrichment relationship types
+export type FileRelationshipType =
+  | 'FILE_DIRECT_MATCH'
+  | 'FILE_PARTIAL_MATCH'
+  | 'FILE_REFERENCES'
+  | 'FILE_UTILITY'
+
+// Request to enrich a single file
+export interface EnrichFileRequest {
+  qualified_name: string
+  file_path: string
+  extension: string
+  language?: string
+  content?: string
+  size_bytes?: number
+}
+
+// Request to enrich multiple files
+export interface EnrichFileBatchRequest {
+  files: EnrichFileRequest[]
+}
+
+// Phase 1: File analysis output
+export interface FileEnrichmentOutput {
+  file_type: string
+  main_functions: string[]
+  key_concepts: string[]
+  dependencies: string[]
+  summary: string
+  keywords: string[]
+}
+
+// Single file relationship discovered in Phase 2
+export interface FileRelationship {
+  target_file_path: string
+  relationship_type: string
+  confidence_score: number
+  helpful_aspects: string[]
+  potential_contributions: string[]
+  usage_suggestions: string
+}
+
+// Edge created from file relationship
+export interface FileEdgeCreated {
+  source_qualified_name: string
+  target_qualified_name: string
+  edge_type: string
+  confidence_score: number
+}
+
+// Result of file enrichment (Phase 1 + Phase 2)
+export interface FileEnrichmentResult {
+  qualified_name: string
+  analysis: FileEnrichmentOutput
+  relationships: FileRelationship[]
+  edges_created: FileEdgeCreated[]
+  processing_time_ms: number
+  phase1_success: boolean
+  phase2_success: boolean
+  errors: string[]
+}
+
+// Batch file enrichment result
+export interface BatchFileEnrichmentResult {
+  results: FileEnrichmentResult[]
+  success_count: number
+  failed_count: number
+  total_processing_time_ms: number
+}
+
+// Basic file info
+export interface FileInfo {
+  qualified_name: string
+  file_path: string
+  extension: string
+  language?: string
+  size_bytes: number
+}
+
+// Response for unenriched files
+export interface UnenrichedFilesResponse {
+  files: FileInfo[]
+  total: number
+}
+
+// Response for file enrichment data
+export interface FileEnrichmentDataResponse {
+  qualified_name: string
+  enriched: boolean
+  file_type?: string
+  main_functions: string[]
+  key_concepts: string[]
+  dependencies: string[]
+  summary?: string
+  keywords: string[]
+}
+
+// File relationship info
+export interface FileRelationshipInfo {
+  file_qualified_name: string
+  file_path: string
+  relationship_type: string
+  confidence_score: number
+  helpful_aspects: string[]
+  usage_suggestions?: string
+}
+
+// Response for file relationships
+export interface FileRelationshipsResponse {
+  qualified_name: string
+  outgoing: FileRelationshipInfo[]
+  incoming: FileRelationshipInfo[]
 }

@@ -186,12 +186,12 @@ impl PromptGenerator {
     /// Get codebase statistics
     async fn get_codebase_stats(&self, project_id: &str) -> Result<CodebaseStats, AppError> {
         let graph_name = get_graph_name(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         // Count packages
         let package_query = format!(
-            "MATCH (p:{} {{tenant_id: '{}'}}) RETURN count(p) as count",
-            NodeType::Package.as_str(),
-            escape_cypher_string(project_id)
+            "MATCH (p:{}) RETURN count(p) as count",
+            NodeType::Package.as_str()
         );
         let package_result = self.falkordb_client
             .query_with_stats(&graph_name, &package_query)
@@ -200,9 +200,8 @@ impl PromptGenerator {
 
         // Count classes
         let class_query = format!(
-            "MATCH (c:{} {{tenant_id: '{}'}}) RETURN count(c) as count",
-            NodeType::Class.as_str(),
-            escape_cypher_string(project_id)
+            "MATCH (c:{}) RETURN count(c) as count",
+            NodeType::Class.as_str()
         );
         let class_result = self.falkordb_client
             .query_with_stats(&graph_name, &class_query)
@@ -210,20 +209,16 @@ impl PromptGenerator {
         let class_count = parse_count(&class_result.data);
 
         // Count functions
-        let func_query = format!(
-            "MATCH (f {{tenant_id: '{}'}}) WHERE f:Function OR f:Method RETURN count(f) as count",
-            escape_cypher_string(project_id)
-        );
+        let func_query = "MATCH (f) WHERE f:Function OR f:Method RETURN count(f) as count";
         let func_result = self.falkordb_client
-            .query_with_stats(&graph_name, &func_query)
+            .query_with_stats(&graph_name, func_query)
             .map_err(|e| AppError::InternalError(format!("Failed to count functions: {}", e)))?;
         let function_count = parse_count(&func_result.data);
 
         // Count modules
         let module_query = format!(
-            "MATCH (m:{} {{tenant_id: '{}'}}) RETURN count(m) as count",
-            NodeType::Module.as_str(),
-            escape_cypher_string(project_id)
+            "MATCH (m:{}) RETURN count(m) as count",
+            NodeType::Module.as_str()
         );
         let module_result = self.falkordb_client
             .query_with_stats(&graph_name, &module_query)
@@ -232,9 +227,8 @@ impl PromptGenerator {
 
         // Count files
         let file_query = format!(
-            "MATCH (f:{} {{tenant_id: '{}'}}) RETURN count(f) as count",
-            NodeType::File.as_str(),
-            escape_cypher_string(project_id)
+            "MATCH (f:{}) RETURN count(f) as count",
+            NodeType::File.as_str()
         );
         let file_result = self.falkordb_client
             .query_with_stats(&graph_name, &file_query)
@@ -253,11 +247,11 @@ impl PromptGenerator {
     /// Get sample package names
     async fn get_sample_packages(&self, project_id: &str, limit: i64) -> Result<Vec<String>, AppError> {
         let graph_name = get_graph_name(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         let query = format!(
-            "MATCH (p:{} {{tenant_id: '{}'}}) RETURN p.name as name LIMIT {}",
+            "MATCH (p:{}) RETURN p.name as name LIMIT {}",
             NodeType::Package.as_str(),
-            escape_cypher_string(project_id),
             limit
         );
 
@@ -271,11 +265,11 @@ impl PromptGenerator {
     /// Get sample class names with their packages
     async fn get_sample_classes(&self, project_id: &str, limit: i64) -> Result<Vec<String>, AppError> {
         let graph_name = get_graph_name(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         let query = format!(
-            "MATCH (c:{} {{tenant_id: '{}'}}) RETURN c.qualified_name as qn LIMIT {}",
+            "MATCH (c:{}) RETURN c.qualified_name as qn LIMIT {}",
             NodeType::Class.as_str(),
-            escape_cypher_string(project_id),
             limit
         );
 
@@ -289,11 +283,11 @@ impl PromptGenerator {
     /// Detect programming languages from file extensions
     async fn detect_languages(&self, project_id: &str) -> Result<Vec<String>, AppError> {
         let graph_name = get_graph_name(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         let query = format!(
-            "MATCH (f:{} {{tenant_id: '{}'}}) RETURN DISTINCT f.language as lang LIMIT 20",
-            NodeType::File.as_str(),
-            escape_cypher_string(project_id)
+            "MATCH (f:{}) RETURN DISTINCT f.language as lang LIMIT 20",
+            NodeType::File.as_str()
         );
 
         let result = self.falkordb_client

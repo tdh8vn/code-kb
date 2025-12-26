@@ -4,14 +4,17 @@
 //! - File tree structure
 //! - Language/processor assignment for each file
 //! - Which files are indexable vs non-indexable
+//! - Dynamic Node Type matches for non-code files
 //! - Statistics summary
 
 use std::collections::HashMap;
 use std::path::Path;
+use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::error::AppError;
+use crate::models::DynamicNodeTypeResponse;
 use crate::parsers::language_config::Language;
 use crate::services::StorageService;
 
@@ -43,9 +46,23 @@ pub struct FileTreeNode {
     /// File size in bytes (for files only)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
+    /// Dynamic Node Types that match this file (for non-indexable files)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynamic_processors: Option<Vec<DynamicProcessorMatch>>,
     /// Children (for folders)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<FileTreeNode>>,
+}
+
+/// Information about a Dynamic Node Type that matches a file
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicProcessorMatch {
+    /// Rule ID
+    pub id: String,
+    /// Rule name
+    pub rule_name: String,
+    /// Target node type (e.g., "View", "Config", "Template")
+    pub target_node_type: String,
 }
 
 /// Statistics for a specific language.
@@ -60,6 +77,19 @@ pub struct LanguageStats {
     pub processor: Option<String>,
 }
 
+/// Statistics for Dynamic Node Types
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicNodeStats {
+    /// Rule name
+    pub rule_name: String,
+    /// Target node type
+    pub target_node_type: String,
+    /// Number of matching files
+    pub files: usize,
+    /// Total bytes
+    pub bytes: u64,
+}
+
 /// Statistics about the index plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPlanStats {
@@ -69,12 +99,16 @@ pub struct IndexPlanStats {
     pub indexable_files: usize,
     /// Number of non-indexable files
     pub non_indexable_files: usize,
+    /// Number of files matching Dynamic Node Types
+    pub dynamic_node_files: usize,
     /// Total size in bytes
     pub total_bytes: u64,
     /// Files by language with processor info
     pub by_language: HashMap<String, LanguageStats>,
     /// Files by extension (for non-indexable)
     pub by_extension: HashMap<String, usize>,
+    /// Stats by Dynamic Node Type rule
+    pub by_dynamic_node_type: HashMap<String, DynamicNodeStats>,
 }
 
 /// Complete index plan for a project.
@@ -86,6 +120,14 @@ pub struct IndexPlan {
     pub root: FileTreeNode,
     /// Statistics
     pub stats: IndexPlanStats,
+}
+
+/// Compiled pattern for matching files
+struct CompiledDynamicRule {
+    id: String,
+    rule_name: String,
+    target_node_type: String,
+    patterns: Vec<GlobMatcher>,
 }
 
 impl IndexPlanService {
@@ -104,6 +146,24 @@ impl IndexPlanService {
     ///
     /// IndexPlan with file tree and statistics.
     pub fn generate_plan(&self, project_id: &str) -> Result<IndexPlan, AppError> {
+        self.generate_plan_with_dynamic_types(project_id, &[])
+    }
+
+    /// Generate an index plan with Dynamic Node Type matching.
+    ///
+    /// # Arguments
+    ///
+    /// * `project_id` - Project ID
+    /// * `dynamic_types` - List of Dynamic Node Types to match files against
+    ///
+    /// # Returns
+    ///
+    /// IndexPlan with file tree, statistics, and dynamic node matches.
+    pub fn generate_plan_with_dynamic_types(
+        &self,
+        project_id: &str,
+        dynamic_types: &[DynamicNodeTypeResponse],
+    ) -> Result<IndexPlan, AppError> {
         let source_path = self.storage_service.source_path(project_id);
 
         if !source_path.exists() {
@@ -113,8 +173,11 @@ impl IndexPlanService {
             )));
         }
 
+        // Compile dynamic node type patterns
+        let compiled_rules = Self::compile_dynamic_rules(dynamic_types);
+
         // Build file tree and collect stats
-        let (root, stats) = self.build_file_tree(&source_path, project_id)?;
+        let (root, stats) = self.build_file_tree(&source_path, project_id, &compiled_rules)?;
 
         Ok(IndexPlan {
             project_id: project_id.to_string(),
@@ -123,23 +186,60 @@ impl IndexPlanService {
         })
     }
 
+    /// Compile glob patterns from Dynamic Node Types for efficient matching.
+    fn compile_dynamic_rules(dynamic_types: &[DynamicNodeTypeResponse]) -> Vec<CompiledDynamicRule> {
+        dynamic_types
+            .iter()
+            .filter(|dt| dt.is_active)
+            .map(|dt| {
+                let patterns: Vec<GlobMatcher> = dt
+                    .file_patterns
+                    .iter()
+                    .filter_map(|p| Glob::new(p).ok().map(|g| g.compile_matcher()))
+                    .collect();
+                CompiledDynamicRule {
+                    id: dt.id.clone(),
+                    rule_name: dt.rule_name.clone(),
+                    target_node_type: dt.target_node_type.clone(),
+                    patterns,
+                }
+            })
+            .collect()
+    }
+
+    /// Match a file path against Dynamic Node Type rules.
+    fn match_dynamic_rules(path: &str, rules: &[CompiledDynamicRule]) -> Vec<DynamicProcessorMatch> {
+        rules
+            .iter()
+            .filter(|rule| rule.patterns.iter().any(|p| p.is_match(path)))
+            .map(|rule| DynamicProcessorMatch {
+                id: rule.id.clone(),
+                rule_name: rule.rule_name.clone(),
+                target_node_type: rule.target_node_type.clone(),
+            })
+            .collect()
+    }
+
     /// Build the file tree from the source directory.
     fn build_file_tree(
         &self,
         source_path: &Path,
         _project_id: &str,
+        dynamic_rules: &[CompiledDynamicRule],
     ) -> Result<(FileTreeNode, IndexPlanStats), AppError> {
         let mut stats = IndexPlanStats {
             total_files: 0,
             indexable_files: 0,
             non_indexable_files: 0,
+            dynamic_node_files: 0,
             total_bytes: 0,
             by_language: HashMap::new(),
             by_extension: HashMap::new(),
+            by_dynamic_node_type: HashMap::new(),
         };
 
         // Build tree recursively
-        let root = self.build_tree_node(source_path, source_path, &mut stats)?;
+        let root = self.build_tree_node(source_path, source_path, &mut stats, dynamic_rules)?;
 
         Ok((root, stats))
     }
@@ -150,6 +250,7 @@ impl IndexPlanService {
         path: &Path,
         base_path: &Path,
         stats: &mut IndexPlanStats,
+        dynamic_rules: &[CompiledDynamicRule],
     ) -> Result<FileTreeNode, AppError> {
         let name = path
             .file_name()
@@ -169,7 +270,7 @@ impl IndexPlanService {
 
             // Detect language
             let language = Language::from_path(path);
-            let (lang_str, processor, indexable) = if let Some(lang) = language {
+            let (lang_str, processor, indexable, dynamic_processors) = if let Some(lang) = language {
                 let lang_name = lang.name().to_string();
                 let processor_name = Self::get_processor_name(&lang_name);
 
@@ -187,6 +288,7 @@ impl IndexPlanService {
                     Some(lang_name),
                     Some(processor_name),
                     Some(true),
+                    None, // Indexable files don't need dynamic processors
                 )
             } else {
                 // Track by extension for non-indexable
@@ -195,7 +297,32 @@ impl IndexPlanService {
                     *stats.by_extension.entry(ext_str).or_insert(0) += 1;
                 }
                 stats.non_indexable_files += 1;
-                (None, None, Some(false))
+
+                // Match against Dynamic Node Type rules
+                let matches = Self::match_dynamic_rules(&relative_path, dynamic_rules);
+                let dynamic_processors = if !matches.is_empty() {
+                    stats.dynamic_node_files += 1;
+
+                    // Update stats by dynamic node type
+                    for m in &matches {
+                        let dyn_stats = stats.by_dynamic_node_type
+                            .entry(m.id.clone())
+                            .or_insert(DynamicNodeStats {
+                                rule_name: m.rule_name.clone(),
+                                target_node_type: m.target_node_type.clone(),
+                                files: 0,
+                                bytes: 0,
+                            });
+                        dyn_stats.files += 1;
+                        dyn_stats.bytes += size_bytes;
+                    }
+
+                    Some(matches)
+                } else {
+                    None
+                };
+
+                (None, None, Some(false), dynamic_processors)
             };
 
             Ok(FileTreeNode {
@@ -206,6 +333,7 @@ impl IndexPlanService {
                 processor,
                 indexable,
                 size_bytes: Some(size_bytes),
+                dynamic_processors,
                 children: None,
             })
         } else if path.is_dir() {
@@ -219,6 +347,7 @@ impl IndexPlanService {
                     processor: None,
                     indexable: None,
                     size_bytes: None,
+                    dynamic_processors: None,
                     children: Some(vec![]),
                 });
             }
@@ -250,7 +379,7 @@ impl IndexPlanService {
                 if entry_name.to_string_lossy().starts_with('.') {
                     continue;
                 }
-                let child = self.build_tree_node(&entry_path, base_path, stats)?;
+                let child = self.build_tree_node(&entry_path, base_path, stats, dynamic_rules)?;
                 children.push(child);
             }
 
@@ -262,6 +391,7 @@ impl IndexPlanService {
                 processor: None,
                 indexable: None,
                 size_bytes: None,
+                dynamic_processors: None,
                 children: Some(children),
             })
         } else {
@@ -274,6 +404,7 @@ impl IndexPlanService {
                 processor: None,
                 indexable: Some(false),
                 size_bytes: None,
+                dynamic_processors: None,
                 children: None,
             })
         }

@@ -1,6 +1,5 @@
 pub mod user;
 pub mod project;
-pub mod project_config;
 pub mod indexing_job;
 pub mod api_key;
 pub mod refresh_token;
@@ -14,10 +13,10 @@ pub mod enrichment_plan;
 pub mod node_classification;
 pub mod classification_template;
 pub mod export;
+pub mod selective_enrichment_job;
 
 pub use user::*;
 pub use project::*;
-pub use project_config::*;
 pub use indexing_job::*;
 pub use api_key::*;
 pub use refresh_token::*;
@@ -31,3 +30,4 @@ pub use enrichment_plan::*;
 pub use node_classification::*;
 pub use classification_template::*;
 pub use export::*;
+pub use selective_enrichment_job::*;

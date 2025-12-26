@@ -1,13 +1,11 @@
 import { apiClient } from '@/lib/api'
 import type {
   Project,
-  ProjectConfig,
   IndexingJob,
   CostEstimate,
   IndexPlan,
   CreateProjectRequest,
   UpdateProjectRequest,
-  UpdateProjectConfigRequest,
   GitCloneRequest,
   StartIndexingRequest,
   ProjectsResponse,
@@ -44,18 +42,6 @@ export const projectsApi = {
   // Delete project
   delete: async (id: string): Promise<void> => {
     await apiClient.delete(`/projects/${id}`)
-  },
-
-  // Get project config
-  getConfig: async (id: string): Promise<ProjectConfig> => {
-    const response = await apiClient.get<{ config: ProjectConfig }>(`/projects/${id}/config`)
-    return response.data.config
-  },
-
-  // Update project config
-  updateConfig: async (id: string, data: UpdateProjectConfigRequest): Promise<ProjectConfig> => {
-    const response = await apiClient.put<{ config: ProjectConfig }>(`/projects/${id}/config`, data)
-    return response.data.config
   },
 
   // Upload source code (ZIP/tar.gz)

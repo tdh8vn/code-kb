@@ -13,9 +13,13 @@ import {
   Play,
   AlertCircle,
   CheckCircle2,
+  Loader2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { enrichmentRulesApi } from '@/services/api/enrichment-rules'
+import { dynamicNodeTypesApi } from '@/services/api/dynamic-node-types'
+import { SelectiveJobProgressModal } from '@/components/enrichment'
+import { useRunEnrichmentRule } from '@/hooks/useSelectiveEnrichment'
 import type {
   EnrichmentRule,
   CreateEnrichmentRuleRequest,
@@ -35,6 +39,8 @@ interface EnrichmentRuleEditorProps {
   onRulesChange?: () => void
   /** P9-040: Dynamic classification values from project classification templates */
   availableClassifications?: Record<string, string[]>
+  /** Whether selective enrichment can be run (project must be enriched) */
+  canRunSelective?: boolean
 }
 
 interface EditingRule {
@@ -44,7 +50,11 @@ interface EditingRule {
   rule_type: RuleType
   path_pattern: string
   node_type: string
-  node_classification: string  // P9-040
+  node_classifications: string  // P9-040: Comma-separated classifications (match ANY)
+  // Match condition fields
+  name_pattern: string         // Regex for entity name matching
+  extends_class: string        // Parent class to match
+  implements_interface: string // Interface to match
   action_type: ActionType
   template_id: string
   priority: number
@@ -57,14 +67,19 @@ const DEFAULT_RULE: EditingRule = {
   rule_type: 'combined',
   path_pattern: '',
   node_type: '',
-  node_classification: '',  // P9-040
+  node_classifications: '',  // P9-040
+  // Match condition fields
+  name_pattern: '',
+  extends_class: '',
+  implements_interface: '',
   action_type: 'use_template',
   template_id: '',
   priority: 0,
   is_active: true,
 }
 
-const NODE_TYPES = ['Function', 'Class', 'Method', 'Module', 'Interface', 'Enum']
+// System node types (always available)
+const SYSTEM_NODE_TYPES = ['Function', 'Class', 'Method', 'Module', 'Interface', 'Enum', 'Package', 'File']
 
 // P9-040: Fallback classification values (used only when no dynamic values are available)
 const FALLBACK_CLASSIFICATIONS = [
@@ -79,12 +94,24 @@ export function EnrichmentRuleEditor({
   templates = [],
   onRulesChange,
   availableClassifications,
+  canRunSelective = false,
 }: EnrichmentRuleEditorProps) {
   const [rules, setRules] = useState<EnrichmentRule[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [editingRule, setEditingRule] = useState<EditingRule | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+
+  // Dynamic node types from project
+  const [dynamicNodeTypes, setDynamicNodeTypes] = useState<string[]>([])
+
+  // Selective enrichment state
+  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [showJobModal, setShowJobModal] = useState(false)
+  const [runningRuleId, setRunningRuleId] = useState<string | null>(null)
+
+  // Run enrichment rule mutation
+  const runRuleMutation = useRunEnrichmentRule()
 
   // Test match state
   const [testPath, setTestPath] = useState('')
@@ -95,6 +122,17 @@ export function EnrichmentRuleEditor({
     action?: string
   } | null>(null)
 
+  // Combined node types: system + dynamic
+  const getAllNodeTypes = useCallback((): string[] => {
+    const combined = [...SYSTEM_NODE_TYPES]
+    dynamicNodeTypes.forEach(dt => {
+      if (!combined.includes(dt)) {
+        combined.push(dt)
+      }
+    })
+    return combined
+  }, [dynamicNodeTypes])
+
   // P9-040: Get classification options - prefer dynamic values, fallback to hardcoded
   const getClassificationOptions = (): string[] => {
     if (availableClassifications && Object.keys(availableClassifications).length > 0) {
@@ -104,6 +142,24 @@ export function EnrichmentRuleEditor({
     }
     return FALLBACK_CLASSIFICATIONS
   }
+
+  // Load dynamic node types
+  const loadDynamicNodeTypes = useCallback(async () => {
+    try {
+      const types = await dynamicNodeTypesApi.list(projectId, { is_active: true })
+      // Extract unique target_node_type names from dynamic node types
+      const nodeTypeNames = types.map(t => t.target_node_type).filter(Boolean)
+      setDynamicNodeTypes([...new Set(nodeTypeNames)])
+    } catch (err) {
+      console.error('Failed to load dynamic node types:', err)
+      // Don't show error - just use system types only
+    }
+  }, [projectId])
+
+  // Load dynamic node types on mount
+  useEffect(() => {
+    loadDynamicNodeTypes()
+  }, [loadDynamicNodeTypes])
 
   // Load rules
   const loadRules = useCallback(async () => {
@@ -145,13 +201,22 @@ export function EnrichmentRuleEditor({
     setError(null)
 
     try {
+      // Convert node_classifications from comma-separated string to array
+      const classificationsArray = editingRule.node_classifications
+        ? editingRule.node_classifications.split(',').map(c => c.trim()).filter(c => c)
+        : null
+
       const request: CreateEnrichmentRuleRequest = {
         rule_name: editingRule.rule_name,
         description: editingRule.description || null,
         rule_type: editingRule.rule_type,
         path_pattern: editingRule.path_pattern || null,
         node_type: editingRule.node_type || null,
-        node_classification: editingRule.node_classification || null,  // P9-040
+        node_classifications: classificationsArray && classificationsArray.length > 0 ? classificationsArray : null,
+        // Match condition fields
+        name_pattern: editingRule.name_pattern || null,
+        extends_class: editingRule.extends_class || null,
+        implements_interface: editingRule.implements_interface || null,
         action_type: editingRule.action_type,
         template_id: editingRule.action_type === 'use_template' ? editingRule.template_id : null,
         priority: editingRule.priority,
@@ -236,7 +301,11 @@ export function EnrichmentRuleEditor({
       rule_type: rule.rule_type,
       path_pattern: rule.path_pattern || '',
       node_type: rule.node_type || '',
-      node_classification: rule.node_classification || '',  // P9-040
+      node_classifications: rule.node_classifications ? rule.node_classifications.join(', ') : '',  // P9-040
+      // Match condition fields
+      name_pattern: rule.name_pattern || '',
+      extends_class: rule.extends_class || '',
+      implements_interface: rule.implements_interface || '',
       action_type: rule.action_type,
       template_id: rule.template_id || '',
       priority: rule.priority,
@@ -249,6 +318,24 @@ export function EnrichmentRuleEditor({
   const handleAddNew = () => {
     setEditingRule({ ...DEFAULT_RULE })
     setError(null)
+  }
+
+  // Run enrichment rule
+  const handleRunRule = async (rule: EnrichmentRule) => {
+    setRunningRuleId(rule.id)
+    try {
+      const job = await runRuleMutation.mutateAsync({
+        projectId,
+        ruleId: rule.id,
+      })
+      setActiveJobId(job.id)
+      setShowJobModal(true)
+    } catch (e) {
+      console.error('Failed to run rule:', e)
+      setError('Failed to start enrichment job')
+    } finally {
+      setRunningRuleId(null)
+    }
   }
 
   return (
@@ -394,34 +481,103 @@ export function EnrichmentRuleEditor({
                 className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
               >
                 <option value="">Any</option>
-                {NODE_TYPES.map((type) => (
+                {getAllNodeTypes().map((type: string) => (
                   <option key={type} value={type}>{type}</option>
                 ))}
               </select>
+              {dynamicNodeTypes.length > 0 && (
+                <p className="text-xs text-gray-500 mt-1">
+                  Includes {dynamicNodeTypes.length} dynamic node type(s)
+                </p>
+              )}
             </div>
           </div>
 
-          {/* P9-040: Node Classification */}
+          {/* P9-040: Node Classifications */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              Node Classification (Step 1 result)
+              Node Classifications (Step 1 result)
             </label>
-            <select
-              value={editingRule.node_classification}
-              onChange={(e) => setEditingRule({ ...editingRule, node_classification: e.target.value })}
-              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
-            >
-              <option value="">Any classification</option>
-              {getClassificationOptions().map((cls) => (
-                <option key={cls} value={cls}>{cls}</option>
-              ))}
-            </select>
+            <input
+              type="text"
+              value={editingRule.node_classifications}
+              onChange={(e) => setEditingRule({ ...editingRule, node_classifications: e.target.value })}
+              placeholder="e.g., Entity, Service, Controller"
+              className="w-full font-mono border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+            />
             <p className="text-xs text-gray-500 mt-1">
-              Match nodes with this classification from Two-Step Enrichment Step 1
+              Comma-separated classifications to match (match ANY). Values from Two-Step Enrichment Step 1.
               {availableClassifications && Object.keys(availableClassifications).length > 0 && (
                 <span className="text-green-600 ml-1">(Using project's classification templates)</span>
               )}
             </p>
+            {/* Show available classifications as suggestions */}
+            {getClassificationOptions().length > 0 && (
+              <div className="mt-2">
+                <span className="text-xs text-gray-500">Available: </span>
+                <span className="text-xs text-blue-600">{getClassificationOptions().join(', ')}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Advanced Match Conditions */}
+          <div className="border-t border-gray-200 pt-4 mt-4">
+            <h5 className="text-sm font-medium text-gray-700 mb-3">
+              Advanced Match Conditions (Entity Metadata)
+            </h5>
+
+            <div className="grid grid-cols-2 gap-4">
+              {/* Name Pattern */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Name Pattern (Regex)
+                </label>
+                <input
+                  type="text"
+                  value={editingRule.name_pattern}
+                  onChange={(e) => setEditingRule({ ...editingRule, name_pattern: e.target.value })}
+                  placeholder="e.g., .*Controller$"
+                  className="w-full font-mono border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Case-sensitive regex for entity name
+                </p>
+              </div>
+
+              {/* Extends Class */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Extends Class
+                </label>
+                <input
+                  type="text"
+                  value={editingRule.extends_class}
+                  onChange={(e) => setEditingRule({ ...editingRule, extends_class: e.target.value })}
+                  placeholder="e.g., BaseController"
+                  className="w-full font-mono border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Parent class the entity must extend
+                </p>
+              </div>
+
+              {/* Implements Interface */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Implements Interface
+                </label>
+                <input
+                  type="text"
+                  value={editingRule.implements_interface}
+                  onChange={(e) => setEditingRule({ ...editingRule, implements_interface: e.target.value })}
+                  placeholder="e.g., Serializable"
+                  className="w-full font-mono border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Interface the entity must implement
+                </p>
+              </div>
+            </div>
           </div>
 
           {/* Template selection (only for use_template action) */}
@@ -501,9 +657,24 @@ export function EnrichmentRuleEditor({
                   <td className="px-4 py-3 font-mono text-xs">
                     {rule.path_pattern && <div title={rule.path_pattern}>{rule.path_pattern}</div>}
                     {rule.node_type && <div className="text-purple-600">{rule.node_type}</div>}
-                    {rule.node_classification && (
-                      <div className="text-orange-600" title="Node Classification">
-                        [{rule.node_classification}]
+                    {rule.node_classifications && rule.node_classifications.length > 0 && (
+                      <div className="text-orange-600" title="Node Classifications (match ANY)">
+                        [{rule.node_classifications.join(', ')}]
+                      </div>
+                    )}
+                    {rule.name_pattern && (
+                      <div className="text-blue-600" title="Name Pattern (Regex)">
+                        ~/{rule.name_pattern}/
+                      </div>
+                    )}
+                    {rule.extends_class && (
+                      <div className="text-pink-600" title="Extends Class">
+                        extends {rule.extends_class}
+                      </div>
+                    )}
+                    {rule.implements_interface && (
+                      <div className="text-cyan-600" title="Implements Interface">
+                        impl {rule.implements_interface}
                       </div>
                     )}
                   </td>
@@ -530,6 +701,20 @@ export function EnrichmentRuleEditor({
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
+                      {canRunSelective && rule.is_active && (
+                        <button
+                          onClick={() => handleRunRule(rule)}
+                          disabled={runningRuleId === rule.id || runRuleMutation.isPending}
+                          className="p-1 text-green-500 hover:text-green-700 disabled:opacity-50"
+                          title="Run this enrichment rule on matching entities"
+                        >
+                          {runningRuleId === rule.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Play className="h-4 w-4" />
+                          )}
+                        </button>
+                      )}
                       <button
                         onClick={() => handleEdit(rule)}
                         className="p-1 text-gray-500 hover:text-blue-600"
@@ -581,7 +766,7 @@ export function EnrichmentRuleEditor({
               onChange={(e) => setTestNodeType(e.target.value)}
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
             >
-              {NODE_TYPES.map((type) => (
+              {getAllNodeTypes().map((type: string) => (
                 <option key={type} value={type}>{type}</option>
               ))}
             </select>
@@ -621,6 +806,18 @@ export function EnrichmentRuleEditor({
           <li><code className="bg-gray-100 px-1 rounded">**/*.generated.*</code> - Match generated files</li>
         </ul>
       </div>
+
+      {/* Job Progress Modal */}
+      <SelectiveJobProgressModal
+        projectId={projectId}
+        jobId={activeJobId}
+        open={showJobModal}
+        onOpenChange={setShowJobModal}
+        onComplete={() => {
+          setShowJobModal(false)
+          setActiveJobId(null)
+        }}
+      />
     </div>
   )
 }

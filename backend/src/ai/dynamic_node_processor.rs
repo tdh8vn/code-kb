@@ -623,13 +623,13 @@ Example format:
         // Build Cypher query with secondary label based on dynamic_type
         // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
         // Using DynamicNode:{dynamic_type} labels for efficient queries (e.g., MATCH (n:View))
+        // Note: Only storing dynamic_type property (removed redundant node_type property)
         let query = format!(
             r#"MERGE (n:DynamicNode:{} {{qualified_name: '{}'}})
             ON CREATE SET
                 n.id = '{}',
                 n.name = '{}',
                 n.dynamic_type = '{}',
-                n.node_type = '{}',
                 n.file_path = '{}',
                 n.rule_id = '{}',
                 n.extracted_data = '{}',
@@ -638,7 +638,6 @@ Example format:
             ON MATCH SET
                 n.name = '{}',
                 n.dynamic_type = '{}',
-                n.node_type = '{}',
                 n.file_path = '{}',
                 n.rule_id = '{}',
                 n.extracted_data = '{}',
@@ -649,7 +648,6 @@ Example format:
             escape_cypher_string(&node_id),
             escape_cypher_string(name),
             escape_cypher_string(dynamic_type),
-            escape_cypher_string(dynamic_type),  // node_type = dynamic_type
             escape_cypher_string(file_path),
             escape_cypher_string(rule_id),
             escape_cypher_string(&extracted_data_str),
@@ -657,7 +655,6 @@ Example format:
             now,
             escape_cypher_string(name),
             escape_cypher_string(dynamic_type),
-            escape_cypher_string(dynamic_type),  // node_type = dynamic_type
             escape_cypher_string(file_path),
             escape_cypher_string(rule_id),
             escape_cypher_string(&extracted_data_str),

@@ -198,6 +198,7 @@ impl EnrichmentOrderService {
             functions: function_count,
             classes: class_count,
             modules: module_count,
+            files: 0, // File enrichment counts will be added in Phase 2
             dynamic_nodes: dynamic_node_count,
             total: method_count + function_count + class_count + module_count + dynamic_node_count,
         })
@@ -207,71 +208,61 @@ impl EnrichmentOrderService {
     // Private Query Methods
     // =========================================================================
 
-    async fn query_methods(&self, project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
-        let query = format!(
-            r#"MATCH (m:Method {{tenant_id: '{}'}})
+    async fn query_methods(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        let query = r#"MATCH (m:Method)
             WHERE m.enriched IS NULL OR m.enriched = false
             OPTIONAL MATCH (c:Class)-[:DEFINES_METHOD]->(m)
             RETURN m.qualified_name, m.name, m.file_path, m.language,
                    COALESCE(m.source_code, ''), m.docstring, c.qualified_name
-            ORDER BY m.qualified_name"#,
-            escape_cypher_string(project_id)
-        );
+            ORDER BY m.qualified_name"#;
 
-        self.execute_entity_query(graph_name, &query, EnrichmentEntityType::Method, 0).await
+        self.execute_entity_query(graph_name, query, EnrichmentEntityType::Method, 0).await
     }
 
-    async fn query_functions(&self, project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
-        let query = format!(
-            r#"MATCH (f:Function {{tenant_id: '{}'}})
+    async fn query_functions(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        let query = r#"MATCH (f:Function)
             WHERE f.enriched IS NULL OR f.enriched = false
             RETURN f.qualified_name, f.name, f.file_path, f.language,
                    COALESCE(f.source_code, ''), f.docstring, null
-            ORDER BY f.qualified_name"#,
-            escape_cypher_string(project_id)
-        );
+            ORDER BY f.qualified_name"#;
 
-        self.execute_entity_query(graph_name, &query, EnrichmentEntityType::Method, 0).await
+        self.execute_entity_query(graph_name, query, EnrichmentEntityType::Method, 0).await
     }
 
-    async fn query_classes(&self, project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
-        let query = format!(
-            r#"MATCH (c:Class {{tenant_id: '{}'}})
+    async fn query_classes(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        let query = r#"MATCH (c:Class)
             WHERE c.enriched IS NULL OR c.enriched = false
             RETURN c.qualified_name, c.name, c.file_path, c.language,
                    COALESCE(c.source_code, ''), c.docstring, null
-            ORDER BY c.qualified_name"#,
-            escape_cypher_string(project_id)
-        );
+            ORDER BY c.qualified_name"#;
 
-        self.execute_entity_query(graph_name, &query, EnrichmentEntityType::Class, 1).await
+        self.execute_entity_query(graph_name, query, EnrichmentEntityType::Class, 1).await
     }
 
-    async fn query_modules(&self, project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
-        let query = format!(
-            r#"MATCH (m:Module {{tenant_id: '{}'}})
+    async fn query_modules(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        let query = r#"MATCH (m:Module)
             WHERE m.enriched IS NULL OR m.enriched = false
             RETURN m.qualified_name, m.name, m.file_path, m.language,
                    COALESCE(m.source_code, ''), m.docstring, null
-            ORDER BY m.qualified_name"#,
-            escape_cypher_string(project_id)
-        );
+            ORDER BY m.qualified_name"#;
 
-        self.execute_entity_query(graph_name, &query, EnrichmentEntityType::Module, 2).await
+        self.execute_entity_query(graph_name, query, EnrichmentEntityType::Module, 2).await
     }
 
-    async fn query_dynamic_nodes(&self, project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
-        let query = format!(
-            r#"MATCH (d:DynamicNode {{tenant_id: '{}'}})
+    async fn query_dynamic_nodes(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        let query = r#"MATCH (d:DynamicNode)
             WHERE d.enriched IS NULL OR d.enriched = false
             RETURN d.qualified_name, d.name, d.file_path, 'unknown',
                    '', d.extracted_data, null
-            ORDER BY d.qualified_name"#,
-            escape_cypher_string(project_id)
-        );
+            ORDER BY d.qualified_name"#;
 
         // Dynamic nodes use a custom entity type - treat as Module for now
-        self.execute_entity_query(graph_name, &query, EnrichmentEntityType::Module, 3).await
+        self.execute_entity_query(graph_name, query, EnrichmentEntityType::Module, 3).await
     }
 
     async fn execute_entity_query(
@@ -309,13 +300,13 @@ impl EnrichmentOrderService {
         Ok(entities)
     }
 
-    async fn count_entities(&self, project_id: &str, graph_name: &str, node_type: &str) -> Result<usize, AppError> {
+    async fn count_entities(&self, _project_id: &str, graph_name: &str, node_type: &str) -> Result<usize, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (n:{} {{tenant_id: '{}'}})
+            r#"MATCH (n:{})
             WHERE n.enriched IS NULL OR n.enriched = false
             RETURN count(n)"#,
-            node_type,
-            escape_cypher_string(project_id)
+            node_type
         );
 
         if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &query) {
@@ -337,6 +328,7 @@ pub struct EntityCounts {
     pub functions: usize,
     pub classes: usize,
     pub modules: usize,
+    pub files: usize,
     pub dynamic_nodes: usize,
     pub total: usize,
 }
@@ -348,6 +340,7 @@ impl EntityCounts {
             EnrichmentEntityType::Method => self.methods + self.functions,
             EnrichmentEntityType::Class => self.classes,
             EnrichmentEntityType::Module => self.modules,
+            EnrichmentEntityType::File => self.files,
         }
     }
 
@@ -386,6 +379,7 @@ mod tests {
             functions: 5,
             classes: 3,
             modules: 2,
+            files: 0,
             dynamic_nodes: 1,
             total: 21,
         };
@@ -402,6 +396,7 @@ mod tests {
             functions: 0,
             classes: 5,
             modules: 5,
+            files: 0,
             dynamic_nodes: 0,
             total: 20,
         };

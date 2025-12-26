@@ -92,8 +92,14 @@ pub struct EnrichmentRuleRow {
     pub rule_type: String,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
-    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
-    pub node_classification: Option<String>,
+    /// P9-040: Node classifications to match (JSON array, e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<String>,
+    /// Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive
+    pub name_pattern: Option<String>,
+    /// Parent class the entity must extend
+    pub extends_class: Option<String>,
+    /// Interface the entity must implement
+    pub implements_interface: Option<String>,
     pub action_type: String,
     pub template_id: Option<String>,
     pub priority: i32,
@@ -116,8 +122,18 @@ pub struct EnrichmentRuleResponse {
     pub rule_type: RuleType,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
-    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
-    pub node_classification: Option<String>,
+    /// P9-040: Node classifications to match (e.g., ["Entity", "DTO"])
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_classifications: Option<Vec<String>>,
+    /// Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_pattern: Option<String>,
+    /// Parent class the entity must extend
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends_class: Option<String>,
+    /// Interface the entity must implement
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implements_interface: Option<String>,
     pub action_type: ActionType,
     pub template_id: Option<String>,
     pub template_name: Option<String>,  // Populated from join
@@ -134,6 +150,11 @@ impl TryFrom<EnrichmentRuleRow> for EnrichmentRuleResponse {
         let rule_type: RuleType = row.rule_type.parse()?;
         let action_type: ActionType = row.action_type.parse()?;
 
+        // Parse node_classifications from JSON string
+        let node_classifications: Option<Vec<String>> = row.node_classifications
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok());
+
         Ok(EnrichmentRuleResponse {
             id: row.id,
             project_id: row.project_id,
@@ -142,7 +163,10 @@ impl TryFrom<EnrichmentRuleRow> for EnrichmentRuleResponse {
             rule_type,
             path_pattern: row.path_pattern,
             node_type: row.node_type,
-            node_classification: row.node_classification, // P9-040
+            node_classifications,
+            name_pattern: row.name_pattern,
+            extends_class: row.extends_class,
+            implements_interface: row.implements_interface,
             action_type,
             template_id: row.template_id,
             template_name: None,  // Set by service when joining
@@ -162,8 +186,18 @@ pub struct EnrichmentRuleInfo {
     pub rule_type: RuleType,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
-    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
-    pub node_classification: Option<String>,
+    /// P9-040: Node classifications to match (e.g., ["Entity", "DTO"])
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_classifications: Option<Vec<String>>,
+    /// Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_pattern: Option<String>,
+    /// Parent class the entity must extend
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends_class: Option<String>,
+    /// Interface the entity must implement
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implements_interface: Option<String>,
     pub action_type: ActionType,
     pub priority: i32,
     pub is_active: bool,
@@ -176,13 +210,21 @@ impl TryFrom<EnrichmentRuleRow> for EnrichmentRuleInfo {
         let rule_type: RuleType = row.rule_type.parse()?;
         let action_type: ActionType = row.action_type.parse()?;
 
+        // Parse node_classifications from JSON string
+        let node_classifications: Option<Vec<String>> = row.node_classifications
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok());
+
         Ok(EnrichmentRuleInfo {
             id: row.id,
             rule_name: row.rule_name,
             rule_type,
             path_pattern: row.path_pattern,
             node_type: row.node_type,
-            node_classification: row.node_classification, // P9-040
+            node_classifications,
+            name_pattern: row.name_pattern,
+            extends_class: row.extends_class,
+            implements_interface: row.implements_interface,
             action_type,
             priority: row.priority,
             is_active: row.is_active,
@@ -208,8 +250,14 @@ pub struct CreateEnrichmentRuleRequest {
     pub path_pattern: Option<String>,
     /// Node type to match (e.g., "Function", "Class", "Method")
     pub node_type: Option<String>,
-    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
-    pub node_classification: Option<String>,
+    /// P9-040: Node classifications to match (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<Vec<String>>,
+    /// Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive
+    pub name_pattern: Option<String>,
+    /// Parent class the entity must extend
+    pub extends_class: Option<String>,
+    /// Interface the entity must implement
+    pub implements_interface: Option<String>,
     /// Action to take when matched
     #[serde(default = "default_use_template")]
     pub action_type: ActionType,
@@ -243,8 +291,14 @@ pub struct UpdateEnrichmentRuleRequest {
     pub rule_type: Option<RuleType>,
     pub path_pattern: Option<String>,
     pub node_type: Option<String>,
-    /// P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler")
-    pub node_classification: Option<String>,
+    /// P9-040: Node classifications to match (e.g., ["Entity", "DTO"])
+    pub node_classifications: Option<Vec<String>>,
+    /// Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive
+    pub name_pattern: Option<String>,
+    /// Parent class the entity must extend
+    pub extends_class: Option<String>,
+    /// Interface the entity must implement
+    pub implements_interface: Option<String>,
     pub action_type: Option<ActionType>,
     pub template_id: Option<String>,
     pub priority: Option<i32>,
@@ -287,8 +341,8 @@ pub struct ListRulesQuery {
     pub is_active: Option<bool>,
     /// Filter by node type
     pub node_type: Option<String>,
-    /// P9-040: Filter by node classification
-    pub node_classification: Option<String>,
+    /// P9-040: Filter by node classifications
+    pub node_classifications: Option<Vec<String>>,
 }
 
 // ============================================================================
@@ -377,8 +431,18 @@ pub struct SuggestedRule {
     pub path_pattern: Option<String>,
     /// Suggested node type filter
     pub node_type: Option<String>,
-    /// P9-040: Suggested node classification filter
-    pub node_classification: Option<String>,
+    /// P9-040: Suggested node classifications filter
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_classifications: Option<Vec<String>>,
+    /// Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_pattern: Option<String>,
+    /// Parent class the entity must extend
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends_class: Option<String>,
+    /// Interface the entity must implement
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implements_interface: Option<String>,
     /// Suggested action
     pub action_type: ActionType,
     /// Reasoning for the suggestion

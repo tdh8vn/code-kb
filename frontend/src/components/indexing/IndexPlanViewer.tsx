@@ -75,17 +75,21 @@ function TreeNode({ node, depth, showNonIndexable, expandedPaths, onToggle }: Tr
   const isIndexable = node.indexable !== false
 
   // Filter children if not showing non-indexable
+  // Always show files with dynamic_processors since they will be processed
   const visibleChildren = useMemo(() => {
     if (!node.children) return []
     if (showNonIndexable) return node.children
     return node.children.filter((child) => {
       if (child.type === 'folder') return true
-      return child.indexable !== false
+      // Show indexable files and files with dynamic processors
+      return child.indexable !== false || (child.dynamic_processors && child.dynamic_processors.length > 0)
     })
   }, [node.children, showNonIndexable])
 
   // Skip non-indexable files if not showing them
-  if (!isFolder && !isIndexable && !showNonIndexable) {
+  // But always show files with dynamic processors
+  const hasDynamicProcessors = node.dynamic_processors && node.dynamic_processors.length > 0
+  if (!isFolder && !isIndexable && !showNonIndexable && !hasDynamicProcessors) {
     return null
   }
 
@@ -108,6 +112,11 @@ function TreeNode({ node, depth, showNonIndexable, expandedPaths, onToggle }: Tr
       return <FileCode className="h-4 w-4 text-green-600" />
     }
 
+    // Files with dynamic processors
+    if (node.dynamic_processors && node.dynamic_processors.length > 0) {
+      return <FileText className="h-4 w-4 text-purple-500" />
+    }
+
     return <FileText className="h-4 w-4 text-gray-400" />
   }
 
@@ -117,11 +126,14 @@ function TreeNode({ node, depth, showNonIndexable, expandedPaths, onToggle }: Tr
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   }
 
+  // Determine if file will be processed (by TreeSitter or Dynamic Node Type)
+  const willBeProcessed = isIndexable || hasDynamicProcessors
+
   return (
     <div>
       <div
         className={`flex items-center py-1 px-2 hover:bg-gray-50 cursor-pointer rounded ${
-          !isIndexable ? 'opacity-50' : ''
+          !willBeProcessed ? 'opacity-50' : ''
         }`}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
         onClick={handleToggle}
@@ -143,7 +155,7 @@ function TreeNode({ node, depth, showNonIndexable, expandedPaths, onToggle }: Tr
         {/* Name */}
         <span
           className={`flex-1 text-sm truncate ${
-            isIndexable ? 'text-gray-900' : 'text-gray-400'
+            willBeProcessed ? (hasDynamicProcessors && !isIndexable ? 'text-purple-700' : 'text-gray-900') : 'text-gray-400'
           }`}
         >
           {node.name}
@@ -185,8 +197,23 @@ function TreeNode({ node, depth, showNonIndexable, expandedPaths, onToggle }: Tr
         )}
 
         {/* Non-indexable indicator (no language detected) */}
-        {!isIndexable && !isFolder && (
+        {!isIndexable && !isFolder && !node.dynamic_processors?.length && (
           <span className="text-xs text-gray-400 ml-2 italic">skipped</span>
+        )}
+
+        {/* Dynamic Node Type indicators */}
+        {node.dynamic_processors && node.dynamic_processors.length > 0 && (
+          <div className="flex items-center gap-1 ml-2">
+            {node.dynamic_processors.map((dp) => (
+              <span
+                key={dp.id}
+                className="text-xs px-1.5 py-0.5 rounded bg-purple-100 text-purple-700"
+                title={`Dynamic: ${dp.rule_name} → ${dp.target_node_type}`}
+              >
+                {dp.target_node_type}
+              </span>
+            ))}
+          </div>
         )}
       </div>
 
@@ -261,6 +288,13 @@ function StatsCard({ stats }: StatsCardProps) {
     return { withProcessor: with_proc, withoutProcessor: without_proc }
   }, [normalizedLanguages])
 
+  // Calculate truly skipped files (not processed by any parser)
+  // skipped = non_indexable_files - dynamic_node_files
+  const actuallySkipped = useMemo(() => {
+    const dynamicFiles = stats.dynamic_node_files || 0
+    return stats.non_indexable_files - dynamicFiles
+  }, [stats.non_indexable_files, stats.dynamic_node_files])
+
   return (
     <div className="bg-white rounded-lg border border-gray-200 px-3 py-2">
       {/* Compact stats row */}
@@ -281,11 +315,19 @@ function StatsCard({ stats }: StatsCardProps) {
               </span>
             </>
           )}
-          {stats.non_indexable_files > 0 && (
+          {stats.dynamic_node_files && stats.dynamic_node_files > 0 && (
+            <>
+              <span className="text-gray-300">|</span>
+              <span className="text-purple-600">
+                <span className="font-semibold">{stats.dynamic_node_files}</span> dynamic
+              </span>
+            </>
+          )}
+          {actuallySkipped > 0 && (
             <>
               <span className="text-gray-300">|</span>
               <span className="text-gray-400">
-                <span className="font-semibold">{stats.non_indexable_files}</span> skipped
+                <span className="font-semibold">{actuallySkipped}</span> skipped
               </span>
             </>
           )}
@@ -312,6 +354,23 @@ function StatsCard({ stats }: StatsCardProps) {
               </span>
             )
           })}
+        </div>
+      )}
+
+      {/* Dynamic Node Type tags */}
+      {stats.by_dynamic_node_type && Object.keys(stats.by_dynamic_node_type).length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-gray-100">
+          <span className="text-xs text-gray-500 mr-1">Dynamic:</span>
+          {Object.entries(stats.by_dynamic_node_type).map(([id, dynStats]) => (
+            <span
+              key={id}
+              className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-purple-100 text-purple-700"
+              title={`${dynStats.rule_name}: ${dynStats.files} files (${dynStats.target_node_type})`}
+            >
+              {dynStats.target_node_type}
+              <span className="font-medium">{dynStats.files}</span>
+            </span>
+          ))}
         </div>
       )}
     </div>

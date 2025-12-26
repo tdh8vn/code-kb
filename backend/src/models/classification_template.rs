@@ -271,9 +271,9 @@ pub struct ClassificationInput {
 /// Metadata for classification
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ClassificationMetadata {
-    /// Annotations on the node (e.g., ["@Entity", "@Table"])
+    /// Markers on the node (e.g., ["@Entity", "@Table"] in Java, ["@dataclass"] in Python, ["#[derive]"] in Rust)
     #[serde(default)]
-    pub annotations: Vec<String>,
+    pub markers: Vec<String>,
     /// Modifiers (e.g., ["public", "abstract"])
     #[serde(default)]
     pub modifiers: Vec<String>,
@@ -337,10 +337,10 @@ pub struct ClassificationTemplateContext {
     pub file_path: String,
     /// Source code
     pub source_code: String,
-    /// Annotations as comma-separated string
-    pub annotations: String,
-    /// Annotations as list
-    pub annotation_list: Vec<String>,
+    /// Markers as comma-separated string (e.g., "@Entity, @Table" in Java)
+    pub markers: String,
+    /// Markers as list
+    pub marker_list: Vec<String>,
     /// Parent class
     pub extends: String,
     /// Implemented interfaces as comma-separated string
@@ -363,8 +363,8 @@ impl ClassificationTemplateContext {
             name: input.name.clone(),
             file_path: input.file_path.clone(),
             source_code: input.source_code.clone(),
-            annotations: input.metadata.annotations.join(", "),
-            annotation_list: input.metadata.annotations.clone(),
+            markers: input.metadata.markers.join(", "),
+            marker_list: input.metadata.markers.clone(),
             extends: input.metadata.extends.clone().unwrap_or_default(),
             implements: input.metadata.implements.join(", "),
             implements_list: input.metadata.implements.clone(),
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn test_classification_metadata_default() {
         let metadata = ClassificationMetadata::default();
-        assert!(metadata.annotations.is_empty());
+        assert!(metadata.markers.is_empty());
         assert!(metadata.modifiers.is_empty());
         assert!(metadata.extends.is_none());
     }
@@ -422,7 +422,7 @@ mod tests {
             file_path: "src/main/java/com/example/UserEntity.java".to_string(),
             source_code: "@Entity\npublic class UserEntity {}".to_string(),
             metadata: ClassificationMetadata {
-                annotations: vec!["@Entity".to_string(), "@Table".to_string()],
+                markers: vec!["@Entity".to_string(), "@Table".to_string()],
                 modifiers: vec!["public".to_string()],
                 extends: None,
                 implements: vec!["Serializable".to_string()],
@@ -442,7 +442,7 @@ mod tests {
         let context = ClassificationTemplateContext::from_input(&input, &classification_values);
 
         assert_eq!(context.name, "UserEntity");
-        assert_eq!(context.annotations, "@Entity, @Table");
+        assert_eq!(context.markers, "@Entity, @Table");
         assert_eq!(context.implements, "Serializable");
         assert_eq!(context.classification_values, "Entity, DTO, Service");
     }

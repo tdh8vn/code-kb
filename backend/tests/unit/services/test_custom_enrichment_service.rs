@@ -45,9 +45,11 @@ public class UserService {
 }
 "#.to_string(),
         context: Some("Service class for user management operations".to_string()),
-        annotations: vec!["@Service".to_string()],
+        markers: vec!["@Service".to_string()],
         extends: None,
         implements: vec![],
+        start_line: Some(1),
+        end_line: Some(15),
     }
 }
 
@@ -64,9 +66,11 @@ public User findById(Long id) {
 }
 "#.to_string(),
         context: Some("Find user by ID".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(5),
+        end_line: Some(7),
     }
 }
 
@@ -79,9 +83,11 @@ fn create_sample_module_input() -> CustomEnrichmentInput {
         language: "java".to_string(),
         source_code: String::new(),
         context: Some("Service layer package".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: None,
+        end_line: None,
     }
 }
 
@@ -127,9 +133,11 @@ fn test_custom_enrichment_input_without_context() {
         language: "java".to_string(),
         source_code: "class Test {}".to_string(),
         context: None,
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(1),
+        end_line: Some(1),
     };
 
     assert!(input.context.is_none());
@@ -144,6 +152,7 @@ fn test_custom_enrichment_result_success() {
     let result = CustomEnrichmentResult {
         qualified_name: "com.example.UserService".to_string(),
         entity_type: "Class".to_string(),
+        node_classifications: vec!["Service".to_string()],
         node_classification: Some("Service".to_string()),
         classification_confidence: Some(0.95),
         classification_method: Some("rule".to_string()),
@@ -172,6 +181,7 @@ fn test_custom_enrichment_result_with_validation_errors() {
     let result = CustomEnrichmentResult {
         qualified_name: "com.example.UserService".to_string(),
         entity_type: "Class".to_string(),
+        node_classifications: Vec::new(),
         node_classification: None,
         classification_confidence: None,
         classification_method: None,
@@ -199,6 +209,7 @@ fn test_custom_enrichment_result_serialization() {
     let result = CustomEnrichmentResult {
         qualified_name: "test.Class".to_string(),
         entity_type: "Class".to_string(),
+        node_classifications: vec!["Service".to_string()],
         node_classification: Some("Service".to_string()),
         classification_confidence: Some(0.9),
         classification_method: Some("llm".to_string()),
@@ -237,6 +248,7 @@ fn test_batch_enrichment_result_all_success() {
             CustomEnrichmentResult {
                 qualified_name: "class1".to_string(),
                 entity_type: "Class".to_string(),
+                node_classifications: vec!["Service".to_string()],
                 node_classification: Some("Service".to_string()),
                 classification_confidence: Some(0.9),
                 classification_method: Some("rule".to_string()),
@@ -252,6 +264,7 @@ fn test_batch_enrichment_result_all_success() {
             CustomEnrichmentResult {
                 qualified_name: "class2".to_string(),
                 entity_type: "Class".to_string(),
+                node_classifications: vec!["Entity".to_string()],
                 node_classification: Some("Entity".to_string()),
                 classification_confidence: Some(0.85),
                 classification_method: Some("llm".to_string()),
@@ -282,6 +295,7 @@ fn test_batch_enrichment_result_partial_failure() {
             CustomEnrichmentResult {
                 qualified_name: "class1".to_string(),
                 entity_type: "Class".to_string(),
+                node_classifications: vec!["Service".to_string()],
                 node_classification: Some("Service".to_string()),
                 classification_confidence: Some(0.9),
                 classification_method: Some("rule".to_string()),
@@ -297,6 +311,7 @@ fn test_batch_enrichment_result_partial_failure() {
             CustomEnrichmentResult {
                 qualified_name: "class2".to_string(),
                 entity_type: "Class".to_string(),
+                node_classifications: Vec::new(),
                 node_classification: None,
                 classification_confidence: None,
                 classification_method: None,
@@ -349,14 +364,14 @@ fn test_enrichment_entity_type_clone() {
 
 #[test]
 fn test_extract_text_from_enrichment_data_simple() {
-    use code_graph_rag::db::graph_schema::CustomEnrichmentProperties;
+    use code_graph_rag::db::graph_schema::EnrichmentProperties;
 
     let data = json!({
         "business_purpose": "Handles user authentication",
         "layer": "Controller"
     });
 
-    let text = CustomEnrichmentProperties::extract_text_from_json(&data);
+    let text = EnrichmentProperties::extract_text_from_json(&data);
     assert!(text.contains("business_purpose"));
     assert!(text.contains("Handles user authentication"));
     assert!(text.contains("layer"));
@@ -365,7 +380,7 @@ fn test_extract_text_from_enrichment_data_simple() {
 
 #[test]
 fn test_extract_text_from_enrichment_data_nested() {
-    use code_graph_rag::db::graph_schema::CustomEnrichmentProperties;
+    use code_graph_rag::db::graph_schema::EnrichmentProperties;
 
     let data = json!({
         "summary": "Main service",
@@ -375,7 +390,7 @@ fn test_extract_text_from_enrichment_data_nested() {
         }
     });
 
-    let text = CustomEnrichmentProperties::extract_text_from_json(&data);
+    let text = EnrichmentProperties::extract_text_from_json(&data);
     assert!(text.contains("Main service"));
     assert!(text.contains("API handling"));
     assert!(text.contains("Backend"));
@@ -383,13 +398,13 @@ fn test_extract_text_from_enrichment_data_nested() {
 
 #[test]
 fn test_extract_text_from_enrichment_data_array() {
-    use code_graph_rag::db::graph_schema::CustomEnrichmentProperties;
+    use code_graph_rag::db::graph_schema::EnrichmentProperties;
 
     let data = json!({
         "patterns": ["Singleton", "Factory", "Observer"]
     });
 
-    let text = CustomEnrichmentProperties::extract_text_from_json(&data);
+    let text = EnrichmentProperties::extract_text_from_json(&data);
     assert!(text.contains("Singleton"));
     assert!(text.contains("Factory"));
     assert!(text.contains("Observer"));
@@ -397,10 +412,10 @@ fn test_extract_text_from_enrichment_data_array() {
 
 #[test]
 fn test_extract_text_from_enrichment_data_empty() {
-    use code_graph_rag::db::graph_schema::CustomEnrichmentProperties;
+    use code_graph_rag::db::graph_schema::EnrichmentProperties;
 
     let data = json!({});
-    let text = CustomEnrichmentProperties::extract_text_from_json(&data);
+    let text = EnrichmentProperties::extract_text_from_json(&data);
     assert!(text.is_empty() || text.trim().is_empty());
 }
 
@@ -442,9 +457,11 @@ fn test_input_with_empty_source_code() {
         language: "java".to_string(),
         source_code: String::new(),
         context: None,
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: None,
+        end_line: None,
     };
 
     assert!(input.source_code.is_empty());
@@ -460,9 +477,11 @@ fn test_input_with_unicode() {
         language: "java".to_string(),
         source_code: "// コメント\nclass 日本語クラス {}".to_string(),
         context: Some("日本語のコンテキスト".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(1),
+        end_line: Some(2),
     };
 
     assert!(input.qualified_name.contains("日本語"));
@@ -479,9 +498,11 @@ fn test_input_with_special_characters() {
         language: "java".to_string(),
         source_code: "class Special$Class { String s = \"test\\nvalue\"; }".to_string(),
         context: None,
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(1),
+        end_line: Some(1),
     };
 
     assert!(input.qualified_name.contains("$"));
@@ -511,9 +532,11 @@ class MyClass:
         return data.upper()
 "#.to_string(),
         context: Some("Python class for testing".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(1),
+        end_line: Some(10),
     };
 
     assert_eq!(input.language, "python");
@@ -535,9 +558,11 @@ async createUser(req: Request, res: Response): Promise<void> {
 }
 "#.to_string(),
         context: Some("Creates a new user".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(10),
+        end_line: Some(14),
     };
 
     assert_eq!(input.language, "typescript");
@@ -564,9 +589,11 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 }
 "#.to_string(),
         context: None,
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(15),
+        end_line: Some(24),
     };
 
     assert_eq!(input.language, "go");
@@ -589,9 +616,11 @@ pub async fn create_user(&self, request: CreateUserRequest) -> Result<User, AppE
 }
 "#.to_string(),
         context: Some("Creates a new user in the system".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends: None,
         implements: vec![],
+        start_line: Some(25),
+        end_line: Some(30),
     };
 
     assert_eq!(input.language, "rust");

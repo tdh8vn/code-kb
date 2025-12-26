@@ -49,6 +49,7 @@ use super::storage_service::StorageService;
 use super::custom_enrichment_service::{CustomEnrichmentService, CustomEnrichmentInput};
 use super::dynamic_node_type_service::DynamicNodeTypeService;
 use super::enrichment_rule_service::EnrichmentRuleService;
+use crate::indexing::property_value::escape_cypher_string;
 
 /// Worker configuration
 #[derive(Debug, Clone)]
@@ -741,11 +742,13 @@ impl IndexingWorker {
         let project_id = &job.project_id;
         let graph_name = get_graph_name(project_id);
         let batch_size = job.config.enrichment_batch_size;
+        let concurrency = job.config.enrichment_concurrency;
+        let skip_trivial_accessors = job.config.skip_trivial_accessors;
 
         log_separator(project_id, "LLM ENRICHMENT STAGE");
         log_info(project_id, "ENRICHMENT", &format!(
-            "Starting LLM enrichment for job {} with batch_size={}",
-            job_id, batch_size
+            "Starting LLM enrichment for job {} with batch_size={}, concurrency={}, skip_trivial_accessors={}",
+            job_id, batch_size, concurrency, skip_trivial_accessors
         ));
         log_data(project_id, "ENRICHMENT", "graph_name", &graph_name);
 
@@ -766,23 +769,35 @@ impl IndexingWorker {
         let entities = self.query_entities_for_enrichment(project_id, &graph_name, override_existing).await?;
         log_step_end(project_id, "ENRICHMENT", "Query entities for enrichment", true);
 
-        // Sort entities by rule priority (highest priority rules first)
-        log_step_start(project_id, "ENRICHMENT", "Sort entities by rule priority");
-        let entities = self.sort_entities_by_rule_priority(project_id, entities).await?;
+        // Sort and filter entities by rule priority (pre-filter: remove entities without matching rules)
+        log_step_start(project_id, "ENRICHMENT", "Sort and filter entities by rule priority");
+        let (entities, trivial_accessors) = self.filter_and_sort_entities_by_rule_priority(
+            project_id,
+            entities,
+            skip_trivial_accessors
+        ).await?;
         let total_entities = entities.len();
-        log_step_end(project_id, "ENRICHMENT", "Sort entities by rule priority", true);
+        let trivial_count = trivial_accessors.len();
+        log_step_end(project_id, "ENRICHMENT", "Sort and filter entities by rule priority", true);
 
         // Log entity breakdown by type
         let class_count = entities.iter().filter(|e| e.entity_type == EnrichmentEntityType::Class).count();
         let method_count = entities.iter().filter(|e| e.entity_type == EnrichmentEntityType::Method).count();
         let module_count = entities.iter().filter(|e| e.entity_type == EnrichmentEntityType::Module).count();
         log_info(project_id, "ENRICHMENT", &format!(
-            "Entity breakdown: {} Classes, {} Methods, {} Modules (total: {})",
-            class_count, method_count, module_count, total_entities
+            "Entity breakdown: {} Classes, {} Methods, {} Modules (total: {}), {} trivial accessors (auto-enriched)",
+            class_count, method_count, module_count, total_entities, trivial_count
         ));
 
+        // Auto-enrich trivial accessors without LLM
+        if !trivial_accessors.is_empty() {
+            log_step_start(project_id, "ENRICHMENT", &format!("Auto-enrich {} trivial accessors", trivial_count));
+            self.auto_enrich_trivial_accessors(project_id, &graph_name, &trivial_accessors).await?;
+            log_step_end(project_id, "ENRICHMENT", "Auto-enrich trivial accessors", true);
+        }
+
         if total_entities == 0 {
-            log_warn(project_id, "ENRICHMENT", "No entities to enrich - all may already be enriched");
+            log_warn(project_id, "ENRICHMENT", "No entities to enrich with LLM - all may already be enriched or are trivial accessors");
             return Ok(());
         }
 
@@ -794,11 +809,15 @@ impl IndexingWorker {
             ));
         }
 
-        let mut entities_done = 0;
+        let mut entities_done = trivial_count; // Start with trivial accessors already done
         let mut cost_spent = 0.0;
         let mut batch_num = 0;
+        let total_to_process = total_entities + trivial_count;
 
-        // Process entities in batches
+        // Pipeline batch processing: spawn save task while processing next batch
+        let mut pending_save: Option<tokio::task::JoinHandle<()>> = None;
+
+        // Process entities in batches with pipeline
         for batch in entities.chunks(batch_size) {
             batch_num += 1;
             log_step_start(project_id, "ENRICHMENT", &format!("Process batch {} ({} entities)", batch_num, batch.len()));
@@ -813,29 +832,35 @@ impl IndexingWorker {
                 }
             }
 
-            // Enrich batch
+            // Wait for previous save operation if any (pipeline step)
+            if let Some(handle) = pending_save.take() {
+                let _ = handle.await;
+            }
+
+            // Enrich batch with configurable concurrency
             let inputs: Vec<CustomEnrichmentInput> = batch.to_vec();
             log_debug(project_id, "ENRICHMENT", &format!(
-                "Calling enrich_entities_batch with {} inputs", inputs.len()
+                "Calling enrich_entities_batch with {} inputs, concurrency={}", inputs.len(), concurrency
             ));
 
-            match enrichment_service.enrich_entities_batch(project_id, inputs).await {
+            match enrichment_service.enrich_entities_batch_with_concurrency(project_id, inputs, concurrency).await {
                 Ok(result) => {
                     entities_done += result.success_count + result.failed_count;
                     cost_spent += (result.success_count as f64) * 0.00002;
 
                     log_info(project_id, "ENRICHMENT", &format!(
-                        "Batch {} result: success={}, failed={}, time={}ms",
-                        batch_num, result.success_count, result.failed_count, result.total_processing_time_ms
+                        "Batch {} result: success={}, failed={}, time={}ms, rate={:.1} entities/sec",
+                        batch_num, result.success_count, result.failed_count, result.total_processing_time_ms,
+                        (result.success_count + result.failed_count) as f64 / (result.total_processing_time_ms as f64 / 1000.0)
                     ));
 
                     // Log details for each result
                     for res in &result.results {
                         if res.validation_passed {
                             log_debug(project_id, "ENRICHMENT", &format!(
-                                "  [OK] {} - classification={:?}, template={}, edges={}",
+                                "  [OK] {} - classifications={:?}, template={}, edges={}",
                                 res.qualified_name,
-                                res.node_classification,
+                                res.node_classifications,
                                 res.template_id,
                                 res.edges_created.len()
                             ));
@@ -864,22 +889,143 @@ impl IndexingWorker {
 
             log_step_end(project_id, "ENRICHMENT", &format!("Process batch {}", batch_num), true);
 
-            // Update progress
-            self.job_service.update_progress(job_id, entities_done, total_entities, None).await?;
-            self.pubsub_service.publish_enrichment_progress(
-                project_id,
-                job_id,
-                entities_done,
-                total_entities,
-                cost_spent,
-            ).await?;
+            // Pipeline: spawn progress update asynchronously
+            let job_service = self.job_service.clone();
+            let pubsub_service = self.pubsub_service.clone();
+            let job_id_clone = job_id.clone();
+            let project_id_clone = project_id.clone();
+            let entities_done_copy = entities_done;
+            let cost_spent_copy = cost_spent;
+
+            pending_save = Some(tokio::spawn(async move {
+                let _ = job_service.update_progress(&job_id_clone, entities_done_copy, total_to_process, None).await;
+                let _ = pubsub_service.publish_enrichment_progress(
+                    &project_id_clone,
+                    &job_id_clone,
+                    entities_done_copy,
+                    total_to_process,
+                    cost_spent_copy,
+                ).await;
+            }));
+        }
+
+        // Wait for final save operation
+        if let Some(handle) = pending_save {
+            let _ = handle.await;
         }
 
         log_separator(project_id, "ENRICHMENT COMPLETE");
         log_info(project_id, "ENRICHMENT", &format!(
-            "LLM enrichment completed: {} entities processed, ${:.4} cost, {} batches",
-            entities_done, cost_spent, batch_num
+            "LLM enrichment completed: {} entities processed (including {} trivial accessors), ${:.4} cost, {} batches",
+            entities_done, trivial_count, cost_spent, batch_num
         ));
+
+        Ok(())
+    }
+
+    /// Check if a method is a trivial accessor (getter/setter)
+    ///
+    /// Patterns detected:
+    /// - Getters: getName, isActive, hasPermission (return single field)
+    /// - Setters: setName, setValue (assign single field)
+    fn is_trivial_accessor(name: &str, source_code: &str) -> bool {
+        // Check method name pattern
+        let is_accessor_name = name.starts_with("get")
+            || name.starts_with("set")
+            || name.starts_with("is")
+            || name.starts_with("has");
+
+        if !is_accessor_name {
+            return false;
+        }
+
+        // Check source code simplicity (max 5 lines, simple return/assignment)
+        let lines: Vec<&str> = source_code.lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("/*"))
+            .collect();
+
+        if lines.len() > 5 {
+            return false;
+        }
+
+        // Check for simple patterns
+        let code_lower = source_code.to_lowercase();
+
+        // Getter pattern: return this.field or return field
+        if name.starts_with("get") || name.starts_with("is") || name.starts_with("has") {
+            return code_lower.contains("return ")
+                && !code_lower.contains("if ")
+                && !code_lower.contains("for ")
+                && !code_lower.contains("while ");
+        }
+
+        // Setter pattern: this.field = value
+        if name.starts_with("set") {
+            return (code_lower.contains("this.") || code_lower.contains("self."))
+                && code_lower.contains(" = ")
+                && !code_lower.contains("if ")
+                && !code_lower.contains("for ");
+        }
+
+        false
+    }
+
+    /// Auto-enrich trivial accessors without calling LLM
+    async fn auto_enrich_trivial_accessors(
+        &self,
+        project_id: &str,
+        graph_name: &str,
+        accessors: &[CustomEnrichmentInput],
+    ) -> Result<(), AppError> {
+        let now = chrono::Utc::now().timestamp();
+
+        for accessor in accessors {
+            // Determine accessor type and generate simple enrichment
+            let (purpose, logic_step) = if accessor.name.starts_with("get") {
+                ("Getter method that returns the value of a field", "Return the field value")
+            } else if accessor.name.starts_with("set") {
+                ("Setter method that assigns a value to a field", "Assign the parameter value to the field")
+            } else if accessor.name.starts_with("is") || accessor.name.starts_with("has") {
+                ("Boolean getter that returns a flag value", "Return the boolean field value")
+            } else {
+                ("Accessor method", "Access field")
+            };
+
+            let enrichment_data = serde_json::json!({
+                "business_purpose": purpose,
+                "logic_steps": [logic_step],
+                "time_complexity": "O(1)",
+                "space_complexity": "O(1)",
+                "auto_enriched": true,
+                "accessor_type": if accessor.name.starts_with("set") { "setter" } else { "getter" }
+            });
+
+            let escaped_qn = escape_cypher_string(&accessor.qualified_name);
+            let escaped_data = escape_cypher_string(&serde_json::to_string(&enrichment_data).unwrap_or_default());
+            let escaped_text = escape_cypher_string(purpose);
+
+            let query = format!(
+                r#"MATCH (n:Method {{qualified_name: '{}'}})
+                SET n.custom_enrichment_data = '{}',
+                    n.custom_enrichment_text = '{}',
+                    n.enriched_at = {},
+                    n.custom_enriched = true,
+                    n.auto_enriched = true
+                RETURN n"#,
+                escaped_qn, escaped_data, escaped_text, now
+            );
+
+            if let Err(e) = self.falkordb_client.query(graph_name, &query) {
+                log_warn(project_id, "ENRICHMENT", &format!(
+                    "Failed to auto-enrich accessor {}: {}", accessor.qualified_name, e
+                ));
+            } else {
+                log_debug(project_id, "ENRICHMENT", &format!(
+                    "Auto-enriched trivial accessor: {}", accessor.qualified_name
+                ));
+            }
+        }
 
         Ok(())
     }
@@ -1103,14 +1249,170 @@ impl IndexingWorker {
             }
         }
 
+        // Query DynamicNodes (View, Config, etc.) - uses same filter pattern
+        let dynamic_node_filter = if override_existing {
+            "" // No filter - include all entities
+        } else {
+            "WHERE NOT EXISTS(d.custom_enriched) OR d.custom_enriched = false"
+        };
+        let dynamic_node_query = format!(r#"MATCH (d:DynamicNode)
+            {}
+            RETURN d.qualified_name as qn, d.name as name, d.file_path as file_path,
+                   'unknown' as language,
+                   COALESCE(d.extracted_data, '') as source_code,
+                   d.dynamic_type as dynamic_type
+            LIMIT 500"#, dynamic_node_filter);
+
+        match self.falkordb_client.query_with_stats(graph_name, &dynamic_node_query) {
+            Ok(result) => {
+                log::info!("[ENRICHMENT] DynamicNode query returned {} rows (including header)", result.data.len());
+                let mut added_count = 0;
+                for row in result.data.iter().skip(1) {
+                    // Query returns 6 columns: qn(0), name(1), file_path(2), language(3), source_code(4), dynamic_type(5)
+                    if row.len() >= 6 {
+                        let dynamic_type = row.get(5).cloned().unwrap_or_else(|| "DynamicNode".to_string());
+                        let qn = row.get(0).cloned().unwrap_or_default();
+                        log::debug!("[ENRICHMENT] Found DynamicNode: qn={}, dynamic_type={}", qn, dynamic_type);
+                        entities.push(CustomEnrichmentInput {
+                            qualified_name: qn,
+                            // Use Module as entity_type for LLM model selection
+                            entity_type: EnrichmentEntityType::Module,
+                            name: row.get(1).cloned().unwrap_or_default(),
+                            file_path: row.get(2).cloned().unwrap_or_default(),
+                            language: row.get(3).cloned().unwrap_or_else(|| "unknown".to_string()),
+                            // Store extracted_data in source_code field for template access
+                            source_code: row.get(4).cloned().unwrap_or_default(),
+                            // Store dynamic_type in context for logging/debugging
+                            context: Some(format!("DynamicNode:{}", dynamic_type.clone())),
+                            // Use dynamic_type for rule matching (e.g., "View", "Config")
+                            node_type_override: Some(dynamic_type),
+                            ..Default::default()
+                        });
+                        added_count += 1;
+                    } else {
+                        log::warn!("[ENRICHMENT] DynamicNode row has unexpected column count: {}", row.len());
+                    }
+                }
+                log::info!("[ENRICHMENT] Added {} DynamicNode entities for enrichment (node_type_override set to dynamic_type)", added_count);
+            }
+            Err(e) => {
+                log::error!("[ENRICHMENT] Error querying DynamicNodes for enrichment: {}", e);
+            }
+        }
+
         log::info!("Total entities found for enrichment: {}", entities.len());
         Ok(entities)
     }
 
+    /// Filter and sort entities by enrichment rule priority
+    ///
+    /// This function:
+    /// 1. Pre-filters entities without matching rules (saves LLM calls)
+    /// 2. Identifies trivial accessors (getters/setters) for auto-enrichment
+    /// 3. Sorts remaining entities by priority (highest first)
+    ///
+    /// Returns: (entities_for_llm, trivial_accessors)
+    async fn filter_and_sort_entities_by_rule_priority(
+        &self,
+        project_id: &str,
+        mut entities: Vec<CustomEnrichmentInput>,
+        skip_trivial_accessors: bool,
+    ) -> Result<(Vec<CustomEnrichmentInput>, Vec<CustomEnrichmentInput>), AppError> {
+        let rule_service = match &self.rule_service {
+            Some(rs) => rs,
+            None => {
+                log::debug!("No rule service available, returning all entities");
+                return Ok((entities, Vec::new()));
+            }
+        };
+
+        // Get all active rules in priority order
+        let rules = rule_service.get_active_rules(project_id).await?;
+        if rules.is_empty() {
+            log::debug!("No active rules found, returning all entities");
+            return Ok((entities, Vec::new()));
+        }
+
+        log_info(project_id, "RULE_FILTER", &format!(
+            "Filtering and sorting {} entities by {} active rules",
+            entities.len(), rules.len()
+        ));
+
+        let mut matched_entities: Vec<(CustomEnrichmentInput, i32)> = Vec::new();
+        let mut trivial_accessors: Vec<CustomEnrichmentInput> = Vec::new();
+        let mut skipped_no_rule = 0;
+
+        for entity in entities.drain(..) {
+            // Use node_type_override if set (for DynamicNodes like View, Config)
+            // Otherwise fall back to entity_type
+            let node_type_str = entity.node_type_override.as_deref().unwrap_or_else(|| {
+                match entity.entity_type {
+                    EnrichmentEntityType::Class => "Class",
+                    EnrichmentEntityType::Method => "Method",
+                    EnrichmentEntityType::Module => "Module",
+                    EnrichmentEntityType::File => "File",
+                }
+            });
+
+            // Find matching rule for this entity
+            let mut matched_priority: Option<i32> = None;
+            for rule in &rules {
+                if rule_service.rule_matches_entity(&rule, &entity.file_path, node_type_str) {
+                    matched_priority = Some(rule.priority);
+                    break; // First matching rule (highest priority)
+                }
+            }
+
+            // Pre-filter: Skip entities without matching rules
+            if matched_priority.is_none() {
+                // Log skipped DynamicNodes for debugging
+                if entity.node_type_override.is_some() {
+                    log::debug!(
+                        "[RULE_FILTER] Skipped DynamicNode (no matching rule): qn={}, node_type={}",
+                        entity.qualified_name,
+                        node_type_str
+                    );
+                }
+                skipped_no_rule += 1;
+                continue;
+            }
+
+            // Check for trivial accessors (Methods only)
+            if skip_trivial_accessors
+                && entity.entity_type == EnrichmentEntityType::Method
+                && Self::is_trivial_accessor(&entity.name, &entity.source_code)
+            {
+                trivial_accessors.push(entity);
+                continue;
+            }
+
+            matched_entities.push((entity, matched_priority.unwrap()));
+        }
+
+        // Sort by priority descending (highest first)
+        matched_entities.sort_by(|a, b| b.1.cmp(&a.1));
+
+        // Log filtering result
+        log_info(project_id, "RULE_FILTER", &format!(
+            "Filtering complete: {} entities for LLM, {} trivial accessors (auto-enrich), {} skipped (no matching rule)",
+            matched_entities.len(), trivial_accessors.len(), skipped_no_rule
+        ));
+
+        // Extract sorted entities
+        let sorted_entities: Vec<CustomEnrichmentInput> = matched_entities
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+
+        Ok((sorted_entities, trivial_accessors))
+    }
+
     /// Sort entities by enrichment rule priority (highest priority first)
+    /// DEPRECATED: Use filter_and_sort_entities_by_rule_priority instead
     ///
     /// This ensures entities matching higher-priority rules are processed first.
     /// Entities without matching rules are placed at the end.
+    #[allow(dead_code)]
     async fn sort_entities_by_rule_priority(
         &self,
         project_id: &str,
@@ -1141,11 +1443,16 @@ impl IndexingWorker {
         let mut entity_priorities: Vec<(CustomEnrichmentInput, i32)> = Vec::new();
 
         for entity in entities.drain(..) {
-            let node_type_str = match entity.entity_type {
-                EnrichmentEntityType::Class => "Class",
-                EnrichmentEntityType::Method => "Method",
-                EnrichmentEntityType::Module => "Module",
-            };
+            // Use node_type_override if set (for DynamicNodes like View, Config)
+            // Otherwise fall back to entity_type
+            let node_type_str = entity.node_type_override.as_deref().unwrap_or_else(|| {
+                match entity.entity_type {
+                    EnrichmentEntityType::Class => "Class",
+                    EnrichmentEntityType::Method => "Method",
+                    EnrichmentEntityType::Module => "Module",
+                    EnrichmentEntityType::File => "File",
+                }
+            });
 
             // Find matching rule for this entity
             let mut matched_priority: Option<i32> = None;

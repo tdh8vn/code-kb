@@ -194,6 +194,7 @@ pub async fn enrich_entities(
             EnrichmentEntityType::Class => "Class",
             EnrichmentEntityType::Method => "Method",
             EnrichmentEntityType::Module => "Module",
+            EnrichmentEntityType::File => "File",
         };
 
         // Build query to get entities with all required fields
@@ -455,6 +456,8 @@ pub async fn start_enrichment(
         enable_dynamic_nodes: false, // Skip for enrichment-only
         max_enrichment_cost: request.max_cost,
         enrichment_batch_size: request.batch_size,
+        enrichment_concurrency: 15, // Default concurrency for parallel LLM calls
+        skip_trivial_accessors: true, // Auto-enrich getters/setters without LLM
         embedding_model: None,
         incremental: false,
         enrichment_only: true, // Key flag - skip parsing

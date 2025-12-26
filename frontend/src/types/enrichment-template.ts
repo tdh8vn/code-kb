@@ -5,7 +5,7 @@
 export type { OutputFieldDef, OutputFieldType, EdgeRule, MatchStrategy } from './dynamic-node-type'
 import type { OutputFieldDef, EdgeRule } from './dynamic-node-type'
 
-export type EnrichmentEntityType = 'Class' | 'Method' | 'Module'
+export type EnrichmentEntityType = 'Class' | 'Method' | 'Module' | 'File'
 
 // Field type for template fields
 export type FieldType =
@@ -99,7 +99,7 @@ export interface EnrichmentTemplateInfo {
 
 // API Request types
 export interface CreateEnrichmentTemplateRequest {
-  entity_type: EnrichmentEntityType
+  entity_type: string // Can be EnrichmentEntityType or dynamic node type
   template_name: string
   template_version?: string
   system_prompt?: string
@@ -192,6 +192,8 @@ export function getEntityTypeDisplayName(type: string): string {
       return 'Method / Function'
     case 'Module':
       return 'Module'
+    case 'File':
+      return 'File'
     default:
       return type
   }

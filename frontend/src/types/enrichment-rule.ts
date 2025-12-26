@@ -11,8 +11,14 @@ export interface EnrichmentRule {
   rule_type: RuleType
   path_pattern: string | null
   node_type: string | null
-  /** P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler") */
-  node_classification: string | null
+  /** P9-040: Node classifications to match (e.g., ["Entity", "DTO", "APIHandler"]) */
+  node_classifications?: string[] | null
+  /** Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive */
+  name_pattern?: string | null
+  /** Parent class the entity must extend */
+  extends_class?: string | null
+  /** Interface the entity must implement */
+  implements_interface?: string | null
   action_type: ActionType
   template_id: string | null
   template_name: string | null
@@ -28,8 +34,14 @@ export interface CreateEnrichmentRuleRequest {
   rule_type?: RuleType
   path_pattern?: string | null
   node_type?: string | null
-  /** P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler") */
-  node_classification?: string | null
+  /** P9-040: Node classifications to match (e.g., ["Entity", "DTO", "APIHandler"]) */
+  node_classifications?: string[] | null
+  /** Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive */
+  name_pattern?: string | null
+  /** Parent class the entity must extend */
+  extends_class?: string | null
+  /** Interface the entity must implement */
+  implements_interface?: string | null
   action_type?: ActionType
   template_id?: string | null
   priority?: number
@@ -42,8 +54,14 @@ export interface UpdateEnrichmentRuleRequest {
   rule_type?: RuleType
   path_pattern?: string | null
   node_type?: string | null
-  /** P9-040: Node classification to match (e.g., "Entity", "DTO", "APIHandler") */
-  node_classification?: string | null
+  /** P9-040: Node classifications to match (e.g., ["Entity", "DTO", "APIHandler"]) */
+  node_classifications?: string[] | null
+  /** Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive */
+  name_pattern?: string | null
+  /** Parent class the entity must extend */
+  extends_class?: string | null
+  /** Interface the entity must implement */
+  implements_interface?: string | null
   action_type?: ActionType
   template_id?: string | null
   priority?: number
@@ -54,8 +72,8 @@ export interface ListRulesQuery {
   rule_type?: RuleType
   is_active?: boolean
   node_type?: string
-  /** P9-040: Filter by node classification */
-  node_classification?: string
+  /** P9-040: Filter by node classifications */
+  node_classifications?: string[]
 }
 
 export interface RuleMatchResult {

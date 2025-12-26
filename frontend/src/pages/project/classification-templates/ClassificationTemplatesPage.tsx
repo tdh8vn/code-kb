@@ -7,6 +7,9 @@ import { Modal } from '@/components/ui/Modal'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { classificationTemplatesApi } from '@/services/api/classification-templates'
 import { DetectionRulesBuilder } from '@/components/classification'
+import { SelectiveJobProgressModal } from '@/components/enrichment'
+import { useRunClassificationTemplate } from '@/hooks/useSelectiveEnrichment'
+import { useProject } from '@/hooks/useProjects'
 import type {
   ClassificationTemplate,
   ClassificationTemplateInfo,
@@ -20,7 +23,7 @@ import {
   getConfidenceColor,
   formatConfidence,
 } from '@/types/node-classification'
-import { ArrowLeft, Plus, Trash2, Eye, Edit, ToggleRight, Tag, Layers } from 'lucide-react'
+import { ArrowLeft, Plus, Trash2, Eye, Edit, ToggleRight, Tag, Layers, Play } from 'lucide-react'
 
 type TabType = 'all' | 'Class' | 'Method' | 'Module' | 'Function' | 'Interface' | 'Enum'
 
@@ -42,6 +45,17 @@ export function ClassificationTemplatesPage() {
   const [viewingTemplate, setViewingTemplate] = useState<ClassificationTemplate | null>(null)
   const [selectedNodeType, setSelectedNodeType] = useState<ClassificationNodeType>('Class')
   const [saving, setSaving] = useState(false)
+
+  // Selective enrichment states
+  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [showJobModal, setShowJobModal] = useState(false)
+
+  // Fetch project to check status
+  const { data: projectData } = useProject(projectId!)
+  const isEnriched = projectData?.project?.status === 'enriched'
+
+  // Run classification template mutation
+  const runTemplateMutation = useRunClassificationTemplate()
 
   // Load templates
   useEffect(() => {
@@ -123,6 +137,20 @@ export function ClassificationTemplatesPage() {
   const openCreateModal = (nodeType: ClassificationNodeType) => {
     setSelectedNodeType(nodeType)
     setShowCreateModal(true)
+  }
+
+  const handleRunTemplate = async (template: ClassificationTemplateInfo) => {
+    if (!projectId) return
+    try {
+      const job = await runTemplateMutation.mutateAsync({
+        projectId,
+        templateId: template.id,
+      })
+      setActiveJobId(job.id)
+      setShowJobModal(true)
+    } catch (e) {
+      console.error('Failed to run template:', e)
+    }
   }
 
   return (
@@ -222,6 +250,9 @@ export function ClassificationTemplatesPage() {
                 onView={() => openViewModal(template)}
                 onEdit={() => openEditModal(template)}
                 onDelete={() => handleDelete(template)}
+                onRun={() => handleRunTemplate(template)}
+                canRun={isEnriched}
+                isRunning={runTemplateMutation.isPending}
               />
             ))}
           </div>
@@ -285,6 +316,18 @@ export function ClassificationTemplatesPage() {
             />
           )}
         </Modal>
+
+        {/* Job Progress Modal */}
+        <SelectiveJobProgressModal
+          projectId={projectId!}
+          jobId={activeJobId}
+          open={showJobModal}
+          onOpenChange={setShowJobModal}
+          onComplete={() => {
+            setShowJobModal(false)
+            setActiveJobId(null)
+          }}
+        />
       </div>
     </Layout>
   )
@@ -296,9 +339,12 @@ interface TemplateCardProps {
   onView: () => void
   onEdit: () => void
   onDelete: () => void
+  onRun: () => void
+  canRun: boolean
+  isRunning: boolean
 }
 
-function TemplateCard({ template, onView, onEdit, onDelete }: TemplateCardProps) {
+function TemplateCard({ template, onView, onEdit, onDelete, onRun, canRun, isRunning }: TemplateCardProps) {
   return (
     <div className="p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
       <div className="flex items-start justify-between">
@@ -331,6 +377,19 @@ function TemplateCard({ template, onView, onEdit, onDelete }: TemplateCardProps)
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {canRun && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRun}
+              disabled={isRunning}
+              className="text-green-600 hover:text-green-700 border-green-200 hover:bg-green-50"
+              title="Run this classification template on matching entities"
+            >
+              <Play className="h-4 w-4 mr-1" />
+              Run
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={onView}>
             <Eye className="h-4 w-4" />
           </Button>
@@ -523,8 +582,8 @@ function ClassificationTemplateEditor({
               <span className="text-gray-500 ml-1">- Source code</span>
             </div>
             <div>
-              <span className="font-mono text-purple-600 dark:text-purple-400">{'{{annotations}}'}</span>
-              <span className="text-gray-500 ml-1">- Annotations/decorators</span>
+              <span className="font-mono text-purple-600 dark:text-purple-400">{'{{markers}}'}</span>
+              <span className="text-gray-500 ml-1">- Markers (annotations/decorators/attributes)</span>
             </div>
             <div>
               <span className="font-mono text-purple-600 dark:text-purple-400">{'{{extends}}'}</span>
@@ -676,8 +735,8 @@ function ClassificationTemplateViewer({ template, onClose }: ClassificationTempl
                   </span>
                 </div>
                 <div className="text-xs text-gray-500 space-y-1">
-                  {rule.conditions.annotations && rule.conditions.annotations.length > 0 && (
-                    <p>Annotations: {rule.conditions.annotations.join(', ')}</p>
+                  {rule.conditions.markers && rule.conditions.markers.length > 0 && (
+                    <p>Markers: {rule.conditions.markers.join(', ')}</p>
                   )}
                   {rule.conditions.name_patterns && rule.conditions.name_patterns.length > 0 && (
                     <p>Name patterns: {rule.conditions.name_patterns.join(', ')}</p>
@@ -745,7 +804,7 @@ function getDefaultPromptTemplate(nodeType: ClassificationNodeType): string {
 ## CODE ELEMENT TO CLASSIFY
 - **Name**: {{name}}
 - **Qualified Name**: {{qualified_name}}
-- **Annotations**: {{annotations}}
+- **Markers**: {{markers}}
 
 ### Source Code:
 \`\`\`
@@ -779,7 +838,7 @@ Respond with JSON: {"classification": "<value>", "confidence": <0.0-1.0>, "reaso
 - **Qualified Name**: {{qualified_name}}
 - **File Path**: {{file_path}}
 - **Package**: {{package}}
-- **Annotations**: {{annotations}}
+- **Markers**: {{markers}}
 - **Extends**: {{extends}}
 - **Implements**: {{implements}}
 

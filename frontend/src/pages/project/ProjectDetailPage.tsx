@@ -9,7 +9,6 @@ import {
   ArrowLeft,
   Upload,
   Play,
-  Settings,
   Trash2,
   AlertCircle,
   FolderOpen,
@@ -26,6 +25,7 @@ import {
   Target,
   Tag,
   FileSpreadsheet,
+  Database,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -222,7 +222,7 @@ export function ProjectDetailPage() {
             isComplete={!['created', 'uploading'].includes(project.status)}
             isActive={['created', 'uploading'].includes(project.status)}
           >
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <ActionCard
                 icon={Upload}
                 label="Upload Source"
@@ -232,15 +232,9 @@ export function ProjectDetailPage() {
                 isActive={project.status === 'uploading'}
               />
               <ActionCard
-                icon={Settings}
-                label="Settings"
-                description="Basic project config"
-                onClick={() => navigate(`/projects/${id}/config`)}
-              />
-              <ActionCard
                 icon={FileText}
-                label="Agent.md"
-                description="AI context document"
+                label="Agent Config"
+                description="Project context & settings"
                 onClick={() => navigate(`/projects/${id}/post-index-config`)}
                 color="purple"
               />
@@ -405,9 +399,48 @@ export function ProjectDetailPage() {
             </div>
           </WorkflowSection>
 
-          {/* Step 4: Explorer */}
+          {/* Step 4: Embedding */}
           <WorkflowSection
             step={4}
+            title="Embedding"
+            description="Generate vector embeddings for semantic search using voyage-3.5"
+            isComplete={false}
+            isActive={project.status === 'enriched'}
+            isDisabled={!['enriched'].includes(project.status)}
+          >
+            {/* Info box */}
+            <div className="mb-4 p-3 bg-cyan-50 border border-cyan-200 rounded-lg">
+              <div className="flex items-center gap-2 mb-2">
+                <Database className="h-4 w-4 text-cyan-600" />
+                <span className="text-sm font-medium text-cyan-900">Summary Embedding (voyage-3.5)</span>
+              </div>
+              <p className="text-xs text-cyan-700">
+                Generates 1024-dim embeddings from enriched summaries for semantic code search.
+                Embeds both SummaryChunks and parent nodes (Function, Class, Module).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3">
+              <ActionCard
+                icon={Database}
+                label="Manage Embeddings"
+                description="View stats, generate embeddings for semantic search"
+                onClick={() => navigate(`/projects/${id}/embedding`)}
+                isDisabled={!['enriched'].includes(project.status)}
+                color="blue"
+                fullWidth
+              />
+            </div>
+            {!['enriched'].includes(project.status) && (
+              <div className="mt-3 text-center">
+                <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">Complete enrichment first</span>
+              </div>
+            )}
+          </WorkflowSection>
+
+          {/* Step 5: Explorer */}
+          <WorkflowSection
+            step={5}
             title="Explorer"
             description="Browse and query your code knowledge graph"
             isComplete={false}

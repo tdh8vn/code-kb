@@ -10,6 +10,8 @@ interface EdgeRuleBuilderProps {
   rules: EdgeRule[]
   outputFields: OutputFieldDef[]
   onChange: (rules: EdgeRule[]) => void
+  /** Dynamic node types from project (for suggestions) */
+  dynamicNodeTypes?: string[]
 }
 
 const MATCH_STRATEGIES: { value: MatchStrategy; label: string; description: string }[] = [
@@ -63,7 +65,7 @@ const DEFAULT_RULE: EditingRule = {
   target_property: '',
 }
 
-export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuilderProps) {
+export function EdgeRuleBuilder({ rules, outputFields, onChange, dynamicNodeTypes = [] }: EdgeRuleBuilderProps) {
   const [editingRule, setEditingRule] = useState<EditingRule | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -128,15 +130,16 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
   // Edit rule
   const handleEditRule = (index: number) => {
     const rule = rules[index]
-    // Determine if this is targeting a system or dynamic node
+    // Determine if this is targeting a system node, known dynamic node, or custom
     const isSystemNode = SYSTEM_TARGET_NODE_TYPES.includes(rule.target_node_type)
+    const isKnownDynamicNode = dynamicNodeTypes.includes(rule.target_node_type)
 
     setEditingRule({
       index,
       field: rule.field,
       edge_type: rule.edge_type,
       target_node_type: rule.target_node_type,
-      target_node_label: isSystemNode ? 'System Node' : rule.target_node_type ? 'Dynamic Node' : '',
+      target_node_label: isSystemNode ? 'System Node' : (isKnownDynamicNode || rule.target_node_type) ? 'Dynamic Node' : '',
       match_strategy: rule.match_strategy,
       regex_pattern: rule.regex_pattern || '',
       target_property: rule.target_property || '',
@@ -312,6 +315,7 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
               {editingRule.target_node_label === 'Dynamic Node' && (
                 <input
                   type="text"
+                  list="dynamic-target-types"
                   value={editingRule.target_node_type}
                   onChange={(e) => setEditingRule({ ...editingRule, target_node_type: e.target.value })}
                   placeholder="Enter Dynamic Node type (e.g., View, Template, Page)"
@@ -321,6 +325,11 @@ export function EdgeRuleBuilder({ rules, outputFields, onChange }: EdgeRuleBuild
 
               <datalist id="system-target-types">
                 {SYSTEM_TARGET_NODE_TYPES.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+              <datalist id="dynamic-target-types">
+                {dynamicNodeTypes.map((t) => (
                   <option key={t} value={t} />
                 ))}
               </datalist>

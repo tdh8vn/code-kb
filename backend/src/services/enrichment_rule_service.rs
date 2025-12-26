@@ -7,6 +7,7 @@
 //! - Git-ignore style pattern matching (P9-017)
 
 use chrono::Utc;
+use regex::Regex;
 use sqlx::MySqlPool;
 use uuid::Uuid;
 
@@ -17,6 +18,24 @@ use crate::models::{
     ActionType,
 };
 use super::pattern_matcher::PatternMatcher;
+
+/// Context for matching entity against rules.
+/// Contains all the entity metadata needed for matching.
+#[derive(Debug, Clone, Default)]
+pub struct EntityMatchContext {
+    /// File path of the entity
+    pub file_path: String,
+    /// Node type (e.g., "Class", "Method", "Function")
+    pub node_type: String,
+    /// Entity name (simple name, e.g., "UserController")
+    pub entity_name: String,
+    /// Node classifications (e.g., ["Entity", "DTO"]) - populated by LLM
+    pub node_classifications: Vec<String>,
+    /// Parent class the entity extends
+    pub extends_class: Option<String>,
+    /// Interfaces the entity implements
+    pub implements_interfaces: Vec<String>,
+}
 
 /// Enrichment rule service for managing project enrichment rules.
 #[derive(Clone)]
@@ -42,11 +61,17 @@ impl EnrichmentRuleService {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().timestamp();
 
+        // Serialize node_classifications to JSON
+        let node_classifications_json = request.node_classifications
+            .as_ref()
+            .map(|classifications| serde_json::to_string(classifications).unwrap_or_default());
+
         sqlx::query(
             r#"INSERT INTO enrichment_rules
                (id, project_id, rule_name, description, rule_type, path_pattern, node_type,
-                node_classification, action_type, template_id, priority, is_active, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#
+                node_classifications, name_pattern, extends_class, implements_interface,
+                action_type, template_id, priority, is_active, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#
         )
         .bind(&id)
         .bind(project_id)
@@ -55,7 +80,10 @@ impl EnrichmentRuleService {
         .bind(request.rule_type.to_string())
         .bind(&request.path_pattern)
         .bind(&request.node_type)
-        .bind(&request.node_classification) // P9-040
+        .bind(&node_classifications_json)
+        .bind(&request.name_pattern)
+        .bind(&request.extends_class)
+        .bind(&request.implements_interface)
         .bind(request.action_type.to_string())
         .bind(&request.template_id)
         .bind(request.priority)
@@ -73,7 +101,8 @@ impl EnrichmentRuleService {
     pub async fn get_rule(&self, rule_id: &str) -> Result<EnrichmentRuleResponse, AppError> {
         let row = sqlx::query_as::<_, EnrichmentRuleRow>(
             r#"SELECT id, project_id, rule_name, description, rule_type, path_pattern, node_type,
-                      node_classification, action_type, template_id, priority, is_active, created_at, updated_at
+                      node_classifications, name_pattern, extends_class, implements_interface,
+                      action_type, template_id, priority, is_active, created_at, updated_at
                FROM enrichment_rules
                WHERE id = ?"#
         )
@@ -115,7 +144,8 @@ impl EnrichmentRuleService {
     ) -> Result<Vec<EnrichmentRuleResponse>, AppError> {
         let mut sql = String::from(
             r#"SELECT id, project_id, rule_name, description, rule_type, path_pattern, node_type,
-                      node_classification, action_type, template_id, priority, is_active, created_at, updated_at
+                      node_classifications, name_pattern, extends_class, implements_interface,
+                      action_type, template_id, priority, is_active, created_at, updated_at
                FROM enrichment_rules
                WHERE project_id = ?"#
         );
@@ -130,9 +160,15 @@ impl EnrichmentRuleService {
         if let Some(ref node_type) = query.node_type {
             sql.push_str(&format!(" AND node_type = '{}'", node_type));
         }
-        // P9-040: Filter by node_classification
-        if let Some(ref node_classification) = query.node_classification {
-            sql.push_str(&format!(" AND node_classification = '{}'", node_classification));
+        // P9-040: Filter by node_classifications - JSON array search
+        if let Some(ref node_classifications) = query.node_classifications {
+            if !node_classifications.is_empty() {
+                // Match if any of the filter classifications exist in the stored JSON array
+                let conditions: Vec<String> = node_classifications.iter()
+                    .map(|c| format!("JSON_CONTAINS(node_classifications, '\"{}\"')", c))
+                    .collect();
+                sql.push_str(&format!(" AND ({})", conditions.join(" OR ")));
+            }
         }
 
         sql.push_str(" ORDER BY priority DESC, created_at ASC");
@@ -194,10 +230,23 @@ impl EnrichmentRuleService {
             updates.push("node_type = ?");
             params.push(node_type.clone());
         }
-        // P9-040: Support node_classification update
-        if let Some(ref node_classification) = request.node_classification {
-            updates.push("node_classification = ?");
-            params.push(node_classification.clone());
+        // P9-040: Support node_classifications update (array)
+        if let Some(ref node_classifications) = request.node_classifications {
+            updates.push("node_classifications = ?");
+            params.push(serde_json::to_string(node_classifications).unwrap_or_default());
+        }
+        // Match condition fields
+        if let Some(ref name_pattern) = request.name_pattern {
+            updates.push("name_pattern = ?");
+            params.push(name_pattern.clone());
+        }
+        if let Some(ref extends_class) = request.extends_class {
+            updates.push("extends_class = ?");
+            params.push(extends_class.clone());
+        }
+        if let Some(ref implements_interface) = request.implements_interface {
+            updates.push("implements_interface = ?");
+            params.push(implements_interface.clone());
         }
         if let Some(ref action_type) = request.action_type {
             updates.push("action_type = ?");
@@ -306,11 +355,12 @@ impl EnrichmentRuleService {
             ));
         }
 
-        // At least one condition (path_pattern, node_type, or node_classification) should be specified
-        // P9-040: Added node_classification as a valid condition
-        if request.path_pattern.is_none() && request.node_type.is_none() && request.node_classification.is_none() {
+        // At least one condition (path_pattern, node_type, or node_classifications) should be specified
+        // P9-040: Added node_classifications as a valid condition
+        let has_classifications = request.node_classifications.as_ref().map_or(false, |v| !v.is_empty());
+        if request.path_pattern.is_none() && request.node_type.is_none() && !has_classifications {
             return Err(AppError::ValidationError(
-                "At least one condition (path_pattern, node_type, or node_classification) must be specified".to_string()
+                "At least one condition (path_pattern, node_type, or node_classifications) must be specified".to_string()
             ));
         }
 
@@ -334,23 +384,23 @@ impl EnrichmentRuleService {
         file_path: &str,
         node_type: &str,
     ) -> Result<RuleMatchResult, AppError> {
-        self.match_rules_with_classification(project_id, file_path, node_type, None).await
+        self.match_rules_with_classifications(project_id, file_path, node_type, &[]).await
     }
 
-    /// Match rules against a file path, node type, and optional node classification.
-    /// P9-040: Extended to support node_classification matching for Two-Step Enrichment.
+    /// Match rules against a file path, node type, and optional node classifications.
+    /// P9-040: Extended to support node_classifications matching for Two-Step Enrichment.
     /// Returns the first matching rule (highest priority).
-    pub async fn match_rules_with_classification(
+    pub async fn match_rules_with_classifications(
         &self,
         project_id: &str,
         file_path: &str,
         node_type: &str,
-        node_classification: Option<&str>,
+        node_classifications: &[String],
     ) -> Result<RuleMatchResult, AppError> {
         let rules = self.get_active_rules(project_id).await?;
 
         for rule in rules {
-            if self.rule_matches(&rule, file_path, node_type, node_classification) {
+            if self.rule_matches(&rule, file_path, node_type, node_classifications) {
                 let should_skip = rule.action_type == ActionType::Skip;
                 let template_id = if should_skip { None } else { rule.template_id.clone() };
 
@@ -366,29 +416,117 @@ impl EnrichmentRuleService {
         Ok(RuleMatchResult::default())
     }
 
-    /// Check if a single rule matches the given path, node type, and optional classification.
+    /// Match ALL rules against path, node type, and classifications.
+    /// Returns ALL matching rules sorted by priority DESC (higher priority first).
+    /// This allows multiple templates to enrich the same entity with merged results.
+    pub async fn match_all_rules_with_classifications(
+        &self,
+        project_id: &str,
+        file_path: &str,
+        node_type: &str,
+        node_classifications: &[String],
+    ) -> Result<Vec<RuleMatchResult>, AppError> {
+        let rules = self.get_active_rules(project_id).await?;
+        let mut matched_results = Vec::new();
+
+        for rule in rules {
+            if self.rule_matches(&rule, file_path, node_type, node_classifications) {
+                let should_skip = rule.action_type == ActionType::Skip;
+                let template_id = if should_skip { None } else { rule.template_id.clone() };
+
+                matched_results.push(RuleMatchResult {
+                    matched_rule: Some(rule),
+                    template_id,
+                    should_skip,
+                });
+            }
+        }
+
+        // Sort by priority DESC (higher priority first, runs first)
+        matched_results.sort_by(|a, b| {
+            let priority_a = a.matched_rule.as_ref().map(|r| r.priority).unwrap_or(0);
+            let priority_b = b.matched_rule.as_ref().map(|r| r.priority).unwrap_or(0);
+            priority_b.cmp(&priority_a)
+        });
+
+        Ok(matched_results)
+    }
+
+    /// Match rules against full entity context.
+    /// Supports all match_condition fields: path_pattern, node_type, node_classifications,
+    /// name_pattern, extends_class, implements_interface.
+    /// Returns the first matching rule (highest priority).
+    pub async fn match_rules_with_context(
+        &self,
+        project_id: &str,
+        context: &EntityMatchContext,
+    ) -> Result<RuleMatchResult, AppError> {
+        let rules = self.get_active_rules(project_id).await?;
+
+        for rule in rules {
+            if self.rule_matches_with_context(&rule, context) {
+                let should_skip = rule.action_type == ActionType::Skip;
+                let template_id = if should_skip { None } else { rule.template_id.clone() };
+
+                return Ok(RuleMatchResult {
+                    matched_rule: Some(rule),
+                    template_id,
+                    should_skip,
+                });
+            }
+        }
+
+        // No rule matched, use defaults
+        Ok(RuleMatchResult::default())
+    }
+
+    /// Check if a single rule matches the given path, node type, and optional classifications.
     /// Uses globset-based pattern matching (P9-017).
-    /// P9-040: Extended to support node_classification matching.
+    /// P9-040: Extended to support node_classifications matching.
     fn rule_matches(
         &self,
         rule: &EnrichmentRuleResponse,
         file_path: &str,
         node_type: &str,
-        node_classification: Option<&str>,
+        node_classifications: &[String],
+    ) -> bool {
+        // Create a minimal context for backward compatibility
+        let context = EntityMatchContext {
+            file_path: file_path.to_string(),
+            node_type: node_type.to_string(),
+            entity_name: String::new(), // Will be empty for legacy calls
+            node_classifications: node_classifications.to_vec(),
+            extends_class: None,
+            implements_interfaces: Vec::new(),
+        };
+        self.rule_matches_with_context(rule, &context)
+    }
+
+    /// Check if a single rule matches the given entity context.
+    /// Supports all match_condition fields: path_pattern, node_type, node_classifications,
+    /// name_pattern, extends_class, implements_interface.
+    pub fn rule_matches_with_context(
+        &self,
+        rule: &EnrichmentRuleResponse,
+        context: &EntityMatchContext,
     ) -> bool {
         use crate::models::RuleType;
 
-        // P9-040: Check node_classification match first if the rule specifies one
-        let classification_match = match (&rule.node_classification, node_classification) {
-            (Some(rule_class), Some(input_class)) => {
-                // Rule has classification requirement and we have input classification
-                rule_class.eq_ignore_ascii_case(input_class)
+        // P9-040: Check node_classifications match first if the rule specifies any
+        // Match ANY: at least one rule classification must match any entity classification
+        let classification_match = match &rule.node_classifications {
+            Some(rule_classes) if !rule_classes.is_empty() => {
+                if context.node_classifications.is_empty() {
+                    // Rule requires classifications but none provided - no match
+                    false
+                } else {
+                    // Match ANY: at least one rule classification must be in entity classifications
+                    rule_classes.iter().any(|rc| {
+                        context.node_classifications.iter().any(|ec| ec.eq_ignore_ascii_case(rc))
+                    })
+                }
             }
-            (Some(_), None) => {
-                // Rule requires classification but none provided - no match
-                false
-            }
-            (None, _) => {
+            _ => {
                 // Rule doesn't care about classification - always match this condition
                 true
             }
@@ -402,25 +540,57 @@ impl EnrichmentRuleService {
             RuleType::Path => {
                 // Only match on path
                 rule.path_pattern.as_ref()
-                    .map(|p| Self::pattern_match(p, file_path))
+                    .map(|p| Self::pattern_match(p, &context.file_path))
                     .unwrap_or(false)
             }
             RuleType::NodeType => {
                 // Only match on node type
                 rule.node_type.as_ref()
-                    .map(|t| t.eq_ignore_ascii_case(node_type))
+                    .map(|t| t.eq_ignore_ascii_case(&context.node_type))
                     .unwrap_or(false)
             }
             RuleType::Combined => {
-                // Match on both path and node_type
+                // Match on path_pattern (if specified)
                 let path_match = rule.path_pattern.as_ref()
-                    .map(|p| Self::pattern_match(p, file_path))
+                    .map(|p| Self::pattern_match(p, &context.file_path))
                     .unwrap_or(true);  // If no pattern, always match
+
+                // Match on node_type (if specified)
                 let type_match = rule.node_type.as_ref()
-                    .map(|t| t.eq_ignore_ascii_case(node_type))
+                    .map(|t| t.eq_ignore_ascii_case(&context.node_type))
                     .unwrap_or(true);  // If no type, always match
 
-                path_match && type_match
+                // Match on name_pattern (if specified) - case-sensitive regex
+                let name_match = rule.name_pattern.as_ref()
+                    .map(|pattern| {
+                        if context.entity_name.is_empty() {
+                            false // No entity name provided
+                        } else {
+                            Regex::new(pattern)
+                                .map(|re| re.is_match(&context.entity_name))
+                                .unwrap_or(false)
+                        }
+                    })
+                    .unwrap_or(true);  // If no pattern, always match
+
+                // Match on extends_class (if specified)
+                let extends_match = rule.extends_class.as_ref()
+                    .map(|rule_class| {
+                        context.extends_class.as_ref()
+                            .map(|ec| ec.eq_ignore_ascii_case(rule_class))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(true);  // If not specified, always match
+
+                // Match on implements_interface (if specified)
+                let implements_match = rule.implements_interface.as_ref()
+                    .map(|rule_interface| {
+                        context.implements_interfaces.iter()
+                            .any(|i| i.eq_ignore_ascii_case(rule_interface))
+                    })
+                    .unwrap_or(true);  // If not specified, always match
+
+                path_match && type_match && name_match && extends_match && implements_match
             }
         }
     }
@@ -446,7 +616,7 @@ impl EnrichmentRuleService {
         file_path: &str,
         node_type: &str,
     ) -> bool {
-        self.rule_matches(rule, file_path, node_type, None)
+        self.rule_matches(rule, file_path, node_type, &[])
     }
 
     /// Check if any active enrichment rule references a template with override_existing=true.
@@ -596,7 +766,10 @@ mod tests {
             rule_type: RuleType::Path,
             path_pattern: Some("*.ts".to_string()),
             node_type: None,
-            node_classification: None,
+            node_classifications: None,
+            name_pattern: None,
+            extends_class: None,
+            implements_interface: None,
             action_type: ActionType::Skip,
             template_id: None,
             priority: 0,
@@ -615,7 +788,10 @@ mod tests {
             rule_type: RuleType::Path,
             path_pattern: Some("*.ts".to_string()),
             node_type: None,
-            node_classification: None,
+            node_classifications: None,
+            name_pattern: None,
+            extends_class: None,
+            implements_interface: None,
             action_type: ActionType::UseTemplate,
             template_id: None,  // Missing!
             priority: 0,
@@ -634,7 +810,10 @@ mod tests {
             rule_type: RuleType::Combined,
             path_pattern: None,  // No pattern
             node_type: None,      // No type
-            node_classification: None,
+            node_classifications: None,
+            name_pattern: None,
+            extends_class: None,
+            implements_interface: None,
             action_type: ActionType::Skip,
             template_id: None,
             priority: 0,
@@ -653,7 +832,10 @@ mod tests {
             rule_type: RuleType::Path,
             path_pattern: Some("**/*.test.ts".to_string()),
             node_type: None,
-            node_classification: None,
+            node_classifications: None,
+            name_pattern: None,
+            extends_class: None,
+            implements_interface: None,
             action_type: ActionType::Skip,
             template_id: None,
             priority: 10,
@@ -722,7 +904,10 @@ mod tests {
             rule_type,
             path_pattern,
             node_type,
-            node_classification: None,
+            node_classifications: None,
+            name_pattern: None,
+            extends_class: None,
+            implements_interface: None,
             action_type: ActionType::UseTemplate,
             template_id: Some("template-1".to_string()),
             template_name: None,
@@ -731,5 +916,319 @@ mod tests {
             created_at: 1700000000,
             updated_at: 1700000000,
         }
+    }
+
+    fn create_test_rule_with_conditions(
+        rule_type: RuleType,
+        path_pattern: Option<String>,
+        node_type: Option<String>,
+        name_pattern: Option<String>,
+        node_classifications: Option<Vec<String>>,
+        extends_class: Option<String>,
+        implements_interface: Option<String>,
+    ) -> EnrichmentRuleResponse {
+        EnrichmentRuleResponse {
+            id: "test-rule".to_string(),
+            project_id: "test-project".to_string(),
+            rule_name: "Test Rule".to_string(),
+            description: None,
+            rule_type,
+            path_pattern,
+            node_type,
+            node_classifications,
+            name_pattern,
+            extends_class,
+            implements_interface,
+            action_type: ActionType::Skip,
+            template_id: None,
+            template_name: None,
+            priority: 0,
+            is_active: true,
+            created_at: 1700000000,
+            updated_at: 1700000000,
+        }
+    }
+
+    // ==========================================================
+    // Tests for new match_condition fields (P9-031)
+    // ==========================================================
+
+    /// Standalone test function for rule matching with context.
+    /// Duplicates the logic from EnrichmentRuleService::rule_matches_with_context
+    /// to test without requiring a database connection.
+    fn rule_matches_with_context_test(rule: &EnrichmentRuleResponse, context: &EntityMatchContext) -> bool {
+        // Check node_classifications match first (match ANY)
+        let classification_match = match &rule.node_classifications {
+            Some(rule_classes) if !rule_classes.is_empty() => {
+                if context.node_classifications.is_empty() {
+                    false
+                } else {
+                    rule_classes.iter().any(|rc| {
+                        context.node_classifications.iter().any(|ec| ec.eq_ignore_ascii_case(rc))
+                    })
+                }
+            }
+            _ => true,
+        };
+
+        if !classification_match {
+            return false;
+        }
+
+        match rule.rule_type {
+            RuleType::Path => {
+                rule.path_pattern.as_ref()
+                    .map(|p| EnrichmentRuleService::pattern_match(p, &context.file_path))
+                    .unwrap_or(false)
+            }
+            RuleType::NodeType => {
+                rule.node_type.as_ref()
+                    .map(|t| t.eq_ignore_ascii_case(&context.node_type))
+                    .unwrap_or(false)
+            }
+            RuleType::Combined => {
+                let path_match = rule.path_pattern.as_ref()
+                    .map(|p| EnrichmentRuleService::pattern_match(p, &context.file_path))
+                    .unwrap_or(true);
+
+                let type_match = rule.node_type.as_ref()
+                    .map(|t| t.eq_ignore_ascii_case(&context.node_type))
+                    .unwrap_or(true);
+
+                // name_pattern matching (case-sensitive regex)
+                let name_match = rule.name_pattern.as_ref()
+                    .map(|pattern| {
+                        if context.entity_name.is_empty() {
+                            false
+                        } else {
+                            Regex::new(pattern)
+                                .map(|re| re.is_match(&context.entity_name))
+                                .unwrap_or(false)
+                        }
+                    })
+                    .unwrap_or(true);
+
+                // extends_class matching
+                let extends_match = rule.extends_class.as_ref()
+                    .map(|rule_class| {
+                        context.extends_class.as_ref()
+                            .map(|ec| ec.eq_ignore_ascii_case(rule_class))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(true);
+
+                // implements_interface matching
+                let implements_match = rule.implements_interface.as_ref()
+                    .map(|rule_interface| {
+                        context.implements_interfaces.iter()
+                            .any(|i| i.eq_ignore_ascii_case(rule_interface))
+                    })
+                    .unwrap_or(true);
+
+                path_match && type_match && name_match && extends_match && implements_match
+            }
+        }
+    }
+
+    #[test]
+    fn test_name_pattern_matching_condition() {
+        // Test regex matching on entity name
+        let rule = create_test_rule_with_conditions(
+            RuleType::Combined,
+            None,
+            Some("Method".to_string()),
+            Some("^(get|set)[A-Z].*".to_string()), // Matches getter/setter methods
+            None,
+            None,
+            None,
+        );
+
+        // Should match getter method
+        let context = EntityMatchContext {
+            file_path: "src/User.java".to_string(),
+            node_type: "Method".to_string(),
+            entity_name: "getUserName".to_string(),
+            node_classifications: vec![],
+            extends_class: None,
+            implements_interfaces: vec![],
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should match setter method
+        let context = EntityMatchContext {
+            entity_name: "setUserName".to_string(),
+            ..context.clone()
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match other methods
+        let context = EntityMatchContext {
+            entity_name: "processOrder".to_string(),
+            file_path: "src/User.java".to_string(),
+            node_type: "Method".to_string(),
+            node_classifications: vec![],
+            extends_class: None,
+            implements_interfaces: vec![],
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
+    }
+
+    #[test]
+    fn test_node_classifications_matching_condition() {
+        // Test node_classifications matching (match ANY, not ALL)
+        let rule = create_test_rule_with_conditions(
+            RuleType::Combined,
+            None,
+            Some("Class".to_string()),
+            None,
+            Some(vec!["Entity".to_string(), "DTO".to_string()]),
+            None,
+            None,
+        );
+
+        // Should match entity with Entity classification
+        let context = EntityMatchContext {
+            file_path: "src/User.java".to_string(),
+            node_type: "Class".to_string(),
+            entity_name: "User".to_string(),
+            node_classifications: vec!["Entity".to_string(), "DomainModel".to_string()],
+            extends_class: None,
+            implements_interfaces: vec![],
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should match entity with DTO classification
+        let context = EntityMatchContext {
+            node_classifications: vec!["DTO".to_string()],
+            ..context.clone()
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match entity without Entity or DTO classification
+        let context = EntityMatchContext {
+            node_classifications: vec!["Service".to_string()],
+            file_path: "src/User.java".to_string(),
+            node_type: "Class".to_string(),
+            entity_name: "User".to_string(),
+            extends_class: None,
+            implements_interfaces: vec![],
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
+    }
+
+    #[test]
+    fn test_extends_class_matching_condition() {
+        let rule = create_test_rule_with_conditions(
+            RuleType::Combined,
+            None,
+            Some("Class".to_string()),
+            None,
+            None,
+            Some("BaseEntity".to_string()),
+            None,
+        );
+
+        // Should match class extending BaseEntity
+        let context = EntityMatchContext {
+            file_path: "src/User.java".to_string(),
+            node_type: "Class".to_string(),
+            entity_name: "User".to_string(),
+            node_classifications: vec![],
+            extends_class: Some("BaseEntity".to_string()),
+            implements_interfaces: vec![],
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match class not extending BaseEntity
+        let context = EntityMatchContext {
+            extends_class: Some("OtherClass".to_string()),
+            ..context.clone()
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match class with no parent
+        let context = EntityMatchContext {
+            extends_class: None,
+            file_path: "src/User.java".to_string(),
+            node_type: "Class".to_string(),
+            entity_name: "User".to_string(),
+            node_classifications: vec![],
+            implements_interfaces: vec![],
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
+    }
+
+    #[test]
+    fn test_implements_interface_matching_condition() {
+        let rule = create_test_rule_with_conditions(
+            RuleType::Combined,
+            None,
+            Some("Class".to_string()),
+            None,
+            None,
+            None,
+            Some("Serializable".to_string()),
+        );
+
+        // Should match class implementing Serializable
+        let context = EntityMatchContext {
+            file_path: "src/User.java".to_string(),
+            node_type: "Class".to_string(),
+            entity_name: "User".to_string(),
+            node_classifications: vec![],
+            extends_class: None,
+            implements_interfaces: vec!["Serializable".to_string(), "Comparable".to_string()],
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match class not implementing Serializable
+        let context = EntityMatchContext {
+            implements_interfaces: vec!["Comparable".to_string()],
+            ..context.clone()
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
+    }
+
+    #[test]
+    fn test_combined_match_conditions_all() {
+        // Test all conditions combined: all must match
+        let rule = create_test_rule_with_conditions(
+            RuleType::Combined,
+            Some("**/entities/**".to_string()),
+            Some("Class".to_string()),
+            Some(".*Entity$".to_string()),
+            Some(vec!["Entity".to_string()]),  // node_classifications instead of markers
+            Some("BaseEntity".to_string()),
+            Some("Serializable".to_string()),
+        );
+
+        // Should match when ALL conditions are met
+        let context = EntityMatchContext {
+            file_path: "src/main/java/entities/UserEntity.java".to_string(),
+            node_type: "Class".to_string(),
+            entity_name: "UserEntity".to_string(),
+            node_classifications: vec!["Entity".to_string(), "DomainModel".to_string()],
+            extends_class: Some("BaseEntity".to_string()),
+            implements_interfaces: vec!["Serializable".to_string()],
+        };
+        assert!(rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match when one condition fails (wrong path)
+        let context = EntityMatchContext {
+            file_path: "src/main/java/models/UserEntity.java".to_string(), // Not in entities/
+            ..context.clone()
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
+
+        // Should NOT match when one condition fails (missing classification)
+        let context = EntityMatchContext {
+            file_path: "src/main/java/entities/UserEntity.java".to_string(),
+            node_classifications: vec!["Service".to_string()], // No Entity classification
+            node_type: "Class".to_string(),
+            entity_name: "UserEntity".to_string(),
+            extends_class: Some("BaseEntity".to_string()),
+            implements_interfaces: vec!["Serializable".to_string()],
+        };
+        assert!(!rule_matches_with_context_test(&rule, &context));
     }
 }

@@ -35,17 +35,6 @@ export interface Project {
   updated_at: string
 }
 
-export interface ProjectConfig {
-  project_id: string
-  system_overview: string | null
-  tech_stack: string[] | null
-  business_domains: string[] | null
-  critical_components: string[] | null
-  feature_mapping: Record<string, string[]> | null
-  created_at: string
-  updated_at: string
-}
-
 export interface IndexingJob {
   id: string
   project_id: string
@@ -106,14 +95,6 @@ export interface UpdateProjectRequest {
   description?: string
 }
 
-export interface UpdateProjectConfigRequest {
-  system_overview?: string
-  tech_stack?: string[]
-  business_domains?: string[]
-  critical_components?: string[]
-  feature_mapping?: Record<string, string[]>
-}
-
 export interface UploadSourceRequest {
   file: File
 }
@@ -138,7 +119,6 @@ export interface ProjectsResponse {
 
 export interface ProjectResponse {
   project: Project
-  config?: ProjectConfig
   latest_job?: IndexingJob
 }
 
@@ -151,6 +131,14 @@ export interface CostEstimateResponse {
 }
 
 // Index Plan types for file tree preview
+
+/** Information about a Dynamic Node Type that matches a file */
+export interface DynamicProcessorMatch {
+  id: string
+  rule_name: string
+  target_node_type: string
+}
+
 export interface FileTreeNode {
   name: string
   path: string
@@ -159,6 +147,8 @@ export interface FileTreeNode {
   processor?: string
   indexable?: boolean
   size_bytes?: number
+  /** Dynamic Node Types that match this file (for non-indexable files) */
+  dynamic_processors?: DynamicProcessorMatch[]
   children?: FileTreeNode[]
 }
 
@@ -168,6 +158,14 @@ export interface LanguageStats {
   processor?: string
 }
 
+/** Statistics for Dynamic Node Types */
+export interface DynamicNodeStats {
+  rule_name: string
+  target_node_type: string
+  files: number
+  bytes: number
+}
+
 // by_language can be either new format (LanguageStats) or old format (just count)
 export type LanguageStatsValue = LanguageStats | number
 
@@ -175,11 +173,15 @@ export interface IndexPlanStats {
   total_files: number
   indexable_files: number
   non_indexable_files: number
+  /** Number of files matching Dynamic Node Types */
+  dynamic_node_files?: number
   total_bytes?: number
   total_size_bytes?: number // backward compatibility
   total_size_mb?: number    // backward compatibility
   by_language: Record<string, LanguageStatsValue>
   by_extension?: Record<string, number>
+  /** Stats by Dynamic Node Type rule */
+  by_dynamic_node_type?: Record<string, DynamicNodeStats>
 }
 
 export interface IndexPlan {

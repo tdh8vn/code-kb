@@ -430,8 +430,9 @@ impl FeatureService {
         let confidence = request.confidence.unwrap_or_else(|| request.assignment_method.default_confidence());
 
         // Create BELONGS_TO_FEATURE relationship
+        // Note: Entity nodes don't have tenant_id (graph-per-tenant isolation), but Feature nodes do
         let query = format!(
-            r#"MATCH (e {{qualified_name: '{}', tenant_id: '{}'}}),
+            r#"MATCH (e {{qualified_name: '{}'}}),
                      (f:{} {{code: '{}', tenant_id: '{}'}})
             MERGE (e)-[r:{}]->(f)
             SET r.confidence = {},
@@ -440,7 +441,6 @@ impl FeatureService {
                 r.assigned_by = 'user'
             RETURN labels(e)[0] as entity_type"#,
             escape_cypher_string(&request.entity_qualified_name),
-            escape_cypher_string(project_id),
             NodeType::Feature.as_str(),
             escape_cypher_string(feature_code),
             escape_cypher_string(project_id),
@@ -498,15 +498,13 @@ impl FeatureService {
         let graph_name = get_graph_name(project_id);
 
         // Get total entities (Class, Method, Module)
-        let total_query = format!(
-            r#"MATCH (e)
-            WHERE e.tenant_id = '{}' AND (e:Class OR e:Method OR e:Module)
-            RETURN count(e) as total"#,
-            escape_cypher_string(project_id)
-        );
+        // Note: tenant_id filter removed from entity queries - graph-per-tenant isolation via graph_name
+        let total_query = r#"MATCH (e)
+            WHERE (e:Class OR e:Method OR e:Module)
+            RETURN count(e) as total"#;
 
         let total_result = self.falkordb_client
-            .query_with_stats(&graph_name, &total_query)
+            .query_with_stats(&graph_name, total_query)
             .map_err(|e| AppError::InternalError(format!("Failed to count entities: {}", e)))?;
 
         let total_entities = parse_single_count(&total_result.data);
@@ -514,10 +512,8 @@ impl FeatureService {
         // Get assigned count
         let assigned_query = format!(
             r#"MATCH (e)-[:{}]->(:Feature)
-            WHERE e.tenant_id = '{}'
             RETURN count(DISTINCT e) as assigned"#,
-            RelationshipType::BelongsToFeature.as_str(),
-            escape_cypher_string(project_id)
+            RelationshipType::BelongsToFeature.as_str()
         );
 
         let assigned_result = self.falkordb_client
@@ -527,10 +523,10 @@ impl FeatureService {
         let assigned_entities = parse_single_count(&assigned_result.data);
 
         // Get per-feature statistics
+        // Note: tenant_id filter removed from entity WHERE clause - graph-per-tenant isolation via graph_name
         let feature_stats_query = format!(
             r#"MATCH (f:{} {{tenant_id: '{}'}})
             OPTIONAL MATCH (e)-[r:{}]->(f)
-            WHERE e.tenant_id = '{}'
             WITH f, e, r
             RETURN
                 f.code as code,
@@ -547,8 +543,7 @@ impl FeatureService {
             ORDER BY f.display_order, f.name"#,
             NodeType::Feature.as_str(),
             escape_cypher_string(project_id),
-            RelationshipType::BelongsToFeature.as_str(),
-            escape_cypher_string(project_id)
+            RelationshipType::BelongsToFeature.as_str()
         );
 
         let feature_result = self.falkordb_client
@@ -607,12 +602,12 @@ impl FeatureService {
             _ => "(e:Class OR e:Method OR e:Module)",
         };
 
+        // Note: tenant_id filter removed from entity queries - graph-per-tenant isolation via graph_name
         let query = format!(
             r#"MATCH (e)
-            WHERE e.tenant_id = '{}' AND {} AND NOT (e)-[:{}]->(:Feature)
+            WHERE {} AND NOT (e)-[:{}]->(:Feature)
             RETURN e.qualified_name as qn
             ORDER BY e.file_path{}"#,
-            escape_cypher_string(project_id),
             type_filter,
             RelationshipType::BelongsToFeature.as_str(),
             limit_clause

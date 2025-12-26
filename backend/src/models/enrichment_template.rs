@@ -29,9 +29,10 @@ pub struct MatchCondition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path_pattern: Option<String>,
 
-    /// Annotations the entity must have (e.g., ["@Controller", "@RestController"])
+    /// Node classifications the entity must have (e.g., ["Entity", "Controller", "Service"])
+    /// These are assigned by LLM during classification step
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub has_annotation: Option<Vec<String>>,
+    pub node_classifications: Option<Vec<String>>,
 
     /// Parent class the entity must extend
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,6 +60,7 @@ pub enum EnrichmentEntityType {
     Class,
     Method,
     Module,
+    File,
 }
 
 impl std::fmt::Display for EnrichmentEntityType {
@@ -67,6 +69,7 @@ impl std::fmt::Display for EnrichmentEntityType {
             EnrichmentEntityType::Class => write!(f, "Class"),
             EnrichmentEntityType::Method => write!(f, "Method"),
             EnrichmentEntityType::Module => write!(f, "Module"),
+            EnrichmentEntityType::File => write!(f, "File"),
         }
     }
 }
@@ -79,6 +82,7 @@ impl std::str::FromStr for EnrichmentEntityType {
             "class" => Ok(EnrichmentEntityType::Class),
             "method" => Ok(EnrichmentEntityType::Method),
             "module" => Ok(EnrichmentEntityType::Module),
+            "file" => Ok(EnrichmentEntityType::File),
             _ => Err(format!("Invalid entity type: {}", s)),
         }
     }
@@ -333,11 +337,15 @@ pub struct EnrichmentTemplateRow {
     pub id: String,
     pub project_id: String,
     pub entity_type: String,
+    /// JSON array of entity types this template applies to (e.g., ["Function", "Method"])
+    pub entity_types: Option<serde_json::Value>,
     pub template_name: String,
     pub template_version: String,
     pub system_prompt: Option<String>,
     pub prompt_template: String,
     pub required_fields: serde_json::Value,
+    /// JSON array of field names that cannot be removed when customizing template
+    pub system_required_fields: Option<serde_json::Value>,
     pub custom_fields: Option<serde_json::Value>,
     pub validation_rules: Option<serde_json::Value>,
     /// P9-030: Additional output fields for LLM extraction (for edge creation)
@@ -346,7 +354,7 @@ pub struct EnrichmentTemplateRow {
     pub edge_rules: Option<serde_json::Value>,
     pub is_active: bool,
     pub is_system: bool,
-    /// P9-031: Priority for template ordering (higher number = higher priority)
+    /// P9-031: Priority for template ordering (lower number = process first)
     pub priority: i32,
     /// P9-031: Conditions for matching entities
     pub match_condition: Option<serde_json::Value>,
@@ -365,11 +373,15 @@ pub struct EnrichmentTemplateRow {
 pub struct DefaultEnrichmentTemplateRow {
     pub id: String,
     pub entity_type: String,
+    /// JSON array of entity types this template applies to (e.g., ["Function", "Method"])
+    pub entity_types: Option<serde_json::Value>,
     pub template_name: String,
     pub template_version: String,
     pub description: String,
     pub prompt_template: String,
     pub required_fields: serde_json::Value,
+    /// JSON array of field names that cannot be removed when customizing template
+    pub system_required_fields: Option<serde_json::Value>,
     /// Additional output fields for LLM extraction (for edge creation)
     pub output_fields: Option<serde_json::Value>,
     /// Edge creation rules for BELONGS_TO_FEATURE etc.
@@ -378,6 +390,8 @@ pub struct DefaultEnrichmentTemplateRow {
     pub node_classifications: Option<serde_json::Value>,
     /// Whether to override existing enriched data when running enrichment (default: false)
     pub override_existing: bool,
+    /// Priority for processing order (lower = first). Functions=10, Classes=20, Modules=30
+    pub priority: i32,
     pub display_order: i32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
@@ -393,11 +407,15 @@ pub struct EnrichmentTemplateResponse {
     pub id: String,
     pub project_id: String,
     pub entity_type: String,
+    /// Array of entity types this template applies to (e.g., ["Function", "Method"])
+    pub entity_types: Option<Vec<String>>,
     pub template_name: String,
     pub template_version: String,
     pub system_prompt: Option<String>,
     pub prompt_template: String,
     pub required_fields: Vec<FieldDefinition>,
+    /// Array of field names that cannot be removed when customizing template
+    pub system_required_fields: Option<Vec<String>>,
     pub custom_fields: Option<Vec<FieldDefinition>>,
     pub validation_rules: Option<Vec<ValidationRule>>,
     /// P9-030: Additional output fields for edge creation
@@ -406,7 +424,7 @@ pub struct EnrichmentTemplateResponse {
     pub edge_rules: Option<Vec<EdgeRule>>,
     pub is_active: bool,
     pub is_system: bool,
-    /// P9-031: Priority for template ordering (higher number = higher priority)
+    /// P9-031: Priority for template ordering (lower number = process first)
     pub priority: i32,
     /// P9-031: Conditions for matching entities
     pub match_condition: Option<MatchCondition>,
@@ -425,6 +443,18 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
 
     fn try_from(row: EnrichmentTemplateRow) -> Result<Self, Self::Error> {
         let required_fields: Vec<FieldDefinition> = serde_json::from_value(row.required_fields)?;
+        // Parse entity_types (JSON array of entity type strings)
+        let entity_types: Option<Vec<String>> = row
+            .entity_types
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        // Parse system_required_fields (JSON array of field names)
+        let system_required_fields: Option<Vec<String>> = row
+            .system_required_fields
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
         let custom_fields: Option<Vec<FieldDefinition>> = row
             .custom_fields
             .map(|v| serde_json::from_value(v))
@@ -461,11 +491,13 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
             id: row.id,
             project_id: row.project_id,
             entity_type: row.entity_type,
+            entity_types,
             template_name: row.template_name,
             template_version: row.template_version,
             system_prompt: row.system_prompt,
             prompt_template: row.prompt_template,
             required_fields,
+            system_required_fields,
             custom_fields,
             validation_rules,
             output_fields,
@@ -488,11 +520,15 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateResponse {
 pub struct DefaultEnrichmentTemplateResponse {
     pub id: String,
     pub entity_type: String,
+    /// Array of entity types this template applies to (e.g., ["Function", "Method"])
+    pub entity_types: Option<Vec<String>>,
     pub template_name: String,
     pub template_version: String,
     pub description: String,
     pub prompt_template: String,
     pub required_fields: Vec<FieldDefinition>,
+    /// Array of field names that cannot be removed when customizing template
+    pub system_required_fields: Option<Vec<String>>,
     /// Additional output fields for LLM extraction (for edge creation)
     pub output_fields: Option<Vec<OutputFieldDef>>,
     /// Edge creation rules for BELONGS_TO_FEATURE etc.
@@ -501,6 +537,8 @@ pub struct DefaultEnrichmentTemplateResponse {
     pub node_classifications: Option<Vec<String>>,
     /// Whether to override existing enriched data when running enrichment (default: false)
     pub override_existing: bool,
+    /// Priority for processing order (lower = first). Functions=10, Classes=20, Modules=30
+    pub priority: i32,
     pub display_order: i32,
 }
 
@@ -516,6 +554,18 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
                 log::error!("Failed to parse required_fields for template {}: {}", row.id, e);
                 e
             })?;
+        // Parse entity_types (JSON array of entity type strings)
+        let entity_types: Option<Vec<String>> = row
+            .entity_types
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        // Parse system_required_fields (JSON array of field names)
+        let system_required_fields: Option<Vec<String>> = row
+            .system_required_fields
+            .as_ref()
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
         let output_fields: Option<Vec<OutputFieldDef>> = row
             .output_fields
             .as_ref()
@@ -536,15 +586,18 @@ impl TryFrom<DefaultEnrichmentTemplateRow> for DefaultEnrichmentTemplateResponse
         Ok(DefaultEnrichmentTemplateResponse {
             id: row.id,
             entity_type: row.entity_type,
+            entity_types,
             template_name: row.template_name,
             template_version: row.template_version,
             description: row.description,
             prompt_template: row.prompt_template,
             required_fields,
+            system_required_fields,
             output_fields,
             edge_rules,
             node_classifications,
             override_existing: row.override_existing,
+            priority: row.priority,
             display_order: row.display_order,
         })
     }
@@ -617,8 +670,8 @@ impl TryFrom<EnrichmentTemplateRow> for EnrichmentTemplateInfo {
 /// Request to create an enrichment template
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateEnrichmentTemplateRequest {
-    /// Entity type this template applies to
-    pub entity_type: EnrichmentEntityType,
+    /// Entity type this template applies to (e.g., "Class", "Method", "Module", "File", or dynamic types like "View")
+    pub entity_type: String,
     /// Template name
     pub template_name: String,
     /// Template version (default: "1.0")
@@ -718,8 +771,8 @@ pub struct CreateFromDefaultRequest {
 /// Query parameters for listing templates
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListTemplatesQuery {
-    /// Filter by entity type
-    pub entity_type: Option<EnrichmentEntityType>,
+    /// Filter by entity type (e.g., "Class", "Method", "Module", "File", or dynamic types like "View")
+    pub entity_type: Option<String>,
     /// Filter by active status
     pub is_active: Option<bool>,
     /// Include system templates
@@ -774,6 +827,14 @@ mod tests {
             "MODULE".parse::<EnrichmentEntityType>().unwrap(),
             EnrichmentEntityType::Module
         );
+        assert_eq!(
+            "file".parse::<EnrichmentEntityType>().unwrap(),
+            EnrichmentEntityType::File
+        );
+        assert_eq!(
+            "FILE".parse::<EnrichmentEntityType>().unwrap(),
+            EnrichmentEntityType::File
+        );
     }
 
     #[test]
@@ -781,6 +842,7 @@ mod tests {
         assert_eq!(format!("{}", EnrichmentEntityType::Class), "Class");
         assert_eq!(format!("{}", EnrichmentEntityType::Method), "Method");
         assert_eq!(format!("{}", EnrichmentEntityType::Module), "Module");
+        assert_eq!(format!("{}", EnrichmentEntityType::File), "File");
     }
 
     #[test]

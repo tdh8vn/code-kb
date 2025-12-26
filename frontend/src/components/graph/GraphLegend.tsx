@@ -2,9 +2,12 @@ import { NODE_TYPE_COLORS, EDGE_TYPE_COLORS } from '@/types/graph'
 
 interface GraphLegendProps {
   showEdgeTypes?: boolean
+  /** Node types to display in the legend */
+  nodeTypes?: string[]
 }
 
-const DISPLAY_NODE_TYPES = [
+// Default node types (fallback if not provided)
+const DEFAULT_NODE_TYPES = [
   'Function',
   'Class',
   'Method',
@@ -14,7 +17,6 @@ const DISPLAY_NODE_TYPES = [
   'Interface',
   'Enum',
   'Constructor',
-  'ExternalPackage',
 ]
 
 const DISPLAY_EDGE_TYPES = [
@@ -23,16 +25,22 @@ const DISPLAY_EDGE_TYPES = [
   'INHERITS',
   'IMPLEMENTS',
   'IMPORTS',
+  'FILE_DIRECT_MATCH',
+  'FILE_PARTIAL_MATCH',
+  'FILE_REFERENCES',
+  'FILE_UTILITY',
 ]
 
-export function GraphLegend({ showEdgeTypes = false }: GraphLegendProps) {
+export function GraphLegend({ showEdgeTypes = false, nodeTypes }: GraphLegendProps) {
+  const displayNodeTypes = nodeTypes || DEFAULT_NODE_TYPES
+
   return (
     <div className="bg-white/90 backdrop-blur-sm rounded-lg shadow-sm border border-gray-200 p-3 text-xs">
       <div className="mb-2">
         <span className="font-medium text-gray-700">Node Types</span>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-        {DISPLAY_NODE_TYPES.map((nodeType) => (
+        {displayNodeTypes.map((nodeType) => (
           <div key={nodeType} className="flex items-center gap-1.5">
             <span
               className="w-2.5 h-2.5 rounded-full flex-shrink-0"

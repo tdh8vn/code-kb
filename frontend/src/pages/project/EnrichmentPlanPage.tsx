@@ -2,9 +2,9 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { Layout } from '@/components/layout'
 import { useProject, useStartEnrichment } from '@/hooks/useProjects'
 import { useEnrichmentPlan } from '@/hooks/useEnrichmentPlan'
-import { EnrichmentPlanViewer } from '@/components/enrichment'
+import { EnrichmentPlanViewer, SelectiveEnrichmentPanel } from '@/components/enrichment'
 import { Skeleton } from '@/components/ui'
-import { ArrowLeft, AlertCircle, Settings, Sparkles } from 'lucide-react'
+import { ArrowLeft, AlertCircle, Settings, Sparkles, CheckCircle } from 'lucide-react'
 
 export function EnrichmentPlanPage() {
   const { id } = useParams<{ id: string }>()
@@ -12,7 +12,7 @@ export function EnrichmentPlanPage() {
   const { data: projectData, isLoading: projectLoading } = useProject(id!)
   const { data: enrichmentPlan, isLoading: planLoading, error: planError } = useEnrichmentPlan(
     id!,
-    projectData?.project?.status === 'indexed'
+    projectData?.project?.status === 'indexed' || projectData?.project?.status === 'enriched'
   )
   const startEnrichment = useStartEnrichment()
 
@@ -66,7 +66,11 @@ export function EnrichmentPlanPage() {
   const { project } = projectData
 
   // Check if project needs to be indexed first
-  if (project.status !== 'indexed') {
+  const isIndexed = project.status === 'indexed'
+  const isEnriched = project.status === 'enriched'
+  const canViewEnrichment = isIndexed || isEnriched
+
+  if (!canViewEnrichment) {
     return (
       <Layout>
         <div className="max-w-6xl mx-auto">
@@ -110,14 +114,37 @@ export function EnrichmentPlanPage() {
 
         {/* Header */}
         <div className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Sparkles className="h-6 w-6" />
-            Enrichment Plan
-          </h1>
-          <p className="mt-1 text-gray-500">
-            Configure and preview how code entities will be enriched in <strong>{project.name}</strong>
-          </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
+                <Sparkles className="h-6 w-6" />
+                {isEnriched ? 'Enrichment Management' : 'Enrichment Plan'}
+              </h1>
+              <p className="mt-1 text-gray-500">
+                {isEnriched
+                  ? <>Manage enrichment for <strong>{project.name}</strong>. Run individual templates or rules to update data.</>
+                  : <>Configure and preview how code entities will be enriched in <strong>{project.name}</strong></>
+                }
+              </p>
+            </div>
+            {isEnriched && (
+              <div className="flex items-center gap-2 px-3 py-1.5 bg-green-50 border border-green-200 rounded-lg">
+                <CheckCircle className="h-4 w-4 text-green-600" />
+                <span className="text-sm text-green-700 font-medium">Enriched</span>
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* Selective Enrichment Panel - shown only for enriched projects */}
+        {isEnriched && (
+          <div className="mb-6">
+            <SelectiveEnrichmentPanel
+              projectId={id!}
+              projectStatus={project.status}
+            />
+          </div>
+        )}
 
         {/* Error state */}
         {planError && (
@@ -138,7 +165,11 @@ export function EnrichmentPlanPage() {
         {enrichmentPlan && (
           <EnrichmentPlanViewer
             plan={enrichmentPlan}
-            onStartEnrichment={enrichmentPlan.enrichment_enabled ? handleStartEnrichment : undefined}
+            projectId={id}
+            onStartEnrichment={
+              // Only show Start Enrichment button for indexed (not enriched) projects
+              isIndexed && enrichmentPlan.enrichment_enabled ? handleStartEnrichment : undefined
+            }
             onConfigureTemplate={handleConfigureTemplate}
             onManageRules={handleManageRules}
             onManageTemplates={handleManageTemplates}
@@ -170,7 +201,7 @@ export function EnrichmentPlanPage() {
           <div className="mt-3 pt-3 border-t border-gray-200">
             <p className="text-sm text-gray-600">
               <strong>Note:</strong> Multiple templates can be applied per entity type. Templates are processed by priority order (higher number = higher priority).
-              Templates with match conditions (name patterns, annotations, path patterns) allow different enrichment for different classes (e.g., Controllers vs Repositories).
+              Templates with match conditions (name patterns, markers, path patterns) allow different enrichment for different classes (e.g., Controllers vs Repositories).
             </p>
           </div>
         </div>

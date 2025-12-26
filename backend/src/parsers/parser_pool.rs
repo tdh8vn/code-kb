@@ -55,6 +55,14 @@ impl ParserPool {
                     Language::C => tree_sitter_c::LANGUAGE.into(),
                     Language::Go => tree_sitter_go::LANGUAGE.into(),
                     Language::Rust => tree_sitter_rust::LANGUAGE.into(),
+                    Language::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+                    Language::Php => tree_sitter_php::LANGUAGE_PHP.into(),
+                    Language::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+                    Language::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
+                    Language::Swift => tree_sitter_swift::LANGUAGE.into(),
+                    Language::Scala => tree_sitter_scala::LANGUAGE.into(),
+                    Language::Bash => tree_sitter_bash::LANGUAGE.into(),
+                    Language::Html => tree_sitter_html::LANGUAGE.into(),
                 };
                 parser
                     .set_language(&ts_lang)

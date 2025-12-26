@@ -119,6 +119,25 @@ impl GraphOperations {
         );
         let _ = self.client.query(graph_name, &module_query);
 
+        // Create vector index for CodeChunk nodes (1024-dim voyage-code-3)
+        let code_chunk_dimension = 1024; // voyage-code-3 embedding dimension
+        let code_chunk_query = create_vector_index_query(
+            "code_chunk_embeddings",
+            &NodeType::CodeChunk,
+            code_chunk_dimension,
+            similarity,
+        );
+        let _ = self.client.query(graph_name, &code_chunk_query);
+
+        // Create vector index for SummaryChunk nodes (1024-dim voyage-3.5)
+        let summary_chunk_query = create_vector_index_query(
+            "summary_chunk_embeddings",
+            &NodeType::SummaryChunk,
+            code_chunk_dimension, // Same 1024-dim as voyage-3.5
+            similarity,
+        );
+        let _ = self.client.query(graph_name, &summary_chunk_query);
+
         log::info!("Created vector indexes for graph: {}", graph_name);
         Ok(())
     }
@@ -146,18 +165,18 @@ impl GraphOperations {
             let _ = self.client.query(graph_name, &query);
         }
 
-        // Index for node_classification property (used for classification-based queries)
+        // Index for node_classifications property (used for classification-based queries)
         for node_type in &enrichable_types {
             let query = format!(
-                "CREATE INDEX FOR (n:{}) ON (n.node_classification)",
+                "CREATE INDEX FOR (n:{}) ON (n.node_classifications)",
                 node_type.as_str()
             );
             let _ = self.client.query(graph_name, &query);
         }
 
-        // Index for DynamicNode.node_type and dynamic_type (used in edge rule queries)
+        // Index for DynamicNode.dynamic_type (used in edge rule queries)
+        // Note: Removed redundant node_type index - only dynamic_type is used
         let dynamic_node_indexes = vec![
-            "CREATE INDEX FOR (n:DynamicNode) ON (n.node_type)",
             "CREATE INDEX FOR (n:DynamicNode) ON (n.dynamic_type)",
             "CREATE INDEX FOR (n:DynamicNode) ON (n.qualified_name)",
             "CREATE INDEX FOR (n:DynamicNode) ON (n.file_path)",
@@ -361,6 +380,8 @@ impl GraphOperations {
             NodeType::Method => "method_embeddings",
             NodeType::Class => "class_embeddings",
             NodeType::Module => "module_embeddings",
+            NodeType::CodeChunk => "code_chunk_embeddings",
+            NodeType::SummaryChunk => "summary_chunk_embeddings",
             _ => return Err(RedisError::from((redis::ErrorKind::TypeError, "Unsupported node type for vector search"))),
         };
 

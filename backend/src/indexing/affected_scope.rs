@@ -437,10 +437,17 @@ impl AffectedScopeAnalyzer {
             Language::JavaScript | Language::TypeScript => {
                 matches!(kind, "function_declaration" | "method_definition" | "arrow_function")
             }
-            Language::Java => kind == "method_declaration",
+            Language::Java | Language::Kotlin => kind == "method_declaration" || kind == "function_declaration",
             Language::Rust => kind == "function_item",
             Language::Go => kind == "function_declaration" || kind == "method_declaration",
             Language::Cpp | Language::C => kind == "function_definition",
+            Language::Ruby => kind == "method" || kind == "singleton_method",
+            Language::Php => kind == "method_declaration" || kind == "function_definition",
+            Language::CSharp => kind == "method_declaration",
+            Language::Swift => kind == "function_declaration",
+            Language::Scala => kind == "function_definition" || kind == "def",
+            Language::Bash => kind == "function_definition",
+            Language::Html => false, // HTML doesn't have functions
         }
     }
 
@@ -451,10 +458,17 @@ impl AffectedScopeAnalyzer {
             Language::JavaScript | Language::TypeScript => {
                 kind == "class_declaration"
             }
-            Language::Java => kind == "class_declaration",
+            Language::Java | Language::Kotlin => kind == "class_declaration",
             Language::Rust => kind == "impl_item" || kind == "struct_item",
             Language::Go => kind == "type_declaration",
             Language::Cpp | Language::C => kind == "class_specifier" || kind == "struct_specifier",
+            Language::Ruby => kind == "class" || kind == "module",
+            Language::Php => kind == "class_declaration",
+            Language::CSharp => kind == "class_declaration",
+            Language::Swift => kind == "class_declaration",
+            Language::Scala => kind == "class_definition" || kind == "object_definition",
+            Language::Bash => false, // Bash doesn't have classes
+            Language::Html => false, // HTML doesn't have classes
         }
     }
 
@@ -467,6 +481,9 @@ impl AffectedScopeAnalyzer {
             Language::Rust => "name",
             Language::Go => "name",
             Language::Cpp | Language::C => "declarator",
+            // Most languages use "name" field
+            Language::Ruby | Language::Php | Language::CSharp | Language::Kotlin
+            | Language::Swift | Language::Scala | Language::Bash | Language::Html => "name",
         };
 
         node.child_by_field_name(name_field)
@@ -529,11 +546,14 @@ impl AffectedScopeAnalyzer {
                 node.child_by_field_name("parameters")
                     .or_else(|| node.child_by_field_name("formal_parameters"))
             }
-            Language::Java => node.child_by_field_name("parameters"),
+            Language::Java | Language::Kotlin => node.child_by_field_name("parameters"),
             Language::Rust => node.child_by_field_name("parameters"),
             Language::Go => node.child_by_field_name("parameters"),
             Language::Cpp | Language::C => node.child_by_field_name("declarator")
                 .and_then(|d| d.child_by_field_name("parameters")),
+            // Generic: most languages use "parameters" field
+            Language::Ruby | Language::Php | Language::CSharp | Language::Swift
+            | Language::Scala | Language::Bash | Language::Html => node.child_by_field_name("parameters"),
         };
 
         if let Some(params_node) = params_node {
@@ -564,10 +584,18 @@ impl AffectedScopeAnalyzer {
             Language::JavaScript | Language::TypeScript => {
                 matches!(kind, "identifier" | "required_parameter" | "optional_parameter" | "rest_pattern")
             }
-            Language::Java => kind == "formal_parameter" || kind == "spread_parameter",
+            Language::Java | Language::Kotlin => kind == "formal_parameter" || kind == "spread_parameter",
             Language::Rust => kind == "parameter",
             Language::Go => kind == "parameter_declaration",
             Language::Cpp | Language::C => kind == "parameter_declaration",
+            // Generic handling for new languages
+            Language::Ruby => kind == "identifier" || kind == "parameter",
+            Language::Php => kind == "simple_parameter",
+            Language::CSharp => kind == "parameter",
+            Language::Swift => kind == "parameter",
+            Language::Scala => kind == "parameter",
+            Language::Bash => kind == "special_variable_name",
+            Language::Html => false, // HTML doesn't have parameters
         };
 
         if !is_param {
@@ -653,7 +681,7 @@ impl AffectedScopeAnalyzer {
         let type_node = match language {
             Language::Python => node.child_by_field_name("return_type"),
             Language::TypeScript => node.child_by_field_name("return_type"),
-            Language::Java => node.child_by_field_name("type"),
+            Language::Java | Language::Kotlin => node.child_by_field_name("type"),
             Language::Rust => node.child_by_field_name("return_type"),
             Language::Go => {
                 // Go has result field
@@ -664,6 +692,11 @@ impl AffectedScopeAnalyzer {
                 node.child_by_field_name("type")
             }
             Language::JavaScript => None, // No type annotations in plain JS
+            Language::Swift => node.child_by_field_name("return_type"),
+            Language::CSharp => node.child_by_field_name("type"),
+            Language::Scala => node.child_by_field_name("return_type"),
+            // Dynamic/markup languages typically don't have explicit return types
+            Language::Ruby | Language::Php | Language::Bash | Language::Html => None,
         };
 
         type_node
@@ -757,6 +790,32 @@ impl AffectedScopeAnalyzer {
 
                 Visibility::Public
             }
+            // Ruby uses naming convention similar to Python
+            Language::Ruby => {
+                let name = self.get_node_name(node, source, language);
+                match name.as_deref() {
+                    Some(n) if n.starts_with('_') => Visibility::Private,
+                    _ => Visibility::Public,
+                }
+            }
+            // Languages with explicit modifiers - check for private/public keywords
+            Language::Php | Language::CSharp | Language::Kotlin | Language::Swift | Language::Scala => {
+                if let Some(modifiers) = node.child_by_field_name("modifiers") {
+                    let text = modifiers.utf8_text(source).unwrap_or("");
+                    if text.contains("private") {
+                        return Visibility::Private;
+                    }
+                    if text.contains("protected") {
+                        return Visibility::Protected;
+                    }
+                    if text.contains("public") {
+                        return Visibility::Public;
+                    }
+                }
+                Visibility::Public
+            }
+            Language::Bash => Visibility::Public, // Bash doesn't have visibility modifiers
+            Language::Html => Visibility::Public, // HTML doesn't have visibility modifiers
         }
     }
 

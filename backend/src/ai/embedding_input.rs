@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::db::graph_schema::CustomEnrichmentProperties;
+use crate::db::graph_schema::EnrichmentProperties;
 
 // ============================================================================
 // EMBEDDING INPUT TYPES
@@ -115,7 +115,7 @@ impl EmbeddingInputBuilder {
     }
 
     /// Set custom enrichment from properties
-    pub fn with_custom_enrichment_properties(mut self, props: &CustomEnrichmentProperties) -> Self {
+    pub fn with_custom_enrichment_properties(mut self, props: &EnrichmentProperties) -> Self {
         if let Some(ref text) = props.custom_enrichment_text {
             if !text.is_empty() {
                 self.custom_enrichment_text = Some(text.clone());
@@ -245,7 +245,7 @@ pub fn generate_class_embedding_text(
     source_code: Option<&str>,
     docstring: Option<&str>,
     standard_enrichment: Option<StandardEnrichmentContext>,
-    custom_enrichment: Option<&CustomEnrichmentProperties>,
+    custom_enrichment: Option<&EnrichmentProperties>,
 ) -> String {
     let mut builder = EmbeddingInputBuilder::new()
         .with_entity(EntityEmbeddingContext {
@@ -282,7 +282,7 @@ pub fn generate_method_embedding_text(
     source_code: Option<&str>,
     docstring: Option<&str>,
     standard_enrichment: Option<StandardEnrichmentContext>,
-    custom_enrichment: Option<&CustomEnrichmentProperties>,
+    custom_enrichment: Option<&EnrichmentProperties>,
 ) -> String {
     let mut builder = EmbeddingInputBuilder::new()
         .with_entity(EntityEmbeddingContext {
@@ -407,12 +407,13 @@ mod tests {
 
     #[test]
     fn test_custom_enrichment_integration() {
-        let custom_props = CustomEnrichmentProperties {
+        let custom_props = EnrichmentProperties {
             custom_enrichment_data: Some(r#"{"field": "value"}"#.to_string()),
             custom_enrichment_text: Some("field: value | other: data".to_string()),
             enrichment_template_id: Some("template_1".to_string()),
             enrichment_template_version: Some("1.0".to_string()),
-            custom_enriched_at: Some(1234567890),
+            enriched_at: Some(1234567890),
+            ..Default::default()
         };
 
         let text = generate_method_embedding_text(

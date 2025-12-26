@@ -2247,6 +2247,296 @@ public class TransactionService {
     );
 }
 
+// ============================================================================
+// Language Property Tests - Verify that 'language' is stored on all code entity nodes
+// ============================================================================
+
+#[test]
+fn test_function_node_has_language_property() {
+    // Test that Function nodes have the 'language' property set correctly
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+def calculate_sum(a, b):
+    return a + b
+"#;
+
+    let file_path = repo_path.join("utils.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let func_node = nodes.iter().find(|n| n.0 == "Function").unwrap();
+
+    // Verify language property exists and is correct
+    assert!(
+        func_node.1.contains_key("language"),
+        "Function node should have 'language' property"
+    );
+    assert_eq!(
+        func_node.1.get("language").unwrap(),
+        "Python",
+        "Function language should be 'Python'"
+    );
+}
+
+#[test]
+fn test_class_node_has_language_property() {
+    // Test that Class nodes have the 'language' property set correctly
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+class User:
+    def __init__(self, name):
+        self.name = name
+"#;
+
+    let file_path = repo_path.join("models.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let class_node = nodes.iter().find(|n| n.0 == "Class").unwrap();
+
+    // Verify language property exists and is correct
+    assert!(
+        class_node.1.contains_key("language"),
+        "Class node should have 'language' property"
+    );
+    assert_eq!(
+        class_node.1.get("language").unwrap(),
+        "Python",
+        "Class language should be 'Python'"
+    );
+}
+
+#[test]
+fn test_method_node_has_language_property() {
+    // Test that Method nodes have the 'language' property set correctly
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+class Calculator:
+    def add(self, a, b):
+        return a + b
+"#;
+
+    let file_path = repo_path.join("calc.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+
+    assert!(!method_nodes.is_empty(), "Should have at least one Method node");
+
+    for method_node in method_nodes {
+        assert!(
+            method_node.1.contains_key("language"),
+            "Method node should have 'language' property"
+        );
+        assert_eq!(
+            method_node.1.get("language").unwrap(),
+            "Python",
+            "Method language should be 'Python'"
+        );
+    }
+}
+
+#[test]
+fn test_module_node_has_language_property() {
+    // Test that Module nodes have the 'language' property set correctly
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = "def hello(): pass";
+
+    let file_path = repo_path.join("hello.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+    let module_node = nodes.iter().find(|n| n.0 == "Module").unwrap();
+
+    // Verify language property exists and is correct
+    assert!(
+        module_node.1.contains_key("language"),
+        "Module node should have 'language' property"
+    );
+    assert_eq!(
+        module_node.1.get("language").unwrap(),
+        "Python",
+        "Module language should be 'Python'"
+    );
+}
+
+#[test]
+fn test_java_nodes_have_language_property() {
+    // Test that Java Class and Method nodes have the 'language' property
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+package com.example;
+
+public class Calculator {
+    public int add(int a, int b) {
+        return a + b;
+    }
+}
+"#;
+
+    let file_path = repo_path.join("src/com/example/Calculator.java");
+    let tree = parse_source(source, Language::Java);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Java)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+
+    // Verify Class has language property
+    let class_node = nodes.iter().find(|n| n.0 == "Class").unwrap();
+    assert_eq!(
+        class_node.1.get("language").unwrap(),
+        "Java",
+        "Java Class should have language='Java'"
+    );
+
+    // Verify Method has language property
+    let method_nodes: Vec<_> = nodes.iter().filter(|n| n.0 == "Method").collect();
+    for method_node in method_nodes {
+        assert_eq!(
+            method_node.1.get("language").unwrap(),
+            "Java",
+            "Java Method should have language='Java'"
+        );
+    }
+
+    // Verify Module has language property
+    let module_node = nodes.iter().find(|n| n.0 == "Module").unwrap();
+    assert_eq!(
+        module_node.1.get("language").unwrap(),
+        "Java",
+        "Java Module should have language='Java'"
+    );
+}
+
+#[test]
+fn test_javascript_nodes_have_language_property() {
+    // Test that JavaScript Function nodes have the 'language' property
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+function calculateTotal(items) {
+    return items.reduce((sum, item) => sum + item.price, 0);
+}
+"#;
+
+    let file_path = repo_path.join("utils.js");
+    let tree = parse_source(source, Language::JavaScript);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::JavaScript)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+
+    // Verify Function has language property
+    let func_node = nodes.iter().find(|n| n.0 == "Function").unwrap();
+    assert_eq!(
+        func_node.1.get("language").unwrap(),
+        "JavaScript",
+        "JavaScript Function should have language='JavaScript'"
+    );
+}
+
+#[test]
+fn test_rust_nodes_have_language_property() {
+    // Test that Rust Function nodes have the 'language' property
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+fn calculate_sum(a: i32, b: i32) -> i32 {
+    a + b
+}
+"#;
+
+    let file_path = repo_path.join("src/lib.rs");
+    let tree = parse_source(source, Language::Rust);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Rust)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+
+    // Verify Function has language property
+    let func_node = nodes.iter().find(|n| n.0 == "Function").unwrap();
+    assert_eq!(
+        func_node.1.get("language").unwrap(),
+        "Rust",
+        "Rust Function should have language='Rust'"
+    );
+}
+
+#[test]
+fn test_all_node_types_have_required_properties() {
+    // Comprehensive test: Verify all enrichable nodes have required properties
+    // for enrichment: qualified_name, name, file_path, start_line, end_line, language
+    let repo_path = PathBuf::from("/home/user/repo");
+    let (processor, ingestor, _, _, _) = create_test_processor(repo_path.clone());
+
+    let source = r#"
+class UserService:
+    def get_user(self, user_id):
+        return None
+
+def helper_function():
+    pass
+"#;
+
+    let file_path = repo_path.join("services.py");
+    let tree = parse_source(source, Language::Python);
+
+    processor
+        .process_file(&file_path, &tree, source.as_bytes(), Language::Python)
+        .unwrap();
+
+    let nodes = ingestor.get_nodes();
+
+    // Check Function nodes
+    for (node_type, props) in &nodes {
+        if node_type == "Function" || node_type == "Method" || node_type == "Class" {
+            let required_props = ["qualified_name", "name", "file_path", "start_line", "end_line", "language"];
+            for prop in required_props {
+                assert!(
+                    props.contains_key(prop),
+                    "{} node should have '{}' property. Properties: {:?}",
+                    node_type, prop, props.keys().collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn test_python_function_returns_type() {
     // Test RETURNS_TYPE for Python functions with type hints

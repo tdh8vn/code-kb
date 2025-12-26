@@ -631,6 +631,847 @@ pub struct BatchEnrichmentResult<T> {
     pub llm_calls: usize,
 }
 
+// ============================================================================
+// STRUCTURED SUMMARY MODELS (V2 Templates - Phase 3)
+// ============================================================================
+
+/// Structured summary for Function/Method (v2 template output)
+///
+/// Designed for semantic search with detailed pseudo-code.
+/// Each section maps to a SummaryChunk node in the graph.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FunctionStructuredSummary {
+    /// Business purpose and what this function does (200-400 words)
+    pub overview: String,
+    /// Detailed pseudo-code steps (500-1500 words)
+    pub logic_steps: String,
+    /// Input parameters and return value description
+    pub io_description: String,
+    /// Error cases, exceptions, edge cases
+    pub error_handling: String,
+    /// External dependencies, side effects, state modifications
+    pub dependencies: String,
+    /// Example usage code snippet (optional)
+    #[serde(default)]
+    pub usage_example: Option<String>,
+}
+
+/// Structured summary for Class (v2 template output)
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ClassStructuredSummary {
+    /// Class purpose, responsibilities, and role (200-400 words)
+    pub overview: String,
+    /// Important public methods and their purposes
+    pub key_methods: String,
+    /// Relationships with other classes (inheritance, composition, dependencies)
+    pub relationships: String,
+    /// Key fields/properties and state management
+    pub state_management: String,
+    /// Design patterns used and architectural role (optional)
+    #[serde(default)]
+    pub design_patterns: Option<String>,
+}
+
+/// Structured summary for Module (v2 template output)
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ModuleStructuredSummary {
+    /// Module purpose in the system (150-300 words)
+    pub overview: String,
+    /// Main classes, functions, and sub-modules
+    pub key_components: String,
+    /// External packages and libraries used
+    pub external_dependencies: String,
+    /// Role in the architecture
+    pub module_role: String,
+}
+
+/// Structured summary for DynamicNode (v2 template output)
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DynamicNodeStructuredSummary {
+    /// What this node represents and its purpose
+    pub overview: String,
+    /// Specific details about this node
+    pub details: String,
+    /// How and where this is used in the system
+    pub usage_context: String,
+}
+
+/// Complexity indicators for functions/methods
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ComplexityIndicators {
+    /// Big-O time complexity (e.g., "O(n)", "O(n log n)")
+    pub time_complexity: Option<String>,
+    /// Big-O space complexity
+    pub space_complexity: Option<String>,
+    /// Cognitive complexity level
+    pub cognitive_complexity: Option<String>,
+}
+
+/// Function/Method enrichment output (v2 template)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionEnrichmentOutputV2 {
+    /// Structured summary with sections for chunking
+    pub summary: FunctionStructuredSummary,
+    /// Keywords for search (15-30 keywords, multi-language)
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Primary business domain classification
+    pub business_domain: String,
+    /// Complexity analysis (optional)
+    #[serde(default)]
+    pub complexity_indicators: Option<ComplexityIndicators>,
+}
+
+/// Class enrichment output (v2 template)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClassEnrichmentOutputV2 {
+    /// Structured summary with sections for chunking
+    pub summary: ClassStructuredSummary,
+    /// Keywords for search (15-30 keywords)
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Primary business domain
+    pub business_domain: String,
+    /// Architectural layer
+    pub architectural_layer: String,
+    /// Class stereotype/type
+    pub class_stereotype: String,
+}
+
+/// Module enrichment output (v2 template)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModuleEnrichmentOutputV2 {
+    /// Structured summary with sections for chunking
+    pub summary: ModuleStructuredSummary,
+    /// Keywords for search (10-20 keywords)
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Primary business domain
+    pub business_domain: String,
+    /// Module type classification
+    pub module_type: String,
+    /// Cohesion level (optional)
+    #[serde(default)]
+    pub cohesion_level: Option<String>,
+}
+
+/// DynamicNode enrichment output (v2 template)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicNodeEnrichmentOutputV2 {
+    /// Structured summary
+    pub summary: DynamicNodeStructuredSummary,
+    /// Keywords for search
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Node category
+    pub node_category: String,
+}
+
+/// Summary section type for creating SummaryChunk nodes
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SummarySectionType {
+    /// Standalone summary field (full summary text)
+    Summary,
+    Overview,
+    LogicSteps,
+    IoDescription,
+    ErrorHandling,
+    Dependencies,
+    UsageExample,
+    KeyMethods,
+    Relationships,
+    StateManagement,
+    DesignPatterns,
+    KeyComponents,
+    ExternalDependencies,
+    ModuleRole,
+    Details,
+    UsageContext,
+    // Custom enrichment template fields
+    BusinessPurpose,
+    InputValidation,
+    ErrorScenarios,
+    TestScenarios,
+    EdgeCases,
+    SecurityConcerns,
+    TimeComplexity,
+    SpaceComplexity,
+}
+
+impl SummarySectionType {
+    /// Convert to string for storage
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SummarySectionType::Summary => "summary",
+            SummarySectionType::Overview => "overview",
+            SummarySectionType::LogicSteps => "logic_steps",
+            SummarySectionType::IoDescription => "io_description",
+            SummarySectionType::ErrorHandling => "error_handling",
+            SummarySectionType::Dependencies => "dependencies",
+            SummarySectionType::UsageExample => "usage_example",
+            SummarySectionType::KeyMethods => "key_methods",
+            SummarySectionType::Relationships => "relationships",
+            SummarySectionType::StateManagement => "state_management",
+            SummarySectionType::DesignPatterns => "design_patterns",
+            SummarySectionType::KeyComponents => "key_components",
+            SummarySectionType::ExternalDependencies => "external_dependencies",
+            SummarySectionType::ModuleRole => "module_role",
+            SummarySectionType::Details => "details",
+            SummarySectionType::UsageContext => "usage_context",
+            // Custom enrichment template fields
+            SummarySectionType::BusinessPurpose => "business_purpose",
+            SummarySectionType::InputValidation => "input_validation",
+            SummarySectionType::ErrorScenarios => "error_scenarios",
+            SummarySectionType::TestScenarios => "test_scenarios",
+            SummarySectionType::EdgeCases => "edge_cases",
+            SummarySectionType::SecurityConcerns => "security_concerns",
+            SummarySectionType::TimeComplexity => "time_complexity",
+            SummarySectionType::SpaceComplexity => "space_complexity",
+        }
+    }
+
+    /// Create from string (for JSON parsing)
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "summary" => Some(SummarySectionType::Summary),
+            "overview" => Some(SummarySectionType::Overview),
+            "logic_steps" => Some(SummarySectionType::LogicSteps),
+            "io_description" => Some(SummarySectionType::IoDescription),
+            "error_handling" => Some(SummarySectionType::ErrorHandling),
+            "dependencies" => Some(SummarySectionType::Dependencies),
+            "usage_example" => Some(SummarySectionType::UsageExample),
+            "key_methods" => Some(SummarySectionType::KeyMethods),
+            "relationships" => Some(SummarySectionType::Relationships),
+            "state_management" => Some(SummarySectionType::StateManagement),
+            "design_patterns" => Some(SummarySectionType::DesignPatterns),
+            "key_components" => Some(SummarySectionType::KeyComponents),
+            "external_dependencies" => Some(SummarySectionType::ExternalDependencies),
+            "module_role" => Some(SummarySectionType::ModuleRole),
+            "details" => Some(SummarySectionType::Details),
+            "usage_context" => Some(SummarySectionType::UsageContext),
+            // Custom enrichment template fields
+            "business_purpose" => Some(SummarySectionType::BusinessPurpose),
+            "input_validation" => Some(SummarySectionType::InputValidation),
+            "error_scenarios" => Some(SummarySectionType::ErrorScenarios),
+            "test_scenarios" => Some(SummarySectionType::TestScenarios),
+            "edge_cases" => Some(SummarySectionType::EdgeCases),
+            "security_concerns" => Some(SummarySectionType::SecurityConcerns),
+            "time_complexity" => Some(SummarySectionType::TimeComplexity),
+            "space_complexity" => Some(SummarySectionType::SpaceComplexity),
+            _ => None,
+        }
+    }
+}
+
+/// A section of summary for creating SummaryChunk node
+#[derive(Debug, Clone)]
+pub struct SummarySection {
+    /// Section type
+    pub section_type: SummarySectionType,
+    /// Content text
+    pub content: String,
+    /// Chunk index within parent
+    pub chunk_index: i32,
+}
+
+/// Fields that should be extracted for embedding from enrichment JSON
+///
+/// This list includes both V2 template fields and custom enrichment template fields
+/// to ensure comprehensive chunk extraction for semantic search.
+pub const EMBEDDABLE_FIELDS: &[&str] = &[
+    // Core summary fields
+    "summary",
+    "overview",
+    "logic_steps",
+    "io_description",
+    "error_handling",
+    "dependencies",
+    "usage_example",
+    // Class-specific fields
+    "key_methods",
+    "relationships",
+    "state_management",
+    "design_patterns",
+    // Module-specific fields
+    "key_components",
+    "external_dependencies",
+    "module_role",
+    // Dynamic node fields
+    "details",
+    "usage_context",
+    // Custom enrichment template fields (MethodEnrichmentOutput, etc.)
+    "business_purpose",
+    "input_validation",
+    "error_scenarios",
+    "test_scenarios",
+    "edge_cases",
+    "security_concerns",
+    "time_complexity",
+    "space_complexity",
+];
+
+/// Extract summary sections from JSON enrichment data
+///
+/// This function extracts fields that should be embedded from the enrichment JSON.
+/// It handles two cases:
+/// 1. `summary` is an object with sub-fields (overview, logic_steps, etc.)
+/// 2. Individual fields exist at the root level
+///
+/// Returns a list of SummarySection objects, each representing a field to be chunked and embedded.
+pub fn extract_summary_sections_from_json(enrichment_data: &serde_json::Value) -> Vec<SummarySection> {
+    use serde_json::Value;
+
+    let mut sections = Vec::new();
+    let mut chunk_index = 0;
+
+    if let Value::Object(map) = enrichment_data {
+        // Check if summary is an object with nested fields
+        if let Some(Value::Object(summary_obj)) = map.get("summary") {
+            // Extract fields from nested summary object
+            for (field_name, value) in summary_obj {
+                if let Some(section_type) = SummarySectionType::from_str(field_name) {
+                    if let Some(content) = extract_string_content(value) {
+                        if !content.is_empty() {
+                            sections.push(SummarySection {
+                                section_type,
+                                content,
+                                chunk_index,
+                            });
+                            chunk_index += 1;
+                        }
+                    }
+                }
+            }
+        } else if let Some(Value::String(summary_str)) = map.get("summary") {
+            // summary is a plain string
+            if !summary_str.is_empty() {
+                sections.push(SummarySection {
+                    section_type: SummarySectionType::Summary,
+                    content: summary_str.clone(),
+                    chunk_index,
+                });
+                chunk_index += 1;
+            }
+        }
+
+        // Also check for standalone fields at root level (except "summary" which was handled above)
+        for field_name in EMBEDDABLE_FIELDS.iter().skip(1) { // Skip "summary"
+            if let Some(value) = map.get(*field_name) {
+                if let Some(section_type) = SummarySectionType::from_str(field_name) {
+                    if let Some(content) = extract_string_content(value) {
+                        if !content.is_empty() {
+                            // Check if this section already exists (from nested summary)
+                            let already_exists = sections.iter().any(|s| s.section_type == section_type);
+                            if !already_exists {
+                                sections.push(SummarySection {
+                                    section_type,
+                                    content,
+                                    chunk_index,
+                                });
+                                chunk_index += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    sections
+}
+
+/// Extract string content from a JSON value
+/// Handles String, Array of strings (joins with newlines), and nested objects
+fn extract_string_content(value: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+
+    match value {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(arr) => {
+            // Join array elements with newlines
+            let parts: Vec<String> = arr
+                .iter()
+                .filter_map(|v| {
+                    match v {
+                        Value::String(s) => Some(s.clone()),
+                        Value::Object(obj) => {
+                            // For objects like {"step_number": 1, "description": "...", "pseudo_code": "..."}
+                            // Concatenate relevant string fields
+                            let mut parts = Vec::new();
+                            if let Some(Value::String(desc)) = obj.get("description") {
+                                parts.push(desc.clone());
+                            }
+                            if let Some(Value::String(code)) = obj.get("pseudo_code") {
+                                parts.push(code.clone());
+                            }
+                            if let Some(Value::String(step)) = obj.get("step") {
+                                parts.push(step.clone());
+                            }
+                            if parts.is_empty() {
+                                // Fallback: serialize the object
+                                Some(serde_json::to_string(obj).unwrap_or_default())
+                            } else {
+                                Some(parts.join("\n"))
+                            }
+                        }
+                        _ => None,
+                    }
+                })
+                .collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join("\n"))
+            }
+        }
+        Value::Object(_) => {
+            // For nested objects, serialize to string
+            Some(serde_json::to_string_pretty(value).unwrap_or_default())
+        }
+        _ => None,
+    }
+}
+
+impl FunctionStructuredSummary {
+    /// Convert to list of sections for chunk creation
+    pub fn to_sections(&self) -> Vec<SummarySection> {
+        let mut sections = Vec::new();
+        let mut index = 0;
+
+        if !self.overview.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Overview,
+                content: self.overview.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.logic_steps.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::LogicSteps,
+                content: self.logic_steps.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.io_description.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::IoDescription,
+                content: self.io_description.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.error_handling.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::ErrorHandling,
+                content: self.error_handling.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.dependencies.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Dependencies,
+                content: self.dependencies.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if let Some(ref usage) = self.usage_example {
+            if !usage.is_empty() {
+                sections.push(SummarySection {
+                    section_type: SummarySectionType::UsageExample,
+                    content: usage.clone(),
+                    chunk_index: index,
+                });
+            }
+        }
+
+        sections
+    }
+
+    /// Combine all sections into a single full summary text
+    pub fn to_full_text(&self) -> String {
+        let mut parts = Vec::new();
+
+        if !self.overview.is_empty() {
+            parts.push(format!("## Overview\n{}", self.overview));
+        }
+        if !self.logic_steps.is_empty() {
+            parts.push(format!("## Logic Steps\n{}", self.logic_steps));
+        }
+        if !self.io_description.is_empty() {
+            parts.push(format!("## Input/Output\n{}", self.io_description));
+        }
+        if !self.error_handling.is_empty() {
+            parts.push(format!("## Error Handling\n{}", self.error_handling));
+        }
+        if !self.dependencies.is_empty() {
+            parts.push(format!("## Dependencies\n{}", self.dependencies));
+        }
+        if let Some(ref usage) = self.usage_example {
+            if !usage.is_empty() {
+                parts.push(format!("## Usage Example\n{}", usage));
+            }
+        }
+
+        parts.join("\n\n")
+    }
+}
+
+impl ClassStructuredSummary {
+    /// Convert to list of sections for chunk creation
+    pub fn to_sections(&self) -> Vec<SummarySection> {
+        let mut sections = Vec::new();
+        let mut index = 0;
+
+        if !self.overview.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Overview,
+                content: self.overview.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.key_methods.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::KeyMethods,
+                content: self.key_methods.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.relationships.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Relationships,
+                content: self.relationships.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.state_management.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::StateManagement,
+                content: self.state_management.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if let Some(ref patterns) = self.design_patterns {
+            if !patterns.is_empty() {
+                sections.push(SummarySection {
+                    section_type: SummarySectionType::DesignPatterns,
+                    content: patterns.clone(),
+                    chunk_index: index,
+                });
+            }
+        }
+
+        sections
+    }
+
+    /// Combine all sections into a single full summary text
+    pub fn to_full_text(&self) -> String {
+        let mut parts = Vec::new();
+
+        if !self.overview.is_empty() {
+            parts.push(format!("## Overview\n{}", self.overview));
+        }
+        if !self.key_methods.is_empty() {
+            parts.push(format!("## Key Methods\n{}", self.key_methods));
+        }
+        if !self.relationships.is_empty() {
+            parts.push(format!("## Relationships\n{}", self.relationships));
+        }
+        if !self.state_management.is_empty() {
+            parts.push(format!("## State Management\n{}", self.state_management));
+        }
+        if let Some(ref patterns) = self.design_patterns {
+            if !patterns.is_empty() {
+                parts.push(format!("## Design Patterns\n{}", patterns));
+            }
+        }
+
+        parts.join("\n\n")
+    }
+}
+
+impl ModuleStructuredSummary {
+    /// Convert to list of sections for chunk creation
+    pub fn to_sections(&self) -> Vec<SummarySection> {
+        let mut sections = Vec::new();
+        let mut index = 0;
+
+        if !self.overview.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Overview,
+                content: self.overview.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.key_components.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::KeyComponents,
+                content: self.key_components.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.external_dependencies.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::ExternalDependencies,
+                content: self.external_dependencies.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.module_role.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::ModuleRole,
+                content: self.module_role.clone(),
+                chunk_index: index,
+            });
+        }
+
+        sections
+    }
+
+    /// Combine all sections into a single full summary text
+    pub fn to_full_text(&self) -> String {
+        let mut parts = Vec::new();
+
+        if !self.overview.is_empty() {
+            parts.push(format!("## Overview\n{}", self.overview));
+        }
+        if !self.key_components.is_empty() {
+            parts.push(format!("## Key Components\n{}", self.key_components));
+        }
+        if !self.external_dependencies.is_empty() {
+            parts.push(format!("## External Dependencies\n{}", self.external_dependencies));
+        }
+        if !self.module_role.is_empty() {
+            parts.push(format!("## Module Role\n{}", self.module_role));
+        }
+
+        parts.join("\n\n")
+    }
+}
+
+impl DynamicNodeStructuredSummary {
+    /// Convert to list of sections for chunk creation
+    pub fn to_sections(&self) -> Vec<SummarySection> {
+        let mut sections = Vec::new();
+        let mut index = 0;
+
+        if !self.overview.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Overview,
+                content: self.overview.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.details.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::Details,
+                content: self.details.clone(),
+                chunk_index: index,
+            });
+            index += 1;
+        }
+
+        if !self.usage_context.is_empty() {
+            sections.push(SummarySection {
+                section_type: SummarySectionType::UsageContext,
+                content: self.usage_context.clone(),
+                chunk_index: index,
+            });
+        }
+
+        sections
+    }
+
+    /// Combine all sections into a single full summary text
+    pub fn to_full_text(&self) -> String {
+        let mut parts = Vec::new();
+
+        if !self.overview.is_empty() {
+            parts.push(format!("## Overview\n{}", self.overview));
+        }
+        if !self.details.is_empty() {
+            parts.push(format!("## Details\n{}", self.details));
+        }
+        if !self.usage_context.is_empty() {
+            parts.push(format!("## Usage Context\n{}", self.usage_context));
+        }
+
+        parts.join("\n\n")
+    }
+}
+
+// ============================================================================
+// FILE ENRICHMENT MODELS (Two-Phase File Enrichment)
+// ============================================================================
+
+use crate::db::graph_schema::RelationshipType;
+
+/// Phase 1 Input: File content for analysis
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEnrichmentInput {
+    /// System prompt (project context)
+    pub system_prompt: String,
+    /// File qualified name
+    pub qualified_name: String,
+    /// File name (without path)
+    pub file_name: String,
+    /// Full file path (relative to project root)
+    pub file_path: String,
+    /// File extension (e.g., "rs", "ts", "py")
+    pub extension: String,
+    /// Programming language (if applicable)
+    pub language: Option<String>,
+    /// File content (source code or text)
+    pub content: String,
+    /// File size in bytes
+    pub size_bytes: i64,
+}
+
+/// Phase 1 Output: File analysis results
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FileEnrichmentOutput {
+    /// Description of what type of file this is (e.g., "React component", "REST API controller")
+    pub file_type: String,
+    /// List of main functions, classes, or components defined in this file
+    #[serde(default)]
+    pub main_functions: Vec<String>,
+    /// Important concepts, algorithms, patterns, or domain-specific logic
+    #[serde(default)]
+    pub key_concepts: Vec<String>,
+    /// External libraries or imports used
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    /// 2-3 sentence summary of what this file does and its purpose
+    pub summary: String,
+    /// Keywords for search (can include non-English terms for domain concepts)
+    #[serde(default)]
+    pub keywords: Vec<String>,
+}
+
+/// Phase 2 Input: Relationship discovery between files
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileRelationshipInput {
+    /// System prompt (project context)
+    pub system_prompt: String,
+    /// Source file qualified name
+    pub source_qualified_name: String,
+    /// Source file path
+    pub source_file_path: String,
+    /// Phase 1 output for source file
+    pub source_analysis: FileEnrichmentOutput,
+    /// List of other files in the project (for matching)
+    pub project_files: Vec<ProjectFileInfo>,
+}
+
+/// Minimal file info for relationship matching
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectFileInfo {
+    /// File qualified name
+    pub qualified_name: String,
+    /// File path
+    pub file_path: String,
+    /// Summary (from Phase 1 enrichment, if available)
+    pub summary: Option<String>,
+    /// File type (from Phase 1 enrichment, if available)
+    pub file_type: Option<String>,
+    /// Key concepts (from Phase 1 enrichment, if available)
+    pub key_concepts: Option<Vec<String>>,
+}
+
+/// Single file relationship discovered in Phase 2
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileRelationship {
+    /// Target file path in project structure
+    pub target_file_path: String,
+    /// Relationship type: direct_match, partial_match, reference, utility
+    pub relationship_type: String,
+    /// Confidence score (0.0 - 1.0)
+    pub confidence_score: f32,
+    /// Specific aspects of the target file that could help
+    #[serde(default)]
+    pub helpful_aspects: Vec<String>,
+    /// How the target file contributes to the source file's functionality
+    #[serde(default)]
+    pub potential_contributions: Vec<String>,
+    /// Detailed suggestion on how to use the target file with the source
+    pub usage_suggestions: String,
+}
+
+/// Phase 2 Output: Discovered file relationships
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FileRelationshipOutput {
+    /// List of discovered relationships
+    #[serde(default)]
+    pub relationships: Vec<FileRelationship>,
+}
+
+/// Relationship type for files (for edge creation)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRelationshipType {
+    DirectMatch,
+    PartialMatch,
+    Reference,
+    Utility,
+}
+
+impl FileRelationshipType {
+    /// Convert to RelationshipType enum for graph storage
+    pub fn as_relationship_type(&self) -> RelationshipType {
+        match self {
+            FileRelationshipType::DirectMatch => RelationshipType::FileDirectMatch,
+            FileRelationshipType::PartialMatch => RelationshipType::FilePartialMatch,
+            FileRelationshipType::Reference => RelationshipType::FileReferences,
+            FileRelationshipType::Utility => RelationshipType::FileUtility,
+        }
+    }
+
+    /// Parse from string (case-insensitive)
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "direct_match" | "directmatch" => Some(Self::DirectMatch),
+            "partial_match" | "partialmatch" => Some(Self::PartialMatch),
+            "reference" | "references" => Some(Self::Reference),
+            "utility" => Some(Self::Utility),
+            _ => None,
+        }
+    }
+
+    /// Convert to Cypher relationship label
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FileRelationshipType::DirectMatch => "FILE_DIRECT_MATCH",
+            FileRelationshipType::PartialMatch => "FILE_PARTIAL_MATCH",
+            FileRelationshipType::Reference => "FILE_REFERENCES",
+            FileRelationshipType::Utility => "FILE_UTILITY",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,5 +1604,447 @@ mod tests {
         assert_eq!(result.business_purpose, "Process payment");
         assert_eq!(result.logic_steps.len(), 3);
         assert_eq!(result.time_complexity, Some("O(1)".to_string()));
+    }
+
+    // ========================================================================
+    // Tests for V2 Structured Summary Models
+    // ========================================================================
+
+    #[test]
+    fn test_function_structured_summary_deserialize() {
+        let json = r#"{
+            "overview": "Calculates the total amount for products with tax",
+            "logic_steps": "1. Initialize total\n2. Loop through products\n3. Apply tax",
+            "io_description": "Input: List of products, tax rate\nOutput: Total amount",
+            "error_handling": "Throws if list is null",
+            "dependencies": "Uses TaxCalculator service"
+        }"#;
+
+        let result: FunctionStructuredSummary = serde_json::from_str(json).unwrap();
+        assert!(result.overview.contains("Calculates"));
+        assert!(result.logic_steps.contains("Initialize"));
+        assert!(result.usage_example.is_none());
+    }
+
+    #[test]
+    fn test_function_structured_summary_to_sections() {
+        let summary = FunctionStructuredSummary {
+            overview: "Test overview".to_string(),
+            logic_steps: "Step 1, Step 2".to_string(),
+            io_description: "Input/Output".to_string(),
+            error_handling: "".to_string(), // Empty should be skipped
+            dependencies: "Dep1".to_string(),
+            usage_example: None,
+        };
+
+        let sections = summary.to_sections();
+        assert_eq!(sections.len(), 4); // overview, logic_steps, io_description, dependencies
+        assert_eq!(sections[0].section_type, SummarySectionType::Overview);
+        assert_eq!(sections[0].chunk_index, 0);
+        assert_eq!(sections[1].section_type, SummarySectionType::LogicSteps);
+        assert_eq!(sections[1].chunk_index, 1);
+    }
+
+    #[test]
+    fn test_function_structured_summary_to_full_text() {
+        let summary = FunctionStructuredSummary {
+            overview: "Overview text".to_string(),
+            logic_steps: "Logic text".to_string(),
+            io_description: "".to_string(),
+            error_handling: "Error text".to_string(),
+            dependencies: "".to_string(),
+            usage_example: Some("Example".to_string()),
+        };
+
+        let full_text = summary.to_full_text();
+        assert!(full_text.contains("## Overview\nOverview text"));
+        assert!(full_text.contains("## Logic Steps\nLogic text"));
+        assert!(full_text.contains("## Error Handling\nError text"));
+        assert!(full_text.contains("## Usage Example\nExample"));
+        assert!(!full_text.contains("## Input/Output")); // Empty section skipped
+    }
+
+    #[test]
+    fn test_function_enrichment_output_v2_deserialize() {
+        let json = r#"{
+            "summary": {
+                "overview": "Main overview",
+                "logic_steps": "Steps here",
+                "io_description": "IO here",
+                "error_handling": "Errors here",
+                "dependencies": "Deps here"
+            },
+            "keywords": ["calculate", "total", "tax", "合計"],
+            "business_domain": "calculation",
+            "complexity_indicators": {
+                "time_complexity": "O(n)",
+                "space_complexity": "O(1)"
+            }
+        }"#;
+
+        let result: FunctionEnrichmentOutputV2 = serde_json::from_str(json).unwrap();
+        assert_eq!(result.summary.overview, "Main overview");
+        assert_eq!(result.keywords.len(), 4);
+        assert!(result.keywords.contains(&"合計".to_string()));
+        assert_eq!(result.business_domain, "calculation");
+        assert!(result.complexity_indicators.is_some());
+        assert_eq!(
+            result.complexity_indicators.as_ref().unwrap().time_complexity,
+            Some("O(n)".to_string())
+        );
+    }
+
+    #[test]
+    fn test_class_structured_summary_to_sections() {
+        let summary = ClassStructuredSummary {
+            overview: "Class overview".to_string(),
+            key_methods: "Method list".to_string(),
+            relationships: "".to_string(), // Empty
+            state_management: "State info".to_string(),
+            design_patterns: Some("Singleton".to_string()),
+        };
+
+        let sections = summary.to_sections();
+        assert_eq!(sections.len(), 4); // overview, key_methods, state_management, design_patterns
+        assert_eq!(sections[0].section_type, SummarySectionType::Overview);
+        assert_eq!(sections[3].section_type, SummarySectionType::DesignPatterns);
+    }
+
+    #[test]
+    fn test_class_enrichment_output_v2_deserialize() {
+        let json = r#"{
+            "summary": {
+                "overview": "User service class",
+                "key_methods": "login(), logout()",
+                "relationships": "Extends BaseService",
+                "state_management": "Holds user cache"
+            },
+            "keywords": ["user", "auth", "login"],
+            "business_domain": "authentication",
+            "architectural_layer": "application",
+            "class_stereotype": "service"
+        }"#;
+
+        let result: ClassEnrichmentOutputV2 = serde_json::from_str(json).unwrap();
+        assert_eq!(result.summary.overview, "User service class");
+        assert_eq!(result.business_domain, "authentication");
+        assert_eq!(result.architectural_layer, "application");
+        assert_eq!(result.class_stereotype, "service");
+    }
+
+    #[test]
+    fn test_module_structured_summary_to_sections() {
+        let summary = ModuleStructuredSummary {
+            overview: "Module overview".to_string(),
+            key_components: "Components".to_string(),
+            external_dependencies: "Deps".to_string(),
+            module_role: "Core module".to_string(),
+        };
+
+        let sections = summary.to_sections();
+        assert_eq!(sections.len(), 4);
+        assert_eq!(sections[3].section_type, SummarySectionType::ModuleRole);
+    }
+
+    #[test]
+    fn test_module_enrichment_output_v2_deserialize() {
+        let json = r#"{
+            "summary": {
+                "overview": "Auth module",
+                "key_components": "AuthService, TokenManager",
+                "external_dependencies": "jwt, bcrypt",
+                "module_role": "Core authentication"
+            },
+            "keywords": ["auth", "jwt", "token"],
+            "business_domain": "authentication",
+            "module_type": "core_module",
+            "cohesion_level": "high"
+        }"#;
+
+        let result: ModuleEnrichmentOutputV2 = serde_json::from_str(json).unwrap();
+        assert_eq!(result.summary.overview, "Auth module");
+        assert_eq!(result.module_type, "core_module");
+        assert_eq!(result.cohesion_level, Some("high".to_string()));
+    }
+
+    #[test]
+    fn test_summary_section_type_as_str() {
+        assert_eq!(SummarySectionType::Overview.as_str(), "overview");
+        assert_eq!(SummarySectionType::LogicSteps.as_str(), "logic_steps");
+        assert_eq!(SummarySectionType::IoDescription.as_str(), "io_description");
+        assert_eq!(SummarySectionType::KeyMethods.as_str(), "key_methods");
+        assert_eq!(SummarySectionType::ModuleRole.as_str(), "module_role");
+    }
+
+    #[test]
+    fn test_dynamic_node_structured_summary() {
+        let summary = DynamicNodeStructuredSummary {
+            overview: "API endpoint".to_string(),
+            details: "POST /api/users".to_string(),
+            usage_context: "User registration".to_string(),
+        };
+
+        let sections = summary.to_sections();
+        assert_eq!(sections.len(), 3);
+
+        let full_text = summary.to_full_text();
+        assert!(full_text.contains("## Overview\nAPI endpoint"));
+        assert!(full_text.contains("## Details\nPOST /api/users"));
+    }
+
+    // ========================================================================
+    // Tests for File Enrichment Models
+    // ========================================================================
+
+    #[test]
+    fn test_file_enrichment_output_deserialize() {
+        let json = r#"{
+            "file_type": "React Component",
+            "main_functions": ["UserProfile", "useUserData"],
+            "key_concepts": ["state management", "API integration"],
+            "dependencies": ["react", "axios"],
+            "summary": "User profile component with data fetching",
+            "keywords": ["user", "profile", "react"]
+        }"#;
+
+        let result: FileEnrichmentOutput = serde_json::from_str(json).unwrap();
+        assert_eq!(result.file_type, "React Component");
+        assert_eq!(result.main_functions.len(), 2);
+        assert_eq!(result.key_concepts.len(), 2);
+        assert!(result.summary.contains("User profile"));
+    }
+
+    #[test]
+    fn test_file_enrichment_output_default() {
+        let json = r#"{
+            "file_type": "Config file",
+            "summary": "Configuration for the app"
+        }"#;
+
+        let result: FileEnrichmentOutput = serde_json::from_str(json).unwrap();
+        assert_eq!(result.file_type, "Config file");
+        assert!(result.main_functions.is_empty());
+        assert!(result.key_concepts.is_empty());
+        assert!(result.dependencies.is_empty());
+        assert!(result.keywords.is_empty());
+    }
+
+    #[test]
+    fn test_file_relationship_deserialize() {
+        let json = r#"{
+            "target_file_path": "src/api/userApi.ts",
+            "relationship_type": "reference",
+            "confidence_score": 0.85,
+            "helpful_aspects": ["API endpoints", "Error handling"],
+            "potential_contributions": ["Data fetching"],
+            "usage_suggestions": "Use for user data retrieval"
+        }"#;
+
+        let result: FileRelationship = serde_json::from_str(json).unwrap();
+        assert_eq!(result.target_file_path, "src/api/userApi.ts");
+        assert_eq!(result.relationship_type, "reference");
+        assert_eq!(result.confidence_score, 0.85);
+        assert_eq!(result.helpful_aspects.len(), 2);
+    }
+
+    #[test]
+    fn test_file_relationship_output_deserialize() {
+        let json = r#"{
+            "relationships": [
+                {
+                    "target_file_path": "src/utils/helpers.ts",
+                    "relationship_type": "utility",
+                    "confidence_score": 0.9,
+                    "helpful_aspects": ["Utility functions"],
+                    "potential_contributions": ["Common helpers"],
+                    "usage_suggestions": "Import helper functions"
+                },
+                {
+                    "target_file_path": "src/types/user.ts",
+                    "relationship_type": "direct_match",
+                    "confidence_score": 0.95,
+                    "helpful_aspects": ["Type definitions"],
+                    "potential_contributions": ["User type"],
+                    "usage_suggestions": "Import User type"
+                }
+            ]
+        }"#;
+
+        let result: FileRelationshipOutput = serde_json::from_str(json).unwrap();
+        assert_eq!(result.relationships.len(), 2);
+        assert_eq!(result.relationships[0].relationship_type, "utility");
+        assert_eq!(result.relationships[1].relationship_type, "direct_match");
+    }
+
+    #[test]
+    fn test_file_relationship_type_conversion() {
+        assert_eq!(
+            FileRelationshipType::DirectMatch.as_relationship_type(),
+            RelationshipType::FileDirectMatch
+        );
+        assert_eq!(
+            FileRelationshipType::PartialMatch.as_relationship_type(),
+            RelationshipType::FilePartialMatch
+        );
+        assert_eq!(
+            FileRelationshipType::Reference.as_relationship_type(),
+            RelationshipType::FileReferences
+        );
+        assert_eq!(
+            FileRelationshipType::Utility.as_relationship_type(),
+            RelationshipType::FileUtility
+        );
+    }
+
+    #[test]
+    fn test_file_relationship_type_from_str() {
+        assert_eq!(
+            FileRelationshipType::from_str("direct_match"),
+            Some(FileRelationshipType::DirectMatch)
+        );
+        assert_eq!(
+            FileRelationshipType::from_str("PARTIAL_MATCH"),
+            Some(FileRelationshipType::PartialMatch)
+        );
+        assert_eq!(
+            FileRelationshipType::from_str("reference"),
+            Some(FileRelationshipType::Reference)
+        );
+        assert_eq!(
+            FileRelationshipType::from_str("references"),
+            Some(FileRelationshipType::Reference)
+        );
+        assert_eq!(
+            FileRelationshipType::from_str("utility"),
+            Some(FileRelationshipType::Utility)
+        );
+        assert_eq!(FileRelationshipType::from_str("unknown"), None);
+    }
+
+    #[test]
+    fn test_file_relationship_type_as_str() {
+        assert_eq!(FileRelationshipType::DirectMatch.as_str(), "FILE_DIRECT_MATCH");
+        assert_eq!(FileRelationshipType::PartialMatch.as_str(), "FILE_PARTIAL_MATCH");
+        assert_eq!(FileRelationshipType::Reference.as_str(), "FILE_REFERENCES");
+        assert_eq!(FileRelationshipType::Utility.as_str(), "FILE_UTILITY");
+    }
+
+    // ========================================================================
+    // Tests for extract_summary_sections_from_json
+    // ========================================================================
+
+    #[test]
+    fn test_extract_summary_sections_nested_object() {
+        use super::extract_summary_sections_from_json;
+
+        let json = serde_json::json!({
+            "summary": {
+                "overview": "This is an overview",
+                "logic_steps": "Step 1, Step 2, Step 3",
+                "io_description": "Input: x, Output: y",
+                "error_handling": "Throws on null",
+                "dependencies": "Uses ServiceA"
+            },
+            "keywords": ["test", "example"]
+        });
+
+        let sections = extract_summary_sections_from_json(&json);
+        assert_eq!(sections.len(), 5);
+
+        // Check that all section types are present
+        let types: Vec<_> = sections.iter().map(|s| s.section_type).collect();
+        assert!(types.contains(&SummarySectionType::Overview));
+        assert!(types.contains(&SummarySectionType::LogicSteps));
+        assert!(types.contains(&SummarySectionType::IoDescription));
+        assert!(types.contains(&SummarySectionType::ErrorHandling));
+        assert!(types.contains(&SummarySectionType::Dependencies));
+    }
+
+    #[test]
+    fn test_extract_summary_sections_string_summary() {
+        use super::extract_summary_sections_from_json;
+
+        let json = serde_json::json!({
+            "summary": "This is a simple summary text",
+            "business_domain": "authentication"
+        });
+
+        let sections = extract_summary_sections_from_json(&json);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].section_type, SummarySectionType::Summary);
+        assert_eq!(sections[0].content, "This is a simple summary text");
+    }
+
+    #[test]
+    fn test_extract_summary_sections_root_level_fields() {
+        use super::extract_summary_sections_from_json;
+
+        let json = serde_json::json!({
+            "overview": "Root level overview",
+            "details": "Root level details",
+            "usage_context": "Root level usage"
+        });
+
+        let sections = extract_summary_sections_from_json(&json);
+        assert_eq!(sections.len(), 3);
+
+        let types: Vec<_> = sections.iter().map(|s| s.section_type).collect();
+        assert!(types.contains(&SummarySectionType::Overview));
+        assert!(types.contains(&SummarySectionType::Details));
+        assert!(types.contains(&SummarySectionType::UsageContext));
+    }
+
+    #[test]
+    fn test_extract_summary_sections_array_of_strings() {
+        use super::extract_summary_sections_from_json;
+
+        let json = serde_json::json!({
+            "summary": {
+                "logic_steps": ["Step 1: Initialize", "Step 2: Process", "Step 3: Return"]
+            }
+        });
+
+        let sections = extract_summary_sections_from_json(&json);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].section_type, SummarySectionType::LogicSteps);
+        assert!(sections[0].content.contains("Step 1: Initialize"));
+        assert!(sections[0].content.contains("Step 2: Process"));
+    }
+
+    #[test]
+    fn test_extract_summary_sections_empty() {
+        use super::extract_summary_sections_from_json;
+
+        let json = serde_json::json!({
+            "unrelated_field": "value"
+        });
+
+        let sections = extract_summary_sections_from_json(&json);
+        assert!(sections.is_empty());
+    }
+
+    #[test]
+    fn test_extract_summary_sections_skips_empty_content() {
+        use super::extract_summary_sections_from_json;
+
+        let json = serde_json::json!({
+            "summary": {
+                "overview": "Non-empty overview",
+                "logic_steps": "",
+                "io_description": ""
+            }
+        });
+
+        let sections = extract_summary_sections_from_json(&json);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].section_type, SummarySectionType::Overview);
+    }
+
+    #[test]
+    fn test_summary_section_type_from_str() {
+        assert_eq!(SummarySectionType::from_str("summary"), Some(SummarySectionType::Summary));
+        assert_eq!(SummarySectionType::from_str("overview"), Some(SummarySectionType::Overview));
+        assert_eq!(SummarySectionType::from_str("logic_steps"), Some(SummarySectionType::LogicSteps));
+        assert_eq!(SummarySectionType::from_str("unknown_field"), None);
     }
 }

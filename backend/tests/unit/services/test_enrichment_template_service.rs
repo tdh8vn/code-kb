@@ -22,6 +22,7 @@ fn create_sample_template() -> EnrichmentTemplateResponse {
         id: "template_001".to_string(),
         project_id: "project_001".to_string(),
         entity_type: "Class".to_string(),
+        entity_types: Some(vec!["Class".to_string()]),
         template_name: "Class Enrichment".to_string(),
         template_version: "1.0.0".to_string(),
         system_prompt: Some("You are a code analyzer.".to_string()),
@@ -82,6 +83,7 @@ Extract the following information in JSON format."#
                 example: Some(json!("Medium")),
             },
         ],
+        system_required_fields: None,
         custom_fields: None,
         validation_rules: None,
         output_fields: None,
@@ -92,6 +94,7 @@ Extract the following information in JSON format."#
         match_condition: None,
         description: None,
         node_classifications: None,
+        override_existing: false,
         created_at: "2024-01-01T00:00:00Z".to_string(),
         updated_at: "2024-01-01T00:00:00Z".to_string(),
     }
@@ -352,6 +355,7 @@ fn test_template_response_deserialization() {
         "match_condition": null,
         "description": null,
         "node_classifications": null,
+        "override_existing": false,
         "created_at": "2024-01-01T00:00:00Z",
         "updated_at": "2024-01-01T00:00:00Z"
     }"#;

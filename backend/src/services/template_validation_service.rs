@@ -428,6 +428,120 @@ impl TemplateValidationService {
             }
         }
     }
+
+    /// Validate that system required fields are present in the template.
+    /// When customizing a template, users cannot remove system required fields.
+    ///
+    /// # Arguments
+    /// * `template` - The template being validated/updated
+    /// * `system_required_fields` - List of field names that cannot be removed
+    ///
+    /// # Returns
+    /// * `Ok(())` if all system required fields are present
+    /// * `Err(ValidationError)` with details of missing fields
+    pub fn validate_system_required_fields(
+        &self,
+        template: &EnrichmentTemplateResponse,
+        system_required_fields: &[String],
+    ) -> Result<(), Vec<ValidationError>> {
+        if system_required_fields.is_empty() {
+            return Ok(());
+        }
+
+        let mut errors = Vec::new();
+
+        // Get all field names from both required_fields and custom_fields
+        let mut all_field_names: HashSet<String> = template
+            .required_fields
+            .iter()
+            .map(|f| f.field_name.clone())
+            .collect();
+
+        if let Some(ref custom_fields) = template.custom_fields {
+            for field in custom_fields {
+                all_field_names.insert(field.field_name.clone());
+            }
+        }
+
+        // Check each system required field is present
+        for required_field in system_required_fields {
+            if !all_field_names.contains(required_field) {
+                errors.push(ValidationError {
+                    code: "MISSING_SYSTEM_REQUIRED_FIELD".to_string(),
+                    message: format!(
+                        "System required field '{}' cannot be removed from template. This field is required for data consistency.",
+                        required_field
+                    ),
+                    field: Some(required_field.clone()),
+                    location: Some("required_fields".to_string()),
+                });
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Validate template update against system required fields.
+    /// This is a convenience method for validating a template update request.
+    ///
+    /// # Arguments
+    /// * `current_template` - The existing template
+    /// * `update_fields` - The fields from the update request (if provided)
+    /// * `system_required_fields` - List of field names that cannot be removed
+    ///
+    /// # Returns
+    /// * `Ok(())` if the update is valid
+    /// * `Err(ValidationError)` with details of missing fields
+    pub fn validate_template_update(
+        &self,
+        update_fields: Option<&Vec<FieldDefinition>>,
+        system_required_fields: Option<&Vec<String>>,
+    ) -> Result<(), Vec<ValidationError>> {
+        // If no system required fields, no validation needed
+        let required = match system_required_fields {
+            Some(fields) if !fields.is_empty() => fields,
+            _ => return Ok(()),
+        };
+
+        // If no update to fields, no validation needed
+        let new_fields = match update_fields {
+            Some(fields) => fields,
+            None => return Ok(()),
+        };
+
+        let mut errors = Vec::new();
+
+        // Get all field names from the update
+        let new_field_names: HashSet<&str> = new_fields
+            .iter()
+            .map(|f| f.field_name.as_str())
+            .collect();
+
+        // Check each system required field is present in the update
+        for required_field in required {
+            if !new_field_names.contains(required_field.as_str()) {
+                errors.push(ValidationError {
+                    code: "MISSING_SYSTEM_REQUIRED_FIELD".to_string(),
+                    message: format!(
+                        "Cannot remove system required field '{}'. This field is essential for enrichment data consistency and cannot be removed when customizing the template.",
+                        required_field
+                    ),
+                    field: Some(required_field.clone()),
+                    location: Some("required_fields".to_string()),
+                });
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
 }
 
 // ============================================================================

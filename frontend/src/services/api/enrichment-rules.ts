@@ -36,8 +36,10 @@ export const enrichmentRulesApi = {
     if (query?.rule_type) params.append('rule_type', query.rule_type)
     if (query?.is_active !== undefined) params.append('is_active', String(query.is_active))
     if (query?.node_type) params.append('node_type', query.node_type)
-    // P9-040: Add node_classification filter
-    if (query?.node_classification) params.append('node_classification', query.node_classification)
+    // P9-040: Add node_classifications filter (comma-separated)
+    if (query?.node_classifications && query.node_classifications.length > 0) {
+      params.append('node_classifications', query.node_classifications.join(','))
+    }
 
     const queryString = params.toString()
     const url = `/projects/${projectId}/enrichment-rules${queryString ? `?${queryString}` : ''}`
@@ -128,7 +130,7 @@ export const enrichmentRulesApi = {
     data: {
       path_pattern?: string
       node_type?: string
-      node_classification?: string // P9-040
+      node_classifications?: string[] // P9-040: Changed to array
       limit?: number
     }
   ): Promise<{
@@ -137,7 +139,7 @@ export const enrichmentRulesApi = {
     sample_entities: Array<{
       qualified_name: string
       node_type: string
-      node_classification?: string // P9-040
+      node_classifications?: string[] // P9-040: Changed to array
       file_path: string
     }>
   }> {
@@ -164,7 +166,7 @@ export const enrichmentRulesApi = {
       rule_type: string
       path_pattern?: string
       node_type?: string
-      node_classification?: string // P9-040
+      node_classifications?: string[] // P9-040: Changed to array
       action_type: string
       reasoning: string
       estimated_matches: number

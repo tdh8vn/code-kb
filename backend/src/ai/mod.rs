@@ -13,11 +13,15 @@
 //! - DynamicNodeProcessor for non-indexed file extraction (P9-026, P9-027)
 //! - EnrichmentOrderService for leaf-first ordering (P9-031)
 //! - Node Discovery Tools for LLM (P5-061-071)
+//! - SummaryChunkService for structured summary storage (Phase 3)
+//! - ChunkSplitter for recursive text chunking with tiktoken
+//! - AstCodeChunker for AST-aware code chunking
 
 pub mod llm_provider;
 pub mod gemini_client;
 pub mod openrouter_chat_client;
 pub mod openrouter_embedding_client;
+pub mod voyage_client;
 pub mod rate_limiter;
 pub mod enrichment_cache;
 pub mod enrichment_service;
@@ -31,11 +35,17 @@ pub mod feature_tool_executor;
 pub mod node_discovery_models;
 pub mod node_discovery_tools;
 pub mod node_discovery_tool_executor;
+pub mod summary_chunk_service;
+pub mod embedding_text_builder;
+pub mod chunk_splitter;
+pub mod ast_code_chunker;
+pub mod code_chunk_service;
 
 pub use llm_provider::*;
 pub use gemini_client::*;
 pub use openrouter_chat_client::*;
 pub use openrouter_embedding_client::*;
+pub use voyage_client::*;
 pub use rate_limiter::*;
 pub use enrichment_cache::*;
 pub use enrichment_service::*;
@@ -49,3 +59,8 @@ pub use feature_tool_executor::*;
 pub use node_discovery_models::*;
 pub use node_discovery_tools::*;
 pub use node_discovery_tool_executor::*;
+pub use summary_chunk_service::*;
+pub use embedding_text_builder::*;
+pub use chunk_splitter::*;
+pub use ast_code_chunker::*;
+pub use code_chunk_service::*;

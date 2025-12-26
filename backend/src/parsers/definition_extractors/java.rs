@@ -228,9 +228,6 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
     // Check if abstract
     let is_abstract = is_abstract_class(&node, source);
 
-    // Extract annotations (e.g., @Repository, @Service, @Entity)
-    let annotations = extract_annotations(node, source);
-
     Some(ClassDef {
         qualified_name: String::new(),
         simple_name,
@@ -242,76 +239,7 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         fields,
         is_abstract,
         docstring,
-        annotations,
     })
-}
-
-/// Extract annotations from a class/interface/enum declaration.
-///
-/// Example:
-/// - `@Repository public class ProductDao` -> ["Repository"]
-/// - `@Service @Transactional public class UserService` -> ["Service", "Transactional"]
-/// - `@Entity @Table(name="users") public class User` -> ["Entity", "Table"]
-fn extract_annotations(node: Node, source: &[u8]) -> Vec<String> {
-    let mut annotations = Vec::new();
-
-    // In Java AST, annotations are in the "modifiers" child node (not a named field)
-    // They can be "marker_annotation" (@Name) or "annotation" (@Name(args))
-    for child in node.children(&mut node.walk()) {
-        if child.kind() == "modifiers" {
-            // Found the modifiers node, now iterate its children for annotations
-            for mod_child in child.children(&mut child.walk()) {
-                match mod_child.kind() {
-                    "marker_annotation" | "annotation" => {
-                        if let Some(name) = extract_annotation_name(&mod_child, source) {
-                            annotations.push(name);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    annotations
-}
-
-/// Extract the name from an annotation node.
-///
-/// Handles:
-/// - Marker annotations: `@Repository` -> "Repository"
-/// - Single-element annotations: `@Table("users")` -> "Table"
-/// - Normal annotations: `@Column(name="id", nullable=false)` -> "Column"
-fn extract_annotation_name(annotation_node: &Node, source: &[u8]) -> Option<String> {
-    // Use children() to get all children including the identifier
-    for child in annotation_node.children(&mut annotation_node.walk()) {
-        match child.kind() {
-            "identifier" => {
-                return ast_utils::node_text(child, source).map(|s| s.to_string());
-            }
-            "scoped_identifier" => {
-                // For fully qualified annotations like @javax.persistence.Entity
-                // Return just the simple name (last part)
-                if let Some(text) = ast_utils::node_text(child, source) {
-                    let parts: Vec<&str> = text.split('.').collect();
-                    return Some(parts.last().unwrap_or(&text).to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    // Fallback: try to parse the "@Name" part from full text
-    if let Some(text) = ast_utils::node_text(*annotation_node, source) {
-        // Remove @ and any arguments
-        let name = text.trim_start_matches('@');
-        if let Some(paren_idx) = name.find('(') {
-            return Some(name[..paren_idx].to_string());
-        }
-        return Some(name.to_string());
-    }
-
-    None
 }
 
 /// Extract the actual type name from a node that may wrap a type.

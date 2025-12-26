@@ -605,6 +605,7 @@ Based on the code above, provide the following fields in JSON format:`}
                   rules={editingType.edge_rules}
                   outputFields={editingType.output_fields}
                   onChange={handleEdgeRulesChange}
+                  dynamicNodeTypes={types.map(t => t.target_node_type).filter(Boolean)}
                 />
               </>
             )}

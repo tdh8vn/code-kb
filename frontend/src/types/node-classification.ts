@@ -58,8 +58,8 @@ export type DetectionMethod = 'rule' | 'llm' | 'default'
 
 /** Conditions for detection rules */
 export interface DetectionConditions {
-  /** Match nodes with any of these annotations */
-  annotations?: string[]
+  /** Match nodes with any of these markers (language-agnostic: Java @Entity, Python @dataclass, Rust #[derive]) */
+  markers?: string[]
   /** Match nodes with names matching these patterns (regex) */
   name_patterns?: string[]
   /** Match nodes that extend any of these classes */
@@ -201,8 +201,8 @@ export interface ListClassificationTemplatesQuery {
 
 /** Metadata for classification */
 export interface ClassificationMetadata {
-  /** Annotations on the node (e.g., ["@Entity", "@Table"]) */
-  annotations: string[]
+  /** Markers on the node (e.g., ["@Entity", "@Table"] in Java, ["@dataclass"] in Python, ["#[derive]"] in Rust) */
+  markers: string[]
   /** Modifiers (e.g., ["public", "abstract"]) */
   modifiers: string[]
   /** Parent class/interface name */
@@ -231,7 +231,7 @@ export interface ClassificationInput {
   file_path: string
   /** Source code of the node */
   source_code: string
-  /** Node metadata (annotations, modifiers, etc.) */
+  /** Node metadata (markers, modifiers, etc.) */
   metadata: ClassificationMetadata
 }
 

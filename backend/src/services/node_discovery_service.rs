@@ -93,15 +93,14 @@ impl NodeDiscoveryService {
             _ => String::new(),
         };
 
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let cypher = format!(
             r#"MATCH (n)
-            WHERE n.tenant_id = '{}'
-            AND (n.name CONTAINS '{}' OR n.qualified_name CONTAINS '{}'){}{}
+            WHERE (n.name CONTAINS '{}' OR n.qualified_name CONTAINS '{}'){}{}
             RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             LIMIT {}"#,
-            escape_cypher_string(project_id),
             escaped_query,
             escaped_query,
             type_filter,
@@ -143,8 +142,9 @@ impl NodeDiscoveryService {
         let graph_name = get_graph_name(project_id);
 
         // Main node query
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let cypher = format!(
-            r#"MATCH (n {{qualified_name: '{}', tenant_id: '{}'}})
+            r#"MATCH (n {{qualified_name: '{}'}})
             RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
                    n.file_path as file_path, n.start_line as start_line, n.end_line as end_line,
                    n.language as lang, n.signature as sig, n.return_type as ret,
@@ -153,8 +153,7 @@ impl NodeDiscoveryService {
                    n.decorators as annotations, n.description as desc,
                    n.business_purpose as purpose, n.feature_code as feature,
                    n.source_code as code"#,
-            escape_cypher_string(qualified_name),
-            escape_cypher_string(project_id)
+            escape_cypher_string(qualified_name)
         );
 
         let result = self
@@ -188,7 +187,7 @@ impl NodeDiscoveryService {
     ) -> Result<NodeRelationships, AppError> {
         let graph_name = get_graph_name(project_id);
         let escaped_qn = escape_cypher_string(qualified_name);
-        let escaped_tenant = escape_cypher_string(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         let mut relationships = NodeRelationships {
             calls: vec![],
@@ -201,9 +200,9 @@ impl NodeDiscoveryService {
 
         // Get outgoing CALLS
         let calls_query = format!(
-            r#"MATCH (n {{qualified_name: '{}', tenant_id: '{}'}})-[:CALLS]->(target)
+            r#"MATCH (n {{qualified_name: '{}'}})-[:CALLS]->(target)
             RETURN target.qualified_name LIMIT 20"#,
-            escaped_qn, escaped_tenant
+            escaped_qn
         );
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &calls_query) {
             relationships.calls = result
@@ -216,9 +215,9 @@ impl NodeDiscoveryService {
 
         // Get incoming CALLS (called_by)
         let called_by_query = format!(
-            r#"MATCH (caller)-[:CALLS]->(n {{qualified_name: '{}', tenant_id: '{}'}})
+            r#"MATCH (caller)-[:CALLS]->(n {{qualified_name: '{}'}})
             RETURN caller.qualified_name LIMIT 20"#,
-            escaped_qn, escaped_tenant
+            escaped_qn
         );
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &called_by_query) {
             relationships.called_by = result
@@ -231,9 +230,9 @@ impl NodeDiscoveryService {
 
         // Get USES_TYPE
         let uses_query = format!(
-            r#"MATCH (n {{qualified_name: '{}', tenant_id: '{}'}})-[:USES_TYPE]->(target)
+            r#"MATCH (n {{qualified_name: '{}'}})-[:USES_TYPE]->(target)
             RETURN target.qualified_name LIMIT 20"#,
-            escaped_qn, escaped_tenant
+            escaped_qn
         );
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &uses_query) {
             relationships.uses = result
@@ -246,9 +245,9 @@ impl NodeDiscoveryService {
 
         // Get DEFINES (children)
         let defines_query = format!(
-            r#"MATCH (n {{qualified_name: '{}', tenant_id: '{}'}})-[:DEFINES|DEFINES_METHOD]->(child)
+            r#"MATCH (n {{qualified_name: '{}'}})-[:DEFINES|DEFINES_METHOD]->(child)
             RETURN child.qualified_name LIMIT 50"#,
-            escaped_qn, escaped_tenant
+            escaped_qn
         );
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &defines_query) {
             relationships.defines = result
@@ -261,9 +260,9 @@ impl NodeDiscoveryService {
 
         // Get parent (defined_in)
         let parent_query = format!(
-            r#"MATCH (parent)-[:DEFINES|DEFINES_METHOD]->(n {{qualified_name: '{}', tenant_id: '{}'}})
+            r#"MATCH (parent)-[:DEFINES|DEFINES_METHOD]->(n {{qualified_name: '{}'}})
             RETURN parent.qualified_name LIMIT 1"#,
-            escaped_qn, escaped_tenant
+            escaped_qn
         );
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &parent_query) {
             relationships.defined_in = result
@@ -295,27 +294,22 @@ impl NodeDiscoveryService {
         limit: usize,
     ) -> Result<Vec<MethodSummary>, AppError> {
         let graph_name = get_graph_name(project_id);
-        let escaped_tenant = escape_cypher_string(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         // Build query based on class_name or file_path
         let match_clause = if let Some(cn) = class_name {
             format!(
-                r#"MATCH (c {{qualified_name: '{}', tenant_id: '{}'}})-[:DEFINES_METHOD]->(m:Method)"#,
-                escape_cypher_string(cn),
-                escaped_tenant
+                r#"MATCH (c {{qualified_name: '{}'}})-[:DEFINES_METHOD]->(m:Method)"#,
+                escape_cypher_string(cn)
             )
         } else if let Some(fp) = file_path {
             format!(
-                r#"MATCH (m:Method {{file_path: '{}', tenant_id: '{}'}})"#,
-                escape_cypher_string(fp),
-                escaped_tenant
+                r#"MATCH (m:Method {{file_path: '{}'}})"#,
+                escape_cypher_string(fp)
             )
         } else {
             // List all methods in project (with limit)
-            format!(
-                r#"MATCH (m:Method {{tenant_id: '{}'}})"#,
-                escaped_tenant
-            )
+            r#"MATCH (m:Method)"#.to_string()
         };
 
         // Visibility filter
@@ -393,15 +387,15 @@ impl NodeDiscoveryService {
             _ => String::new(),
         };
 
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let cypher = format!(
             r#"MATCH (n)
-            WHERE n.file_path = '{}' AND n.tenant_id = '{}'{}
+            WHERE n.file_path = '{}'{}
             RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             ORDER BY n.start_line"#,
             escape_cypher_string(file_path),
-            escape_cypher_string(project_id),
             type_filter
         );
 
@@ -435,7 +429,7 @@ impl NodeDiscoveryService {
         exact_match: bool,
     ) -> Result<Vec<NodeSummary>, AppError> {
         let graph_name = get_graph_name(project_id);
-        let escaped_tenant = escape_cypher_string(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         let where_clause = if exact_match {
             format!(
@@ -475,12 +469,12 @@ impl NodeDiscoveryService {
 
         let cypher = format!(
             r#"MATCH (n)
-            WHERE n.tenant_id = '{}' AND ({})
+            WHERE {}
             RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             LIMIT 50"#,
-            escaped_tenant, where_clause
+            where_clause
         );
 
         debug!("find_by_import query: {}", cypher);
@@ -524,7 +518,7 @@ impl NodeDiscoveryService {
     ) -> Result<Vec<RelationshipResult>, AppError> {
         let graph_name = get_graph_name(project_id);
         let escaped_qn = escape_cypher_string(qualified_name);
-        let escaped_tenant = escape_cypher_string(project_id);
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let max_depth = depth.min(3);
 
         // Build relationship type filter
@@ -538,11 +532,11 @@ impl NodeDiscoveryService {
         // Outgoing relationships
         if matches!(direction, RelationshipDirection::Outgoing | RelationshipDirection::Both) {
             let cypher = format!(
-                r#"MATCH (n {{qualified_name: '{}', tenant_id: '{}'}})-[r:{}*1..{}]->(target)
+                r#"MATCH (n {{qualified_name: '{}'}})-[r:{}*1..{}]->(target)
                 RETURN type(r) as rel_type, target.qualified_name as qn, labels(target)[0] as type,
                        target.name as name, target.file_path as file_path, target.language as lang
                 LIMIT 50"#,
-                escaped_qn, escaped_tenant, rel_types, max_depth
+                escaped_qn, rel_types, max_depth
             );
 
             if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &cypher) {
@@ -557,11 +551,11 @@ impl NodeDiscoveryService {
         // Incoming relationships
         if matches!(direction, RelationshipDirection::Incoming | RelationshipDirection::Both) {
             let cypher = format!(
-                r#"MATCH (source)-[r:{}*1..{}]->(n {{qualified_name: '{}', tenant_id: '{}'}})
+                r#"MATCH (source)-[r:{}*1..{}]->(n {{qualified_name: '{}'}})
                 RETURN type(r) as rel_type, source.qualified_name as qn, labels(source)[0] as type,
                        source.name as name, source.file_path as file_path, source.language as lang
                 LIMIT 50"#,
-                rel_types, max_depth, escaped_qn, escaped_tenant
+                rel_types, max_depth, escaped_qn
             );
 
             if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &cypher) {
@@ -624,14 +618,14 @@ impl NodeDiscoveryService {
         };
 
         // Search in decorators array (annotations stored as decorators in schema)
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let cypher = format!(
             r#"MATCH (n)
-            WHERE n.tenant_id = '{}' AND '{}' IN n.decorators{}
+            WHERE '{}' IN n.decorators{}
             RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             LIMIT 50"#,
-            escape_cypher_string(project_id),
             escaped_annotation,
             type_filter
         );
@@ -734,7 +728,7 @@ fn parse_node_details_row(row: &[String]) -> Result<NodeDetails, AppError> {
         implements: row.get(12)
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default(),
-        annotations: row.get(13)
+        markers: row.get(13)
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default(),
         description: row.get(14).and_then(|s| if s.is_empty() || s == "NULL" { None } else { Some(s.clone()) }),
@@ -770,7 +764,7 @@ fn parse_method_summary_row(row: &[String]) -> Option<MethodSummary> {
                 }).collect()
             })
             .unwrap_or_default(),
-        annotations: row.get(7)
+        markers: row.get(7)
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default(),
     })
@@ -886,6 +880,6 @@ mod tests {
         assert_eq!(method.name, "listUsers");
         assert_eq!(method.visibility, "public");
         assert!(!method.is_static);
-        assert!(method.annotations.contains(&"@GetMapping".to_string()));
+        assert!(method.markers.contains(&"@GetMapping".to_string()));
     }
 }

@@ -31,6 +31,11 @@ export type EdgeType =
   | 'OVERRIDES'
   | 'USES_TYPE'
   | 'DEPENDS_ON'
+  // File-to-File relationships (File Enrichment Feature)
+  | 'FILE_DIRECT_MATCH'
+  | 'FILE_PARTIAL_MATCH'
+  | 'FILE_REFERENCES'
+  | 'FILE_UTILITY'
 
 export interface GraphNode {
   id: string
@@ -135,6 +140,11 @@ export const EDGE_TYPE_COLORS: Record<string, string> = {
   OVERRIDES: '#ef4444', // red-500
   USES_TYPE: '#14b8a6', // teal
   DEPENDS_ON: '#eab308', // yellow
+  // File-to-File relationships (File Enrichment Feature)
+  FILE_DIRECT_MATCH: '#059669', // emerald-600 - strong match
+  FILE_PARTIAL_MATCH: '#0d9488', // teal-600 - partial match
+  FILE_REFERENCES: '#0284c7', // sky-600 - reference relationship
+  FILE_UTILITY: '#7c3aed', // violet-600 - utility relationship
 }
 
 // For react-force-graph-2d

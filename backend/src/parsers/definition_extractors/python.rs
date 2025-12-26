@@ -143,9 +143,6 @@ fn extract_function_def(node: Node, source: &[u8], file_path: &PathBuf) -> Optio
         .and_then(|t| ast_utils::node_text(t, source))
         .map(|s| s.to_string());
 
-    // Extract decorators (will be used for method detection in future)
-    let _decorators = extract_decorators(node, source);
-
     // Check for async function
     let is_async = node
         .children(&mut node.walk())
@@ -410,17 +407,11 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
     // Extract fields (class-level variables)
     let fields = extract_class_fields(node, source);
 
-    // Extract decorators
-    let _decorators = extract_decorators(node, source);
-
     // Extract docstring
     let docstring = common::extract_docstring(node, source, Language::Python);
 
     // Check if abstract (has ABC or abstractmethod decorators)
     let is_abstract = is_abstract_class(node, source);
-
-    // Extract decorators as annotations (e.g., @dataclass, @singleton)
-    let annotations = extract_decorators(node, source);
 
     Some(ClassDef {
         qualified_name: String::new(), // Will be built by processor
@@ -433,7 +424,6 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         fields,
         is_abstract,
         docstring,
-        annotations,
     })
 }
 

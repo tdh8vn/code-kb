@@ -103,11 +103,13 @@ impl EnrichmentPlanService {
                 id: template.id.clone(),
                 project_id: project_id.to_string(),
                 entity_type: template.entity_type.clone(),
+                entity_types: None, // Will be fetched if needed
                 template_name: template.template_name.clone(),
                 template_version: template.template_version.clone(),
                 system_prompt: None,
                 prompt_template: "".to_string(),
                 required_fields: vec![],
+                system_required_fields: None, // Will be fetched if needed
                 custom_fields: None,
                 validation_rules: None,
                 output_fields: None,
@@ -278,13 +280,11 @@ impl EnrichmentPlanService {
     async fn get_entity_counts(&self, project_id: &str) -> Result<HashMap<String, u32>, AppError> {
         let graph_name = get_graph_name(project_id);
         let mut counts = HashMap::new();
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         // Query Classes
-        let class_query = format!(
-            "MATCH (c:Class {{tenant_id: '{}'}}) RETURN count(c) as count",
-            escape_cypher_string(project_id)
-        );
-        if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &class_query) {
+        let class_query = "MATCH (c:Class) RETURN count(c) as count";
+        if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, class_query) {
             if let Some(count_str) = result.data.get(1).and_then(|row| row.first()) {
                 if let Ok(count) = count_str.parse::<u32>() {
                     counts.insert("Class".to_string(), count);
@@ -293,11 +293,8 @@ impl EnrichmentPlanService {
         }
 
         // Query Methods
-        let method_query = format!(
-            "MATCH (m:Method {{tenant_id: '{}'}}) RETURN count(m) as count",
-            escape_cypher_string(project_id)
-        );
-        if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &method_query) {
+        let method_query = "MATCH (m:Method) RETURN count(m) as count";
+        if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, method_query) {
             if let Some(count_str) = result.data.get(1).and_then(|row| row.first()) {
                 if let Ok(count) = count_str.parse::<u32>() {
                     counts.insert("Method".to_string(), count);
@@ -306,11 +303,8 @@ impl EnrichmentPlanService {
         }
 
         // Query Modules
-        let module_query = format!(
-            "MATCH (m:Module {{tenant_id: '{}'}}) RETURN count(m) as count",
-            escape_cypher_string(project_id)
-        );
-        if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, &module_query) {
+        let module_query = "MATCH (m:Module) RETURN count(m) as count";
+        if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, module_query) {
             if let Some(count_str) = result.data.get(1).and_then(|row| row.first()) {
                 if let Ok(count) = count_str.parse::<u32>() {
                     counts.insert("Module".to_string(), count);
@@ -466,8 +460,8 @@ impl EnrichmentPlanService {
         if let Some(ref pattern) = condition.path_pattern {
             parts.push(format!("path: {}", pattern));
         }
-        if let Some(ref annotations) = condition.has_annotation {
-            parts.push(format!("@{}", annotations.join(", @")));
+        if let Some(ref classifications) = condition.node_classifications {
+            parts.push(format!("classifications: {}", classifications.join(", ")));
         }
         if let Some(ref class) = condition.extends_class {
             parts.push(format!("extends {}", class));
@@ -511,16 +505,16 @@ impl EnrichmentPlanService {
     fn attach_entities_to_tree(&self, graph_name: &str, mut node: FileTreeNode, project_id: &str) -> Result<FileTreeNode, AppError> {
         if node.node_type == "file" {
             // Query entities for this file
+            // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
             let file_path = node.path.trim_start_matches('/');
             let entities_query = format!(
                 r#"
                 MATCH (e)
-                WHERE e.tenant_id = '{}' AND e.file_path = '{}'
+                WHERE e.file_path = '{}'
                 RETURN e.name as name, labels(e)[0] as type, e.qualified_name as qn,
                        e.line_number as line, e.custom_enriched as enriched
                 ORDER BY e.line_number
                 "#,
-                escape_cypher_string(project_id),
                 escape_cypher_string(file_path)
             );
 
@@ -544,7 +538,7 @@ impl EnrichmentPlanService {
                             estimated_cost: None,
                             line_number: row.get(3).and_then(|s| s.parse().ok()),
                             // P9-031: Entity metadata for template matching
-                            annotations: None, // TODO: Query from graph if available
+                            markers: None, // TODO: Query from graph if available
                             extends_class: None,
                             implements_interfaces: None,
                         });
@@ -597,8 +591,8 @@ pub fn condition_to_summary_impl(condition: &MatchCondition) -> String {
     if let Some(ref pattern) = condition.path_pattern {
         parts.push(format!("path: {}", pattern));
     }
-    if let Some(ref annotations) = condition.has_annotation {
-        parts.push(format!("@{}", annotations.join(", @")));
+    if let Some(ref classifications) = condition.node_classifications {
+        parts.push(format!("classifications: {}", classifications.join(", ")));
     }
     if let Some(ref class) = condition.extends_class {
         parts.push(format!("extends {}", class));
@@ -680,7 +674,7 @@ mod tests {
         let condition = MatchCondition {
             name_pattern: Some(".*Controller$".to_string()),
             path_pattern: None,
-            has_annotation: None,
+            node_classifications: None,
             extends_class: None,
             implements_interface: None,
             node_properties: None,
@@ -693,7 +687,7 @@ mod tests {
         let condition = MatchCondition {
             name_pattern: None,
             path_pattern: Some("**/controller/**".to_string()),
-            has_annotation: None,
+            node_classifications: None,
             extends_class: None,
             implements_interface: None,
             node_properties: None,
@@ -702,16 +696,16 @@ mod tests {
     }
 
     #[test]
-    fn test_condition_to_summary_annotations() {
+    fn test_condition_to_summary_classifications() {
         let condition = MatchCondition {
             name_pattern: None,
             path_pattern: None,
-            has_annotation: Some(vec!["RestController".to_string(), "RequestMapping".to_string()]),
+            node_classifications: Some(vec!["Controller".to_string(), "APIHandler".to_string()]),
             extends_class: None,
             implements_interface: None,
             node_properties: None,
         };
-        assert_eq!(condition_to_summary_impl(&condition), "@RestController, @RequestMapping");
+        assert_eq!(condition_to_summary_impl(&condition), "classifications: Controller, APIHandler");
     }
 
     #[test]
@@ -719,7 +713,7 @@ mod tests {
         let condition = MatchCondition {
             name_pattern: None,
             path_pattern: None,
-            has_annotation: None,
+            node_classifications: None,
             extends_class: Some("BaseController".to_string()),
             implements_interface: None,
             node_properties: None,
@@ -732,7 +726,7 @@ mod tests {
         let condition = MatchCondition {
             name_pattern: None,
             path_pattern: None,
-            has_annotation: None,
+            node_classifications: None,
             extends_class: None,
             implements_interface: Some("UserService".to_string()),
             node_properties: None,
@@ -745,14 +739,14 @@ mod tests {
         let condition = MatchCondition {
             name_pattern: Some(".*Controller$".to_string()),
             path_pattern: Some("**/api/**".to_string()),
-            has_annotation: Some(vec!["RestController".to_string()]),
+            node_classifications: Some(vec!["Controller".to_string()]),
             extends_class: Some("BaseController".to_string()),
             implements_interface: None,
             node_properties: None,
         };
         assert_eq!(
             condition_to_summary_impl(&condition),
-            "name: .*Controller$, path: **/api/**, @RestController, extends BaseController"
+            "name: .*Controller$, path: **/api/**, classifications: Controller, extends BaseController"
         );
     }
 
@@ -761,7 +755,7 @@ mod tests {
         let condition = MatchCondition {
             name_pattern: None,
             path_pattern: None,
-            has_annotation: None,
+            node_classifications: None,
             extends_class: None,
             implements_interface: None,
             node_properties: None,

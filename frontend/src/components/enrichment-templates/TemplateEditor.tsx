@@ -24,10 +24,12 @@ interface TemplateEditorProps {
   isLoading?: boolean
   /** P9-040: Dynamic classification values from project classification templates */
   availableClassifications?: Record<string, string[]>
+  /** Dynamic node types for edge rule builder suggestions */
+  dynamicNodeTypes?: string[]
 }
 
 export interface TemplateFormData {
-  entity_type: EnrichmentEntityType
+  entity_type: string // Can be EnrichmentEntityType or dynamic node type
   template_name: string
   template_version: string
   system_prompt?: string
@@ -55,6 +57,7 @@ export function TemplateEditor({
   onCancel,
   isLoading = false,
   availableClassifications,
+  dynamicNodeTypes = [],
 }: TemplateEditorProps) {
   const [mode, setMode] = useState<EditorMode>('visual')
   const [formData, setFormData] = useState<TemplateFormData>({
@@ -146,13 +149,23 @@ export function TemplateEditor({
               </label>
               <select
                 value={formData.entity_type}
-                onChange={(e) => setFormData({ ...formData, entity_type: e.target.value as EnrichmentEntityType })}
+                onChange={(e) => setFormData({ ...formData, entity_type: e.target.value })}
                 disabled={isEditing}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 disabled:opacity-50"
               >
-                <option value="Class">Class</option>
-                <option value="Method">Method</option>
-                <option value="Module">Module</option>
+                <optgroup label="System Types">
+                  <option value="Class">Class</option>
+                  <option value="Method">Method</option>
+                  <option value="Module">Module</option>
+                  <option value="File">File</option>
+                </optgroup>
+                {dynamicNodeTypes.length > 0 && (
+                  <optgroup label="Dynamic Node Types">
+                    {dynamicNodeTypes.map((nodeType) => (
+                      <option key={nodeType} value={nodeType}>{nodeType}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
             <div>
@@ -241,7 +254,8 @@ export function TemplateEditor({
             />
             <p className="mt-1 text-xs text-gray-500">
               Available placeholders: {'{{entity_name}}'}, {'{{entity_type}}'}, {'{{qualified_name}}'},
-              {'{{file_path}}'}, {'{{language}}'}, {'{{source_code}}'}, {'{{docstring}}'}
+              {'{{file_path}}'}, {'{{language}}'}, {'{{source_code}}'}, {'{{docstring}}'},
+              {'{{extends}}'}, {'{{implements}}'}, {'{{node_classifications}}'}
             </p>
           </div>
 
@@ -294,6 +308,7 @@ export function TemplateEditor({
               rules={formData.edge_rules || []}
               outputFields={formData.output_fields || []}
               onChange={(rules) => setFormData({ ...formData, edge_rules: rules })}
+              dynamicNodeTypes={dynamicNodeTypes}
             />
           </div>
         </div>
@@ -479,8 +494,8 @@ function NodeClassificationsInput({
 }
 
 // Default prompt template by entity type
-function getDefaultPromptTemplate(entityType: EnrichmentEntityType): string {
-  const templates: Record<EnrichmentEntityType, string> = {
+function getDefaultPromptTemplate(entityType: string): string {
+  const templates: Record<string, string> = {
     Class: `Analyze the following {{entity_type}} and extract the requested information.
 
 **Class Name:** {{entity_name}}
@@ -528,9 +543,39 @@ Based on the code above, provide the following information:`,
 {{source_code}}
 
 Based on the module structure above, provide the following information:`,
+    File: `Analyze the following file and extract the requested information.
+
+**File Name:** {{entity_name}}
+**File Path:** {{file_path}}
+**Language:** {{language}}
+
+**File Content:**
+\`\`\`{{language}}
+{{source_code}}
+\`\`\`
+
+Based on the file content above, provide the following information:`,
   }
 
-  return templates[entityType]
+  // Return specific template if exists, otherwise return generic template for dynamic node types
+  return templates[entityType] || `Analyze the following {{entity_type}} node and extract the requested information.
+
+**Node Name:** {{entity_name}}
+**Qualified Name:** {{qualified_name}}
+**File:** {{file_path}}
+**Language:** {{language}}
+
+**Content:**
+\`\`\`{{language}}
+{{source_code}}
+\`\`\`
+
+{{#if properties}}
+**Properties:**
+{{properties}}
+{{/if}}
+
+Based on the content above, provide the following information:`
 }
 
 export default TemplateEditor

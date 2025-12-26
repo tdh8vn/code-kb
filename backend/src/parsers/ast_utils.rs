@@ -12,10 +12,15 @@ pub fn extract_node_name<'a>(node: Node<'a>, source: &'a [u8], language: Languag
     let name_node = match language {
         Language::Python => extract_python_name(node),
         Language::JavaScript | Language::TypeScript => extract_js_name(node),
-        Language::Java => extract_java_name(node),
+        Language::Java | Language::Kotlin => extract_java_name(node),
         Language::Rust => extract_rust_name(node),
         Language::Go => extract_go_name(node),
         Language::Cpp | Language::C => extract_cpp_name(node),
+        // Fallback to generic name extraction using "name" field
+        Language::Ruby | Language::Php | Language::CSharp | Language::Swift
+        | Language::Scala | Language::Bash => node.child_by_field_name("name"),
+        // HTML doesn't have named entities like functions/classes
+        Language::Html => None,
     }?;
 
     let text = name_node.utf8_text(source).ok()?;

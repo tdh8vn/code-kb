@@ -1585,6 +1585,206 @@ async fn start_indexing(
 
 ---
 
+### 5.4 Summary Embedding
+
+Summary embedding uses the voyage-3.5 model to generate 1024-dimensional vector embeddings for enriched summaries and SummaryChunk nodes. This enables semantic search over code documentation.
+
+#### 5.4.1 Get Embedding Statistics
+
+**Endpoint**: `GET /api/projects/{project_id}/embedding/summary/stats`
+
+**Response** (200 OK):
+```json
+{
+  "total_chunks": 1500,
+  "embedded_chunks": 1200,
+  "pending_chunks": 300,
+  "total_parents": 450,
+  "embedded_parents": 400,
+  "pending_parents": 50
+}
+```
+
+**Description**:
+- `total_chunks`: Total SummaryChunk nodes in the project
+- `embedded_chunks`: Number of chunks with embeddings generated
+- `pending_chunks`: Number of chunks waiting for embedding
+- `total_parents`: Total enriched parent nodes (Function, Class, Module, DynamicNode)
+- `embedded_parents`: Number of parents with summary embeddings
+- `pending_parents`: Number of parents waiting for embedding
+
+---
+
+#### 5.4.2 Start Full Embedding Process
+
+**Endpoint**: `POST /api/projects/{project_id}/embedding/summary/start`
+
+Starts the full embedding process for both SummaryChunks and parent nodes.
+
+**Response** (200 OK):
+```json
+{
+  "chunks_embedded": 1500,
+  "parents_embedded": 450,
+  "failures": 0,
+  "tokens_used": 0
+}
+```
+
+**Error Response** (400 Bad Request):
+```json
+{
+  "error": {
+    "code": "SERVICE_NOT_CONFIGURED",
+    "message": "Summary embedding service not configured. Check VOYAGE_API_KEY environment variable."
+  }
+}
+```
+
+**Notes**:
+- Requires `VOYAGE_API_KEY` environment variable to be set
+- Uses voyage-3.5 model with 1024-dimensional embeddings
+- Processes in batches of 50 texts per API call
+- Automatically handles rate limiting with exponential backoff
+
+---
+
+#### 5.4.3 Embed Summary Chunks Only
+
+**Endpoint**: `POST /api/projects/{project_id}/embedding/summary/chunks`
+
+Generates embeddings only for SummaryChunk nodes without existing embeddings.
+
+**Response** (200 OK):
+```json
+{
+  "chunks_embedded": 300,
+  "message": "Successfully embedded 300 chunks"
+}
+```
+
+**Embedding Text Format for Chunks**:
+```
+[SECTION_TYPE]
+
+{content}
+
+Keywords: keyword1, keyword2, keyword3
+```
+
+Example:
+```
+[OVERVIEW]
+
+This function handles user authentication by validating
+credentials against the database and generating a JWT token.
+
+Keywords: authentication, login, JWT, security
+```
+
+---
+
+#### 5.4.4 Embed Parent Nodes Only
+
+**Endpoint**: `POST /api/projects/{project_id}/embedding/summary/parents`
+
+Generates embeddings only for parent nodes (Function, Class, Module, DynamicNode) without existing summary embeddings.
+
+**Response** (200 OK):
+```json
+{
+  "parents_embedded": 50,
+  "message": "Successfully embedded 50 parents"
+}
+```
+
+**Embedding Text Format for Parents**:
+```
+[Domain: {business_domain}]
+
+{full_summary}
+
+Keywords: keyword1, keyword2, keyword3
+```
+
+Example:
+```
+[Domain: authentication]
+
+## Overview
+This service handles all authentication-related operations.
+
+## Logic Steps
+1. Validate user credentials
+2. Generate JWT token
+3. Set session cookies
+
+Keywords: auth, login, JWT, session, security
+```
+
+---
+
+#### 5.4.5 Summary Embedding Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     SUMMARY EMBEDDING ARCHITECTURE                       │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  PARENT NODE (Function/Class/Module)                                    │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │ qualified_name: "com.example.PaymentService.processPayment"    │    │
+│  │ summary: "## Overview\n...full text..."                        │    │
+│  │ summary_embedding: [1024 floats] ← voyage-3.5                  │    │
+│  │ keywords: ["payment", "stripe", "transaction"]                 │    │
+│  │ business_domain: "payment"                                     │    │
+│  │ embedded_at: 1703500000                                        │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                    │                                                     │
+│                    │ HAS_SUMMARY_CHUNK                                   │
+│                    ▼                                                     │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │ SUMMARY CHUNKS (with recursive chunking)                       │    │
+│  │                                                                 │    │
+│  │  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────┐ │    │
+│  │  │ overview        │  │ logic_steps_0   │  │ logic_steps_1  │ │    │
+│  │  │ sub_index: 0    │  │ sub_index: 0    │  │ sub_index: 1   │ │    │
+│  │  │ is_sub_chunk: F │  │ is_sub_chunk: T │  │ is_sub_chunk: T│ │    │
+│  │  │ has_overlap: F  │  │ has_overlap: T  │  │ has_overlap: T │ │    │
+│  │  │ embedding: [...]│  │ embedding: [...] │  │ embedding: [..]│ │    │
+│  │  └─────────────────┘  └─────────────────┘  └────────────────┘ │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                                                          │
+│  Recursive Chunking (for sections > 512 tokens):                        │
+│  ├── MAX_CHUNK_TOKENS: 512                                              │
+│  ├── OVERLAP_TOKENS: 64 (context continuity)                            │
+│  └── Semantic boundaries: paragraph → sentence → word                   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+#### 5.4.6 Environment Configuration
+
+```env
+# Required for summary embedding
+VOYAGE_API_KEY=your_voyage_api_key_here
+
+# Optional settings (defaults shown)
+VOYAGE_MODEL=voyage-3.5
+VOYAGE_DIMENSION=1024
+EMBEDDING_BATCH_SIZE=50
+```
+
+**Voyage AI Pricing** (as of 2025):
+- Model: voyage-3.5 (multilingual)
+- Price: $0.06 per 1M tokens
+- Free tier: 200M tokens
+- Context length: 32K tokens
+
+---
+
 ## 6. WEBSOCKET PROTOCOL
 
 ### 6.1 Connection

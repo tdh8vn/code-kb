@@ -15,6 +15,10 @@ pub mod tools;
 pub mod processing;
 pub mod classification_templates;
 pub mod export;
+pub mod selective_enrichment;
+pub mod file_enrichment;
+pub mod summary_embedding;
+pub mod code_embedding;
 
 pub use auth::*;
 pub use graph::*;
@@ -30,3 +34,6 @@ pub use tools::*;
 pub use processing::*;
 pub use classification_templates::*;
 pub use export::*;
+pub use selective_enrichment::*;
+pub use file_enrichment::*;
+// Note: summary_embedding and code_embedding routes are configured in main.rs

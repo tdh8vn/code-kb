@@ -3,7 +3,6 @@ import { projectsApi } from '@/services/api/projects'
 import type {
   CreateProjectRequest,
   UpdateProjectRequest,
-  UpdateProjectConfigRequest,
   GitCloneRequest,
   StartIndexingRequest,
 } from '@/types/project'
@@ -15,7 +14,6 @@ export const projectKeys = {
   list: (filters?: Record<string, unknown>) => [...projectKeys.lists(), filters] as const,
   details: () => [...projectKeys.all, 'detail'] as const,
   detail: (id: string) => [...projectKeys.details(), id] as const,
-  config: (id: string) => [...projectKeys.detail(id), 'config'] as const,
   indexing: (id: string) => [...projectKeys.detail(id), 'indexing'] as const,
   estimate: (id: string) => [...projectKeys.detail(id), 'estimate'] as const,
   files: (id: string, path?: string) => [...projectKeys.detail(id), 'files', path] as const,
@@ -37,15 +35,6 @@ export function useProject(id: string) {
   return useQuery({
     queryKey: projectKeys.detail(id),
     queryFn: () => projectsApi.getById(id),
-    enabled: !!id,
-  })
-}
-
-// Get project config
-export function useProjectConfig(id: string) {
-  return useQuery({
-    queryKey: projectKeys.config(id),
-    queryFn: () => projectsApi.getConfig(id),
     enabled: !!id,
   })
 }
@@ -129,20 +118,6 @@ export function useDeleteProject() {
     mutationFn: (id: string) => projectsApi.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: projectKeys.lists() })
-    },
-  })
-}
-
-// Update project config mutation
-export function useUpdateProjectConfig() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateProjectConfigRequest }) =>
-      projectsApi.updateConfig(id, data),
-    onSuccess: (_, { id }) => {
-      queryClient.invalidateQueries({ queryKey: projectKeys.config(id) })
-      queryClient.invalidateQueries({ queryKey: projectKeys.detail(id) })
     },
   })
 }

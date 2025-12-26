@@ -34,7 +34,7 @@ public class UserEntity implements Serializable {
     private String name;
 }
 "#.to_string()),
-        annotations: vec!["@Entity".to_string(), "@Table".to_string()],
+        markers: vec!["@Entity".to_string(), "@Table".to_string()],
         extends_class: Some("BaseEntity".to_string()),
         implements_interfaces: vec!["Serializable".to_string()],
         package_name: Some("com.example.entity".to_string()),
@@ -62,7 +62,7 @@ public class UserController {
     public List<User> getUsers() { ... }
 }
 "#.to_string()),
-        annotations: vec![
+        markers: vec![
             "@RestController".to_string(),
             "@RequestMapping".to_string(),
         ],
@@ -93,7 +93,7 @@ public class UserService {
     public User findById(Long id) { ... }
 }
 "#.to_string()),
-        annotations: vec!["@Service".to_string()],
+        markers: vec!["@Service".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         package_name: Some("com.example.service".to_string()),
@@ -114,7 +114,7 @@ fn create_getter_method_metadata() -> NodeMetadata {
         file_path: "src/main/java/com/example/entity/User.java".to_string(),
         language: "java".to_string(),
         source_code: Some("public String getName() { return this.name; }".to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec![],
         package_name: Some("com.example.entity".to_string()),
@@ -141,7 +141,7 @@ public List<User> getUsers(@RequestParam int page) {
     return userService.findAll(page);
 }
 "#.to_string()),
-        annotations: vec!["@GetMapping".to_string(), "@ResponseBody".to_string()],
+        markers: vec!["@GetMapping".to_string(), "@ResponseBody".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         package_name: Some("com.example.controller".to_string()),
@@ -168,7 +168,7 @@ public class UserNotFoundException extends RuntimeException {
     }
 }
 "#.to_string()),
-        annotations: vec![],
+        markers: vec![],
         extends_class: Some("RuntimeException".to_string()),
         implements_interfaces: vec![],
         package_name: Some("com.example.exception".to_string()),
@@ -190,7 +190,7 @@ fn create_entity_detection_rule() -> DetectionRule {
     DetectionRule {
         classification: "Entity".to_string(),
         conditions: DetectionConditions {
-            annotations: Some(vec!["@Entity".to_string()]),
+            markers: Some(vec!["@Entity".to_string()]),
             name_patterns: None,
             extends_classes: None,
             implements_interfaces: None,
@@ -208,7 +208,7 @@ fn create_controller_detection_rule() -> DetectionRule {
     DetectionRule {
         classification: "Controller".to_string(),
         conditions: DetectionConditions {
-            annotations: Some(vec![
+            markers: Some(vec![
                 "@Controller".to_string(),
                 "@RestController".to_string(),
             ]),
@@ -229,7 +229,7 @@ fn create_service_detection_rule() -> DetectionRule {
     DetectionRule {
         classification: "Service".to_string(),
         conditions: DetectionConditions {
-            annotations: Some(vec!["@Service".to_string()]),
+            markers: Some(vec!["@Service".to_string()]),
             name_patterns: Some(vec!["Service$".to_string()]),
             extends_classes: None,
             implements_interfaces: None,
@@ -247,7 +247,7 @@ fn create_exception_detection_rule() -> DetectionRule {
     DetectionRule {
         classification: "Exception".to_string(),
         conditions: DetectionConditions {
-            annotations: None,
+            markers: None,
             name_patterns: Some(vec!["Exception$".to_string()]),
             extends_classes: Some(vec![
                 "Exception".to_string(),
@@ -268,7 +268,7 @@ fn create_getter_detection_rule() -> DetectionRule {
     DetectionRule {
         classification: "Getter".to_string(),
         conditions: DetectionConditions {
-            annotations: None,
+            markers: None,
             name_patterns: Some(vec!["^get.*".to_string(), "^is.*".to_string()]),
             extends_classes: None,
             implements_interfaces: None,
@@ -286,7 +286,7 @@ fn create_api_handler_detection_rule() -> DetectionRule {
     DetectionRule {
         classification: "APIHandler".to_string(),
         conditions: DetectionConditions {
-            annotations: Some(vec![
+            markers: Some(vec![
                 "@GetMapping".to_string(),
                 "@PostMapping".to_string(),
                 "@PutMapping".to_string(),
@@ -393,7 +393,7 @@ fn test_method_classification_from_str() {
 #[test]
 fn test_detection_conditions_default() {
     let conditions = DetectionConditions::default();
-    assert!(conditions.annotations.is_none());
+    assert!(conditions.markers.is_none());
     assert!(conditions.name_patterns.is_none());
     assert!(conditions.extends_classes.is_none());
     assert!(conditions.implements_interfaces.is_none());
@@ -405,7 +405,7 @@ fn test_detection_conditions_default() {
 #[test]
 fn test_detection_conditions_serialization() {
     let conditions = DetectionConditions {
-        annotations: Some(vec!["@Entity".to_string()]),
+        markers: Some(vec!["@Entity".to_string()]),
         name_patterns: Some(vec![".*Entity$".to_string()]),
         extends_classes: None,
         implements_interfaces: None,
@@ -437,7 +437,7 @@ fn test_detection_conditions_deserialization() {
     let conditions: DetectionConditions = serde_json::from_str(json).unwrap();
 
     assert_eq!(
-        conditions.annotations,
+        conditions.markers,
         Some(vec!["@Entity".to_string(), "@Table".to_string()])
     );
     assert_eq!(
@@ -478,7 +478,7 @@ fn test_detection_rule_deserialization() {
 
     assert_eq!(rule.classification, "Service");
     assert_eq!(rule.confidence, 0.9);
-    assert!(rule.conditions.annotations.is_some());
+    assert!(rule.conditions.markers.is_some());
     assert!(rule.conditions.name_patterns.is_some());
 }
 
@@ -504,14 +504,15 @@ fn test_detection_rule_default_confidence() {
 #[test]
 fn test_classification_result_rule_match() {
     let result = ClassificationResult {
-        node_classification: "Entity".to_string(),
+        node_classifications: vec!["Entity".to_string()],
         confidence: 0.95,
         detection_method: DetectionMethod::Rule,
         matched_rule: Some("entity-annotation-rule".to_string()),
         reason: Some("Matched @Entity annotation".to_string()),
     };
 
-    assert_eq!(result.node_classification, "Entity");
+    assert_eq!(result.primary_classification(), "Entity");
+    assert_eq!(result.node_classifications, vec!["Entity".to_string()]);
     assert_eq!(result.confidence, 0.95);
     assert_eq!(result.detection_method, DetectionMethod::Rule);
     assert!(result.matched_rule.is_some());
@@ -520,7 +521,7 @@ fn test_classification_result_rule_match() {
 #[test]
 fn test_classification_result_llm_detection() {
     let result = ClassificationResult {
-        node_classification: "Service".to_string(),
+        node_classifications: vec!["Service".to_string()],
         confidence: 0.75,
         detection_method: DetectionMethod::Llm,
         matched_rule: None,
@@ -533,9 +534,26 @@ fn test_classification_result_llm_detection() {
 }
 
 #[test]
+fn test_classification_result_multiple_classifications() {
+    let result = ClassificationResult {
+        node_classifications: vec!["Entity".to_string(), "Auditable".to_string()],
+        confidence: 0.90,
+        detection_method: DetectionMethod::Llm,
+        matched_rule: None,
+        reason: Some("LLM detected Entity with Auditable trait".to_string()),
+    };
+
+    assert_eq!(result.primary_classification(), "Entity");
+    assert!(result.has_classification("Entity"));
+    assert!(result.has_classification("Auditable"));
+    assert!(!result.has_classification("Service"));
+    assert_eq!(result.node_classifications.len(), 2);
+}
+
+#[test]
 fn test_classification_result_serialization() {
     let result = ClassificationResult {
-        node_classification: "Controller".to_string(),
+        node_classifications: vec!["Controller".to_string()],
         confidence: 0.95,
         detection_method: DetectionMethod::Rule,
         matched_rule: Some("controller-rule".to_string()),
@@ -544,7 +562,7 @@ fn test_classification_result_serialization() {
 
     let json = serde_json::to_string(&result).unwrap();
 
-    assert!(json.contains("\"node_classification\":\"Controller\""));
+    assert!(json.contains("\"node_classifications\":[\"Controller\"]"));
     assert!(json.contains("\"detection_method\":\"rule\""));
     assert!(json.contains("\"confidence\":0.95"));
 }
@@ -552,7 +570,7 @@ fn test_classification_result_serialization() {
 #[test]
 fn test_classification_result_deserialization() {
     let json = r#"{
-        "node_classification": "Entity",
+        "node_classifications": ["Entity"],
         "confidence": 0.95,
         "detection_method": "rule",
         "matched_rule": "entity-rule"
@@ -560,9 +578,25 @@ fn test_classification_result_deserialization() {
 
     let result: ClassificationResult = serde_json::from_str(json).unwrap();
 
-    assert_eq!(result.node_classification, "Entity");
+    assert_eq!(result.primary_classification(), "Entity");
     assert_eq!(result.confidence, 0.95);
     assert_eq!(result.detection_method, DetectionMethod::Rule);
+}
+
+#[test]
+fn test_classification_result_deserialization_multiple() {
+    let json = r#"{
+        "node_classifications": ["Entity", "Auditable"],
+        "confidence": 0.90,
+        "detection_method": "llm",
+        "reason": "Multiple classifications"
+    }"#;
+
+    let result: ClassificationResult = serde_json::from_str(json).unwrap();
+
+    assert_eq!(result.node_classifications.len(), 2);
+    assert!(result.has_classification("Entity"));
+    assert!(result.has_classification("Auditable"));
 }
 
 // ============================================================================
@@ -603,8 +637,8 @@ fn test_node_metadata_entity() {
     let metadata = create_entity_metadata();
 
     assert_eq!(metadata.name, "UserEntity");
-    assert!(metadata.annotations.contains(&"@Entity".to_string()));
-    assert!(metadata.annotations.contains(&"@Table".to_string()));
+    assert!(metadata.markers.contains(&"@Entity".to_string()));
+    assert!(metadata.markers.contains(&"@Table".to_string()));
     assert_eq!(metadata.extends_class, Some("BaseEntity".to_string()));
     assert!(metadata.implements_interfaces.contains(&"Serializable".to_string()));
 }
@@ -614,7 +648,7 @@ fn test_node_metadata_controller() {
     let metadata = create_controller_metadata();
 
     assert_eq!(metadata.name, "UserController");
-    assert!(metadata.annotations.contains(&"@RestController".to_string()));
+    assert!(metadata.markers.contains(&"@RestController".to_string()));
     assert!(metadata.extends_class.is_none());
 }
 
@@ -643,12 +677,12 @@ fn test_node_metadata_serialization() {
 // ============================================================================
 
 /// Simulates the condition matching logic
-fn matches_annotation_condition(annotations: &[String], required: &[String]) -> bool {
+fn matches_annotation_condition(markers: &[String], required: &[String]) -> bool {
     if required.is_empty() {
         return true;
     }
     required.iter().any(|req| {
-        annotations.iter().any(|ann| ann.contains(req) || ann == req)
+        markers.iter().any(|ann| ann.contains(req) || ann == req)
     })
 }
 
@@ -781,7 +815,7 @@ fn test_combined_conditions_higher_confidence() {
     let rule = DetectionRule {
         classification: "Entity".to_string(),
         conditions: DetectionConditions {
-            annotations: Some(vec!["@Entity".to_string()]),
+            markers: Some(vec!["@Entity".to_string()]),
             name_patterns: Some(vec!["Entity$".to_string()]),
             path_patterns: Some(vec!["**/entity/**".to_string()]),
             extends_classes: None,
@@ -811,7 +845,7 @@ fn test_rules_sorted_by_confidence() {
         DetectionRule {
             classification: "Entity".to_string(),
             conditions: DetectionConditions {
-                annotations: Some(vec!["@Entity".to_string()]),
+                markers: Some(vec!["@Entity".to_string()]),
                 ..Default::default()
             },
             confidence: 0.95,
@@ -819,7 +853,7 @@ fn test_rules_sorted_by_confidence() {
         DetectionRule {
             classification: "Service".to_string(),
             conditions: DetectionConditions {
-                annotations: Some(vec!["@Service".to_string()]),
+                markers: Some(vec!["@Service".to_string()]),
                 ..Default::default()
             },
             confidence: 0.9,
@@ -846,7 +880,7 @@ fn test_entity_detection_rule_set() {
         DetectionRule {
             classification: "Entity".to_string(),
             conditions: DetectionConditions {
-                annotations: Some(vec!["@Entity".to_string()]),
+                markers: Some(vec!["@Entity".to_string()]),
                 ..Default::default()
             },
             confidence: 0.95,
@@ -887,7 +921,7 @@ fn test_controller_detection_rule_set() {
         DetectionRule {
             classification: "Controller".to_string(),
             conditions: DetectionConditions {
-                annotations: Some(vec![
+                markers: Some(vec![
                     "@Controller".to_string(),
                     "@RestController".to_string(),
                 ]),
@@ -917,21 +951,21 @@ fn test_controller_detection_rule_set() {
 #[test]
 fn test_empty_annotations_match_anything() {
     let conditions = DetectionConditions {
-        annotations: Some(vec![]), // Empty list
+        markers: Some(vec![]), // Empty list
         ..Default::default()
     };
 
     // Empty required list should match anything
     assert!(matches_annotation_condition(&vec!["@Service".to_string()],
-        conditions.annotations.as_ref().unwrap()));
+        conditions.markers.as_ref().unwrap()));
 }
 
 #[test]
 fn test_no_annotations_on_node() {
-    let annotations: Vec<String> = vec![];
+    let markers: Vec<String> = vec![];
     let required = vec!["@Entity".to_string()];
 
-    assert!(!matches_annotation_condition(&annotations, &required));
+    assert!(!matches_annotation_condition(&markers, &required));
 }
 
 #[test]
@@ -981,7 +1015,7 @@ fn test_detection_rule_json_schema() {
     assert_eq!(rule.confidence, 0.95);
 
     let conditions = &rule.conditions;
-    assert!(conditions.annotations.is_some());
+    assert!(conditions.markers.is_some());
     assert!(conditions.name_patterns.is_some());
     assert!(conditions.extends_classes.is_some());
     assert!(conditions.implements_interfaces.is_some());

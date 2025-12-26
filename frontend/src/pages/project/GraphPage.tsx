@@ -1,9 +1,10 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Layout } from '@/components/layout'
 import { GraphViewer, NodePanel, GraphControls, GraphLegend } from '@/components/graph'
 import { Button, Skeleton } from '@/components/ui'
 import { graphApi } from '@/services/api/graph'
+import { dynamicNodeTypesApi } from '@/services/api/dynamic-node-types'
 import { toForceGraphData } from '@/types/graph'
 import type {
   GraphData,
@@ -15,7 +16,8 @@ import type {
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, AlertCircle, BarChart3, RefreshCw, ExternalLink } from 'lucide-react'
 
-const ALL_NODE_TYPES = [
+// System node types (always available)
+const SYSTEM_NODE_TYPES = [
   'Function',
   'Class',
   'Method',
@@ -25,7 +27,6 @@ const ALL_NODE_TYPES = [
   'Interface',
   'Enum',
   'Constructor',
-  'DynamicNode',
 ]
 
 export function GraphPage() {
@@ -35,11 +36,36 @@ export function GraphPage() {
   const [selectedNode, setSelectedNode] = useState<ForceGraphNode | null>(null)
   const [nodeEdges, setNodeEdges] = useState<GraphEdge[]>([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedNodeTypes, setSelectedNodeTypes] = useState<string[]>(ALL_NODE_TYPES)
   const [graphData, setGraphData] = useState<ForceGraphData>({ nodes: [], links: [] })
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const graphRefMethods = useRef<any>(null)
+
+  // Fetch dynamic node types
+  const { data: dynamicTypes = [] } = useQuery({
+    queryKey: ['dynamic-node-types', projectId],
+    queryFn: () => dynamicNodeTypesApi.list(projectId!, { is_active: true }),
+    enabled: !!projectId,
+  })
+
+  // Combined node types: system + dynamic
+  const allNodeTypes = useMemo(() => {
+    const combined = [...SYSTEM_NODE_TYPES]
+    dynamicTypes.forEach(dt => {
+      if (dt.target_node_type && !combined.includes(dt.target_node_type)) {
+        combined.push(dt.target_node_type)
+      }
+    })
+    return combined
+  }, [dynamicTypes])
+
+  // Selected node types (default to all)
+  const [selectedNodeTypes, setSelectedNodeTypes] = useState<string[]>(SYSTEM_NODE_TYPES)
+
+  // Update selected types when allNodeTypes changes
+  useEffect(() => {
+    setSelectedNodeTypes(allNodeTypes)
+  }, [allNodeTypes])
 
   // Fetch graph stats
   const {
@@ -186,9 +212,9 @@ export function GraphPage() {
     setSelectedNode(null)
     setNodeEdges([])
     setSearchQuery('')
-    setSelectedNodeTypes(ALL_NODE_TYPES)
+    setSelectedNodeTypes(allNodeTypes)
     refetchGraph()
-  }, [refetchGraph])
+  }, [refetchGraph, allNodeTypes])
 
   // Loading state
   if (graphLoading || statsLoading) {
@@ -314,6 +340,7 @@ export function GraphPage() {
           onFitView={handleFitView}
           onReset={handleReset}
           selectedNodeTypes={selectedNodeTypes}
+          allNodeTypes={allNodeTypes}
         />
 
         {/* Main content */}
@@ -329,7 +356,7 @@ export function GraphPage() {
 
             {/* Legend overlay */}
             <div className="absolute bottom-4 left-4">
-              <GraphLegend />
+              <GraphLegend nodeTypes={allNodeTypes} />
             </div>
           </div>
 

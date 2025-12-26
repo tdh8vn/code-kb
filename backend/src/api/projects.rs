@@ -11,7 +11,7 @@ use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
-use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest, UpdateProjectConfigRequest};
+use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest};
 use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService, EnrichmentPlanService};
 use crate::models::enrichment_plan::EnrichmentPlanResponse;
 
@@ -222,55 +222,6 @@ pub async fn get_project_status(
     })))
 }
 
-/// GET /api/projects/{id}/config
-///
-/// Get project configuration.
-///
-/// Response: 200 OK with ProjectConfigResponse, or 404 Not Found
-pub async fn get_project_config(
-    project_service: web::Data<ProjectService>,
-    user_id: web::ReqData<String>,
-    path: web::Path<String>,
-) -> Result<impl Responder, AppError> {
-    let project_id = path.into_inner();
-    let config = project_service.get_config(&user_id, &project_id).await?;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({
-        "config": config
-    })))
-}
-
-/// PUT /api/projects/{id}/config
-///
-/// Update or create project configuration.
-///
-/// Request body:
-/// ```json
-/// {
-///     "system_overview": "System description",
-///     "tech_stack": ["React", "Rust"],
-///     "business_domains": ["Auth", "Payments"],
-///     "critical_components": ["AuthService"]
-/// }
-/// ```
-///
-/// Response: 200 OK with updated ProjectConfigResponse
-pub async fn update_project_config(
-    project_service: web::Data<ProjectService>,
-    user_id: web::ReqData<String>,
-    path: web::Path<String>,
-    request: web::Json<UpdateProjectConfigRequest>,
-) -> Result<impl Responder, AppError> {
-    let project_id = path.into_inner();
-    let config = project_service
-        .update_config(&user_id, &project_id, request.into_inner())
-        .await?;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({
-        "config": config
-    })))
-}
-
 /// GET /api/projects/{id}/enrichment-plan
 ///
 /// Get enrichment plan for a project.
@@ -344,7 +295,7 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     };
     use crate::api::dynamic_node_types::{
         list_types, create_type, get_type, update_type, delete_type, delete_all_types,
-        preview_matches as preview_node_type_matches, toggle_type,
+        preview_matches as preview_node_type_matches, toggle_type, process_dynamic_nodes,
     };
     use crate::api::agent_config::{
         get_agent_config, update_agent_config,
@@ -352,10 +303,24 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::classification_templates::{
         list_classification_templates, get_classification_template, create_classification_template,
         update_classification_template, delete_classification_template, test_classification,
+        get_available_classifications,
     };
     use crate::api::classification_templates::{classify_node, classify_nodes_batch};
     use crate::api::processing::{enrich_entities, start_enrichment, get_enrichment_status, cancel_enrichment};
     use crate::api::export::{start_analysis_export, get_export_status, download_export};
+    use crate::api::selective_enrichment::{
+        run_classification_template, run_enrichment_rule, run_all_enrichment,
+        preview_enrichment, list_selective_jobs, get_selective_job, cancel_selective_job,
+    };
+    use crate::api::summary_embedding::{
+        start_embedding, get_stats as get_embedding_summary_stats,
+        embed_chunks, embed_parents,
+    };
+    use crate::api::code_embedding::{
+        start_embedding as start_code_embedding,
+        get_stats as get_code_embedding_stats,
+        embed_single_entity as embed_code_entity,
+    };
 
     cfg.service(
         web::scope("/projects")
@@ -365,9 +330,6 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}", web::put().to(update_project))
             .route("/{id}", web::delete().to(delete_project))
             .route("/{id}/status", web::get().to(get_project_status))
-            // Config routes
-            .route("/{id}/config", web::get().to(get_project_config))
-            .route("/{id}/config", web::put().to(update_project_config))
             // Upload routes
             .route("/{id}/upload", web::post().to(upload_source))
             .route("/{id}/upload/git", web::post().to(clone_git))
@@ -431,11 +393,20 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/enrichment/start", web::post().to(start_enrichment))
             .route("/{id}/enrichment/status", web::get().to(get_enrichment_status))
             .route("/{id}/enrichment/cancel", web::post().to(cancel_enrichment))
+            // Selective enrichment routes
+            .route("/{id}/enrichment/run-classification-template/{template_id}", web::post().to(run_classification_template))
+            .route("/{id}/enrichment/run-enrichment-rule/{rule_id}", web::post().to(run_enrichment_rule))
+            .route("/{id}/enrichment/run-all", web::post().to(run_all_enrichment))
+            .route("/{id}/enrichment/preview", web::post().to(preview_enrichment))
+            .route("/{id}/enrichment/selective-jobs", web::get().to(list_selective_jobs))
+            .route("/{id}/enrichment/selective-jobs/{job_id}", web::get().to(get_selective_job))
+            .route("/{id}/enrichment/selective-jobs/{job_id}/cancel", web::post().to(cancel_selective_job))
             // Dynamic node types routes
             .route("/{id}/dynamic-node-types", web::get().to(list_types))
             .route("/{id}/dynamic-node-types", web::post().to(create_type))
             .route("/{id}/dynamic-node-types", web::delete().to(delete_all_types))
             .route("/{id}/dynamic-node-types/preview", web::post().to(preview_node_type_matches))
+            .route("/{id}/dynamic-node-types/process", web::post().to(process_dynamic_nodes))
             .route("/{id}/dynamic-node-types/{type_id}", web::get().to(get_type))
             .route("/{id}/dynamic-node-types/{type_id}", web::put().to(update_type))
             .route("/{id}/dynamic-node-types/{type_id}", web::delete().to(delete_type))
@@ -444,6 +415,7 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/agent-config", web::get().to(get_agent_config))
             .route("/{id}/agent-config", web::put().to(update_agent_config))
             // Classification template routes (P9-040)
+            .route("/{id}/classifications", web::get().to(get_available_classifications))
             .route("/{id}/classification-templates", web::get().to(list_classification_templates))
             .route("/{id}/classification-templates", web::post().to(create_classification_template))
             .route("/{id}/classification-templates/test", web::post().to(test_classification))
@@ -456,7 +428,16 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             // Export routes (Analysis export for presales)
             .route("/{id}/export/analysis", web::post().to(start_analysis_export))
             .route("/{id}/export/analysis/status/{job_id}", web::get().to(get_export_status))
-            .route("/{id}/export/analysis/download/{job_id}", web::get().to(download_export)),
+            .route("/{id}/export/analysis/download/{job_id}", web::get().to(download_export))
+            // Summary embedding routes
+            .route("/{id}/embedding/summary/start", web::post().to(start_embedding))
+            .route("/{id}/embedding/summary/stats", web::get().to(get_embedding_summary_stats))
+            .route("/{id}/embedding/summary/chunks", web::post().to(embed_chunks))
+            .route("/{id}/embedding/summary/parents", web::post().to(embed_parents))
+            // Code embedding routes
+            .route("/{id}/embedding/code/start", web::post().to(start_code_embedding))
+            .route("/{id}/embedding/code/stats", web::get().to(get_code_embedding_stats))
+            .route("/{id}/embedding/code/entity/{qualified_name:.*}", web::post().to(embed_code_entity)),
     );
 }
 

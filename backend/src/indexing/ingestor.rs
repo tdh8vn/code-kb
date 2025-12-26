@@ -668,10 +668,16 @@ impl GraphIngestor for FalkorDBIngestor {
             "CONTAINS_FOLDER" => RelationshipType::ContainsFolder,
             "CONTAINS_FILE" => RelationshipType::ContainsFile,
             "CONTAINS_MODULE" => RelationshipType::ContainsModule,
+            "BELONGS_TO_MODULE" => RelationshipType::BelongsToModule,
             "OVERRIDES" => RelationshipType::Overrides,
             "USES_TYPE" => RelationshipType::UsesType,
             "RETURNS_TYPE" => RelationshipType::ReturnsType,
             "DEPENDS_ON" => RelationshipType::DependsOn,
+            // File-to-File relationships (File Enrichment Feature)
+            "FILE_DIRECT_MATCH" => RelationshipType::FileDirectMatch,
+            "FILE_PARTIAL_MATCH" => RelationshipType::FilePartialMatch,
+            "FILE_REFERENCES" => RelationshipType::FileReferences,
+            "FILE_UTILITY" => RelationshipType::FileUtility,
             _ => {
                 error!("Unknown relationship type: {}", rel_type);
                 return;

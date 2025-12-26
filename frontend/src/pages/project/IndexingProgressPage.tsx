@@ -13,6 +13,12 @@ import { Skeleton } from '@/components/ui'
 import { ArrowLeft, AlertCircle, Settings, Sparkles, Search, Layers } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+// Generate unique log ID to avoid duplicate keys
+const generateLogId = (() => {
+  let counter = 0
+  return () => `${Date.now()}-${++counter}`
+})()
+
 export function IndexingProgressPage() {
   const { id } = useParams<{ id: string }>()
   const { data: projectData, isLoading: projectLoading } = useProject(id!)
@@ -37,7 +43,7 @@ export function IndexingProgressPage() {
   useEffect(() => {
     if (indexingJob) {
       const newLog: LogEntry = {
-        id: Date.now().toString(),
+        id: generateLogId(),
         timestamp: new Date().toISOString(),
         level: indexingJob.status === 'failed' ? 'error' : 'info',
         message: `Status changed to: ${indexingJob.status}${indexingJob.current_stage ? ` (${indexingJob.current_stage})` : ''}`,
@@ -57,7 +63,7 @@ export function IndexingProgressPage() {
       })
       setLogs([
         {
-          id: Date.now().toString(),
+          id: generateLogId(),
           timestamp: new Date().toISOString(),
           level: 'info',
           message: `Starting indexing job... (Enrichment: ${enableEnrichment ? 'ON' : 'OFF'}, Embedding: ${enableEmbedding ? 'ON' : 'OFF'})`,

@@ -487,7 +487,9 @@ pub async fn get_edges(
     // No type filter - query each type separately
     let edge_types = [
         "CALLS", "DEFINES", "DEFINES_METHOD", "INHERITS", "IMPLEMENTS",
-        "IMPORTS", "CONTAINS_FILE", "CONTAINS_MODULE",
+        "IMPORTS", "CONTAINS_FILE", "CONTAINS_MODULE", "BELONGS_TO_MODULE",
+        // File-to-File relationships (File Enrichment Feature)
+        "FILE_DIRECT_MATCH", "FILE_PARTIAL_MATCH", "FILE_REFERENCES", "FILE_UTILITY",
     ];
 
     let mut all_edges = Vec::new();
@@ -782,9 +784,11 @@ pub async fn get_full_graph(
     let edge_types = [
         "CALLS", "DEFINES", "DEFINES_METHOD", "INHERITS", "IMPLEMENTS",
         "IMPORTS", "EXPORTS", "CONTAINS_PACKAGE", "CONTAINS_FOLDER",
-        "CONTAINS_FILE", "CONTAINS_MODULE", "DEPENDS_ON_EXTERNAL",
+        "CONTAINS_FILE", "CONTAINS_MODULE", "BELONGS_TO_MODULE", "DEPENDS_ON_EXTERNAL",
         "OVERRIDES", "USES_TYPE", "DEPENDS_ON", "BELONGS_TO_FEATURE",
         "HAS_FEATURE", "REFERENCES", "DEFINED_IN",
+        // File-to-File relationships (File Enrichment Feature)
+        "FILE_DIRECT_MATCH", "FILE_PARTIAL_MATCH", "FILE_REFERENCES", "FILE_UTILITY",
     ];
 
     for edge_type in &edge_types {
@@ -887,7 +891,10 @@ pub async fn get_stats(
     // Get edge counts by type
     let edge_types = [
         "CALLS", "DEFINES", "DEFINES_METHOD", "INHERITS", "IMPLEMENTS",
-        "IMPORTS", "CONTAINS_PACKAGE", "CONTAINS_FOLDER", "CONTAINS_FILE", "CONTAINS_MODULE",
+        "IMPORTS", "CONTAINS_PACKAGE", "CONTAINS_FOLDER", "CONTAINS_FILE",
+        "CONTAINS_MODULE", "BELONGS_TO_MODULE",
+        // File-to-File relationships (File Enrichment Feature)
+        "FILE_DIRECT_MATCH", "FILE_PARTIAL_MATCH", "FILE_REFERENCES", "FILE_UTILITY",
     ];
 
     let mut edges_by_type = Vec::new();

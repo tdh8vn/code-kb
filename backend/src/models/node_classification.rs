@@ -311,9 +311,10 @@ impl fmt::Display for ModuleClassification {
 /// Detection conditions for pre-LLM classification
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DetectionConditions {
-    /// Annotations the entity must have (e.g., ["@Entity", "@Controller"])
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub annotations: Option<Vec<String>>,
+    /// Markers the entity must have (e.g., ["@Entity", "@Controller"] in Java, ["@dataclass"] in Python)
+    /// Also accepts "annotations" as an alias for backward compatibility with existing detection rules
+    #[serde(skip_serializing_if = "Option::is_none", alias = "annotations")]
+    pub markers: Option<Vec<String>>,
 
     /// Name patterns to match (regex, e.g., [".*Service$", ".*Controller$"])
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -369,8 +370,9 @@ fn default_confidence() -> f32 {
 /// Result of Step 1 classification
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClassificationResult {
-    /// The classification value (e.g., "Entity", "Controller", "APIHandler")
-    pub node_classification: String,
+    /// The classification values (e.g., ["Entity", "Auditable"] for a class that is both)
+    /// Supports multiple classifications for entities that fit multiple categories
+    pub node_classifications: Vec<String>,
 
     /// Confidence score (0.0-1.0)
     pub confidence: f32,
@@ -385,6 +387,18 @@ pub struct ClassificationResult {
     /// Brief explanation (for LLM detection)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+impl ClassificationResult {
+    /// Get the first/primary classification (for backward compatibility)
+    pub fn primary_classification(&self) -> &str {
+        self.node_classifications.first().map(|s| s.as_str()).unwrap_or("Unknown")
+    }
+
+    /// Check if this result contains a specific classification
+    pub fn has_classification(&self, classification: &str) -> bool {
+        self.node_classifications.iter().any(|c| c.eq_ignore_ascii_case(classification))
+    }
 }
 
 /// How the classification was determined
@@ -433,9 +447,9 @@ pub struct NodeMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_code: Option<String>,
 
-    /// Annotations/decorators
+    /// Markers (e.g., Java annotations, Python decorators, Rust attributes)
     #[serde(default)]
-    pub annotations: Vec<String>,
+    pub markers: Vec<String>,
 
     /// Parent class (for classes)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -513,7 +527,7 @@ mod tests {
         let json = r#"{
             "classification": "Entity",
             "conditions": {
-                "annotations": ["@Entity", "@Table"],
+                "markers": ["@Entity", "@Table"],
                 "extends_classes": ["BaseEntity"]
             },
             "confidence": 0.95
@@ -523,7 +537,7 @@ mod tests {
         assert_eq!(rule.classification, "Entity");
         assert_eq!(rule.confidence, 0.95);
         assert_eq!(
-            rule.conditions.annotations,
+            rule.conditions.markers,
             Some(vec!["@Entity".to_string(), "@Table".to_string()])
         );
     }
@@ -531,7 +545,7 @@ mod tests {
     #[test]
     fn test_classification_result_serialize() {
         let result = ClassificationResult {
-            node_classification: "Controller".to_string(),
+            node_classifications: vec!["Controller".to_string()],
             confidence: 0.95,
             detection_method: DetectionMethod::Rule,
             matched_rule: Some("annotation-controller".to_string()),
@@ -539,7 +553,7 @@ mod tests {
         };
 
         let json = serde_json::to_string(&result).unwrap();
-        assert!(json.contains("\"node_classification\":\"Controller\""));
+        assert!(json.contains("\"node_classifications\":[\"Controller\"]"));
         assert!(json.contains("\"detection_method\":\"rule\""));
     }
 

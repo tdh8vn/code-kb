@@ -26,6 +26,7 @@ fn create_valid_template() -> EnrichmentTemplateResponse {
         id: "test_001".to_string(),
         project_id: "project_001".to_string(),
         entity_type: "Class".to_string(),
+        entity_types: Some(vec!["Class".to_string()]),
         template_name: "Test Template".to_string(),
         template_version: "1.0.0".to_string(),
         system_prompt: Some("You are a code analyzer.".to_string()),
@@ -66,6 +67,7 @@ Source Code:
                 example: Some(json!("Service")),
             },
         ],
+        system_required_fields: None,
         custom_fields: None,
         validation_rules: None,
         output_fields: None,
@@ -76,6 +78,7 @@ Source Code:
         match_condition: None,
         description: None,
         node_classifications: None,
+        override_existing: false,
         created_at: "2024-01-01T00:00:00Z".to_string(),
         updated_at: "2024-01-01T00:00:00Z".to_string(),
     }
@@ -784,4 +787,314 @@ fn test_normalized_output_with_defaults() {
     let normalized = result.normalized_output.unwrap();
     assert!(normalized.get("patterns").is_some());
     assert_eq!(normalized.get("patterns").unwrap(), &json!([]));
+}
+
+// ============================================================================
+// System Required Fields Validation Tests
+// ============================================================================
+
+/// Create a template with system required fields for testing
+fn create_template_with_system_fields() -> EnrichmentTemplateResponse {
+    let mut template = create_valid_template();
+    template.required_fields = vec![
+        FieldDefinition {
+            field_name: "summary".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Summary of the entity".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+        FieldDefinition {
+            field_name: "keywords".to_string(),
+            field_type: FieldType::Array {
+                Array: "String".to_string(),
+            },
+            description: "Keywords for search".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+        FieldDefinition {
+            field_name: "business_domain".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Business domain classification".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+        FieldDefinition {
+            field_name: "custom_field".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "A custom field that can be removed".to_string(),
+            is_required: false,
+            default_value: None,
+            example: None,
+        },
+    ];
+    template
+}
+
+#[test]
+fn test_validate_system_required_fields_all_present() {
+    let service = TemplateValidationService::new();
+    let template = create_template_with_system_fields();
+    let system_required = vec![
+        "summary".to_string(),
+        "keywords".to_string(),
+        "business_domain".to_string(),
+    ];
+
+    let result = service.validate_system_required_fields(&template, &system_required);
+
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_validate_system_required_fields_missing_one() {
+    let service = TemplateValidationService::new();
+    let mut template = create_template_with_system_fields();
+    // Remove summary field
+    template.required_fields.retain(|f| f.field_name != "summary");
+
+    let system_required = vec![
+        "summary".to_string(),
+        "keywords".to_string(),
+        "business_domain".to_string(),
+    ];
+
+    let result = service.validate_system_required_fields(&template, &system_required);
+
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "MISSING_SYSTEM_REQUIRED_FIELD");
+    assert_eq!(errors[0].field, Some("summary".to_string()));
+}
+
+#[test]
+fn test_validate_system_required_fields_missing_multiple() {
+    let service = TemplateValidationService::new();
+    let mut template = create_template_with_system_fields();
+    // Remove summary and keywords fields
+    template.required_fields.retain(|f| {
+        f.field_name != "summary" && f.field_name != "keywords"
+    });
+
+    let system_required = vec![
+        "summary".to_string(),
+        "keywords".to_string(),
+        "business_domain".to_string(),
+    ];
+
+    let result = service.validate_system_required_fields(&template, &system_required);
+
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert_eq!(errors.len(), 2);
+
+    let missing_fields: Vec<_> = errors.iter()
+        .filter_map(|e| e.field.clone())
+        .collect();
+    assert!(missing_fields.contains(&"summary".to_string()));
+    assert!(missing_fields.contains(&"keywords".to_string()));
+}
+
+#[test]
+fn test_validate_system_required_fields_empty_system_required() {
+    let service = TemplateValidationService::new();
+    let mut template = create_template_with_system_fields();
+    // Remove all fields - should pass because no system required fields
+    template.required_fields = vec![];
+
+    let system_required: Vec<String> = vec![];
+
+    let result = service.validate_system_required_fields(&template, &system_required);
+
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_validate_system_required_fields_custom_fields_count() {
+    let service = TemplateValidationService::new();
+    let mut template = create_template_with_system_fields();
+    // Remove summary from required_fields
+    template.required_fields.retain(|f| f.field_name != "summary");
+    // But add it to custom_fields
+    template.custom_fields = Some(vec![
+        FieldDefinition {
+            field_name: "summary".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Summary in custom fields".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+    ]);
+
+    let system_required = vec![
+        "summary".to_string(),
+        "keywords".to_string(),
+        "business_domain".to_string(),
+    ];
+
+    // Should pass because summary is in custom_fields
+    let result = service.validate_system_required_fields(&template, &system_required);
+
+    assert!(result.is_ok());
+}
+
+// ============================================================================
+// Template Update Validation Tests
+// ============================================================================
+
+#[test]
+fn test_validate_template_update_no_changes() {
+    let service = TemplateValidationService::new();
+
+    // No update fields provided - should pass
+    let result = service.validate_template_update(
+        None,
+        Some(&vec!["summary".to_string(), "keywords".to_string()]),
+    );
+
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_validate_template_update_no_system_required() {
+    let service = TemplateValidationService::new();
+    let update_fields = vec![
+        FieldDefinition {
+            field_name: "any_field".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Any field".to_string(),
+            is_required: false,
+            default_value: None,
+            example: None,
+        },
+    ];
+
+    // No system required fields - should pass
+    let result = service.validate_template_update(
+        Some(&update_fields),
+        None,
+    );
+
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_validate_template_update_all_required_present() {
+    let service = TemplateValidationService::new();
+    let system_required = vec![
+        "summary".to_string(),
+        "keywords".to_string(),
+    ];
+    let update_fields = vec![
+        FieldDefinition {
+            field_name: "summary".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Summary".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+        FieldDefinition {
+            field_name: "keywords".to_string(),
+            field_type: FieldType::Array { Array: "String".to_string() },
+            description: "Keywords".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+        FieldDefinition {
+            field_name: "optional_field".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Optional".to_string(),
+            is_required: false,
+            default_value: None,
+            example: None,
+        },
+    ];
+
+    let result = service.validate_template_update(
+        Some(&update_fields),
+        Some(&system_required),
+    );
+
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_validate_template_update_missing_required() {
+    let service = TemplateValidationService::new();
+    let system_required = vec![
+        "summary".to_string(),
+        "keywords".to_string(),
+    ];
+    let update_fields = vec![
+        FieldDefinition {
+            field_name: "summary".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Summary".to_string(),
+            is_required: true,
+            default_value: None,
+            example: None,
+        },
+        // Missing keywords - should fail
+    ];
+
+    let result = service.validate_template_update(
+        Some(&update_fields),
+        Some(&system_required),
+    );
+
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "MISSING_SYSTEM_REQUIRED_FIELD");
+    assert!(errors[0].message.contains("keywords"));
+}
+
+#[test]
+fn test_validate_template_update_empty_system_required() {
+    let service = TemplateValidationService::new();
+    let system_required: Vec<String> = vec![];
+    let update_fields = vec![
+        FieldDefinition {
+            field_name: "any_field".to_string(),
+            field_type: FieldType::Simple("String".to_string()),
+            description: "Any".to_string(),
+            is_required: false,
+            default_value: None,
+            example: None,
+        },
+    ];
+
+    // Empty system required - should pass
+    let result = service.validate_template_update(
+        Some(&update_fields),
+        Some(&system_required),
+    );
+
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_validate_template_update_error_message_contains_field_name() {
+    let service = TemplateValidationService::new();
+    let system_required = vec!["critical_field".to_string()];
+    let update_fields = vec![];
+
+    let result = service.validate_template_update(
+        Some(&update_fields),
+        Some(&system_required),
+    );
+
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("critical_field"));
+    assert!(errors[0].message.contains("Cannot remove"));
 }

@@ -34,6 +34,9 @@ use super::{
     // Two-phase enrichment models (P5-023)
     FeatureDiscoveryOutput, ClassEnrichmentInputWithFeature, ClassEnrichmentOutputNoFeature,
     MethodEnrichmentInputWithFeature, MethodEnrichmentOutputNoFeature,
+    // V2 Structured Summary Models (Phase 3)
+    FunctionEnrichmentOutputV2, ClassEnrichmentOutputV2, ModuleEnrichmentOutputV2,
+    DynamicNodeEnrichmentOutputV2, SummaryChunkService,
 };
 
 /// Enrichment service configuration
@@ -76,6 +79,8 @@ pub struct EnrichmentService {
     config: EnrichmentConfig,
     /// Per-task model configuration from .env
     task_models: Option<TaskModelsConfig>,
+    /// V2 structured summary chunk service (Phase 3)
+    summary_chunk_service: Option<SummaryChunkService>,
 }
 
 impl EnrichmentService {
@@ -91,7 +96,7 @@ impl EnrichmentService {
 
         EnrichmentService {
             db_pool,
-            falkordb_client,
+            falkordb_client: falkordb_client.clone(),
             llm_provider,
             feature_service,
             embedding_service: None,
@@ -100,6 +105,7 @@ impl EnrichmentService {
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
             task_models: None,
+            summary_chunk_service: Some(SummaryChunkService::new(falkordb_client)),
         }
     }
 
@@ -116,7 +122,7 @@ impl EnrichmentService {
 
         EnrichmentService {
             db_pool,
-            falkordb_client,
+            falkordb_client: falkordb_client.clone(),
             llm_provider,
             feature_service,
             embedding_service: None,
@@ -125,6 +131,7 @@ impl EnrichmentService {
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
             task_models: None,
+            summary_chunk_service: Some(SummaryChunkService::new(falkordb_client)),
         }
     }
 
@@ -145,7 +152,7 @@ impl EnrichmentService {
 
         EnrichmentService {
             db_pool,
-            falkordb_client,
+            falkordb_client: falkordb_client.clone(),
             llm_provider,
             feature_service,
             embedding_service: Some(embedding_service),
@@ -154,6 +161,7 @@ impl EnrichmentService {
             cache_metrics: Arc::new(CacheMetrics::new()),
             config: config.unwrap_or_default(),
             task_models: None,
+            summary_chunk_service: Some(SummaryChunkService::new(falkordb_client)),
         }
     }
 
@@ -1235,8 +1243,9 @@ Return ONLY valid JSON."#,
         let _ = self.falkordb_client.query(&graph_name, &check_query);
 
         // Create or update the relationship
+        // Note: Entity nodes don't have tenant_id (graph-per-tenant isolation), but Feature nodes do
         let query = format!(
-            r#"MATCH (e {{qualified_name: '{}', tenant_id: '{}'}}),
+            r#"MATCH (e {{qualified_name: '{}'}}),
                      (f:{} {{code: '{}', tenant_id: '{}'}})
             MERGE (e)-[r:{}]->(f)
             SET r.confidence = {},
@@ -1246,7 +1255,6 @@ Return ONLY valid JSON."#,
                 r.reasoning = {}
             RETURN r"#,
             escape_cypher_string(entity_qualified_name),
-            escape_cypher_string(project_id),
             NodeType::Feature.as_str(),
             escape_cypher_string(feature_code),
             escape_cypher_string(project_id),
@@ -1277,8 +1285,9 @@ Return ONLY valid JSON."#,
         let smells_json = serde_json::to_string(&enrichment.code_smells).unwrap_or_default();
         let security_json = serde_json::to_string(&enrichment.security_concerns).unwrap_or_default();
 
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (c:{} {{qualified_name: '{}', tenant_id: '{}'}})
+            r#"MATCH (c:{} {{qualified_name: '{}'}})
             SET c.enriched = true,
                 c.business_purpose = '{}',
                 c.summary = '{}',
@@ -1292,7 +1301,6 @@ Return ONLY valid JSON."#,
             RETURN c"#,
             NodeType::Class.as_str(),
             escape_cypher_string(qualified_name),
-            escape_cypher_string(project_id),
             escape_cypher_string(&enrichment.business_purpose),
             escape_cypher_string(&enrichment.summary),
             escape_cypher_string(&enrichment.layer),
@@ -1324,8 +1332,9 @@ Return ONLY valid JSON."#,
         let errors_json = serde_json::to_string(&enrichment.error_scenarios).unwrap_or_default();
         let tests_json = serde_json::to_string(&enrichment.test_scenarios).unwrap_or_default();
 
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (m {{qualified_name: '{}', tenant_id: '{}'}})
+            r#"MATCH (m {{qualified_name: '{}'}})
             WHERE m:Method OR m:Function
             SET m.enriched = true,
                 m.business_purpose = '{}',
@@ -1338,7 +1347,6 @@ Return ONLY valid JSON."#,
                 m.enriched_at = {}
             RETURN m"#,
             escape_cypher_string(qualified_name),
-            escape_cypher_string(project_id),
             escape_cypher_string(&enrichment.business_purpose),
             escape_cypher_string(&enrichment.summary),
             escape_cypher_string(&steps_json),
@@ -1367,8 +1375,9 @@ Return ONLY valid JSON."#,
 
         let capabilities_json = serde_json::to_string(&enrichment.business_capabilities).unwrap_or_default();
 
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (m:{} {{qualified_name: '{}', tenant_id: '{}'}})
+            r#"MATCH (m:{} {{qualified_name: '{}'}})
             SET m.enriched = true,
                 m.summary = '{}',
                 m.business_capabilities = '{}',
@@ -1379,7 +1388,6 @@ Return ONLY valid JSON."#,
             RETURN m"#,
             NodeType::Module.as_str(),
             escape_cypher_string(qualified_name),
-            escape_cypher_string(project_id),
             escape_cypher_string(&enrichment.summary),
             escape_cypher_string(&capabilities_json),
             escape_cypher_string(&enrichment.module_role),
@@ -2395,6 +2403,333 @@ Return ONLY valid JSON."#,
         } else {
             trimmed
         }
+    }
+
+    // ========================================================================
+    // V2 ENRICHMENT METHODS (Phase 3 - Structured Summary with Chunking)
+    // ========================================================================
+
+    /// Enrich a function/method with V2 template (structured summary + chunking)
+    ///
+    /// This method uses the unified function_enrichment template that applies
+    /// to both Function and Method node types. It creates SummaryChunk nodes
+    /// for semantic search.
+    pub async fn enrich_function_v2(
+        &self,
+        project_id: &str,
+        input: MethodEnrichmentInput,
+        embedding_model: Option<&str>,
+    ) -> Result<EnrichmentResult<FunctionEnrichmentOutputV2>, AppError> {
+        let start = Instant::now();
+
+        // Build the V2 prompt with structured summary format
+        let prompt = self.build_function_enrichment_v2_prompt(&input)?;
+
+        // Call LLM with per-task model from config
+        let model = self.get_method_model();
+        debug!("Function V2 enrichment using model: {}", if model.is_empty() { "(provider default)" } else { &model });
+        let llm_config = LLMConfig {
+            model,
+            temperature: Some(0.1),
+            max_tokens: Some(4096), // Larger for detailed pseudo-code
+            ..Default::default()
+        };
+
+        let response: FunctionEnrichmentOutputV2 = generate_json(
+            self.llm_provider.as_ref(),
+            &prompt,
+            None,
+            Some(llm_config),
+        ).await?;
+
+        // Store structured summary as chunks using SummaryChunkService
+        if let Some(ref chunk_service) = self.summary_chunk_service {
+            chunk_service.store_function_enrichment(
+                project_id,
+                &input.qualified_name,
+                &response,
+                embedding_model,
+            ).await?;
+        }
+
+        Ok(EnrichmentResult {
+            data: response,
+            qualified_name: input.qualified_name,
+            entity_type: "Function".to_string(),
+            tokens_used: None,
+            processing_time_ms: start.elapsed().as_millis() as u64,
+            cache_hit: false,
+        })
+    }
+
+    /// Enrich a class with V2 template (structured summary + chunking)
+    pub async fn enrich_class_v2(
+        &self,
+        project_id: &str,
+        input: ClassEnrichmentInput,
+        embedding_model: Option<&str>,
+    ) -> Result<EnrichmentResult<ClassEnrichmentOutputV2>, AppError> {
+        let start = Instant::now();
+
+        // Build the V2 prompt
+        let prompt = self.build_class_enrichment_v2_prompt(&input)?;
+
+        let model = self.get_class_model();
+        debug!("Class V2 enrichment using model: {}", if model.is_empty() { "(provider default)" } else { &model });
+        let llm_config = LLMConfig {
+            model,
+            temperature: Some(0.1),
+            max_tokens: Some(4096),
+            ..Default::default()
+        };
+
+        let response: ClassEnrichmentOutputV2 = generate_json(
+            self.llm_provider.as_ref(),
+            &prompt,
+            None,
+            Some(llm_config),
+        ).await?;
+
+        // Store structured summary as chunks
+        if let Some(ref chunk_service) = self.summary_chunk_service {
+            chunk_service.store_class_enrichment(
+                project_id,
+                &input.qualified_name,
+                &response,
+                embedding_model,
+            ).await?;
+        }
+
+        Ok(EnrichmentResult {
+            data: response,
+            qualified_name: input.qualified_name,
+            entity_type: "Class".to_string(),
+            tokens_used: None,
+            processing_time_ms: start.elapsed().as_millis() as u64,
+            cache_hit: false,
+        })
+    }
+
+    /// Enrich a module with V2 template (structured summary + chunking)
+    pub async fn enrich_module_v2(
+        &self,
+        project_id: &str,
+        input: ModuleEnrichmentInput,
+        embedding_model: Option<&str>,
+    ) -> Result<EnrichmentResult<ModuleEnrichmentOutputV2>, AppError> {
+        let start = Instant::now();
+
+        // Build the V2 prompt
+        let prompt = self.build_module_enrichment_v2_prompt(&input)?;
+
+        let model = self.get_module_model();
+        debug!("Module V2 enrichment using model: {}", if model.is_empty() { "(provider default)" } else { &model });
+        let llm_config = LLMConfig {
+            model,
+            temperature: Some(0.1),
+            max_tokens: Some(3072),
+            ..Default::default()
+        };
+
+        let response: ModuleEnrichmentOutputV2 = generate_json(
+            self.llm_provider.as_ref(),
+            &prompt,
+            None,
+            Some(llm_config),
+        ).await?;
+
+        // Store structured summary as chunks
+        if let Some(ref chunk_service) = self.summary_chunk_service {
+            chunk_service.store_module_enrichment(
+                project_id,
+                &input.qualified_name,
+                &response,
+                embedding_model,
+            ).await?;
+        }
+
+        Ok(EnrichmentResult {
+            data: response,
+            qualified_name: input.qualified_name,
+            entity_type: "Module".to_string(),
+            tokens_used: None,
+            processing_time_ms: start.elapsed().as_millis() as u64,
+            cache_hit: false,
+        })
+    }
+
+    // ========================================================================
+    // V2 PROMPT BUILDERS
+    // ========================================================================
+
+    /// Build V2 prompt for function/method enrichment with structured summary
+    fn build_function_enrichment_v2_prompt(
+        &self,
+        input: &MethodEnrichmentInput,
+    ) -> Result<String, AppError> {
+        let prompt = format!(
+            r#"Analyze this method/function and provide a comprehensive structured summary for semantic search.
+
+**Code Entity Information:**
+- Qualified Name: {}
+- Method Name: {}
+- Class: {}
+- Language: {}
+
+**Source Code:**
+```{}
+{}
+```
+
+**Output Requirements:**
+Provide a JSON response with the following structure:
+
+{{
+  "summary": {{
+    "overview": "Business purpose and what this function does. Explain the 'why' not just the 'what'. (200-400 words)",
+    "logic_steps": "Detailed pseudo-code explaining the algorithm step by step. This is critical for codebases with unclear variable names. Number each step. (500-1500 words)",
+    "io_description": "Input parameters with types and purpose. Return value description. Side effects.",
+    "error_handling": "Error cases, exceptions thrown, edge cases handled.",
+    "dependencies": "External services, databases, or other functions called. State modifications."
+  }},
+  "keywords": ["keyword1", "keyword2", ...],
+  "business_domain": "primary_domain",
+  "complexity_indicators": {{
+    "time_complexity": "O(n)",
+    "space_complexity": "O(1)",
+    "cognitive_complexity": "low|medium|high"
+  }}
+}}
+
+**Guidelines:**
+1. Write in English but include original terms (especially Japanese) in keywords
+2. Focus on business logic, not syntax
+3. Be detailed in logic_steps - this helps search when variable names are cryptic
+4. Include 15-30 keywords covering: function purpose, domain terms, actions performed
+5. complexity_indicators is optional but helpful"#,
+            input.qualified_name,
+            input.method_name,
+            input.class_name,
+            input.language,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    /// Build V2 prompt for class enrichment with structured summary
+    fn build_class_enrichment_v2_prompt(
+        &self,
+        input: &ClassEnrichmentInput,
+    ) -> Result<String, AppError> {
+        let prompt = format!(
+            r#"Analyze this class and provide a comprehensive structured summary for semantic search.
+
+**Code Entity Information:**
+- Qualified Name: {}
+- Language: {}
+
+**Source Code:**
+```{}
+{}
+```
+
+**Output Requirements:**
+Provide a JSON response with the following structure:
+
+{{
+  "summary": {{
+    "overview": "Class purpose, responsibilities, and role in the system. (200-400 words)",
+    "key_methods": "Important public methods and their purposes. Focus on the interface this class provides.",
+    "relationships": "Inheritance, composition, dependencies with other classes.",
+    "state_management": "Key fields/properties and how state is managed."
+  }},
+  "keywords": ["keyword1", "keyword2", ...],
+  "business_domain": "primary_domain",
+  "architectural_layer": "presentation|application|domain|infrastructure|utility",
+  "class_stereotype": "entity|service|repository|controller|dto|utility|factory|builder|adapter|other"
+}}
+
+**Guidelines:**
+1. Write in English but include original terms in keywords
+2. Focus on business responsibility, not implementation details
+3. Include 15-30 keywords covering: class purpose, domain terms, patterns used
+4. Be specific about architectural_layer and class_stereotype"#,
+            input.qualified_name,
+            input.language,
+            input.language,
+            input.source_code
+        );
+
+        Ok(prompt)
+    }
+
+    /// Build V2 prompt for module enrichment with structured summary
+    fn build_module_enrichment_v2_prompt(
+        &self,
+        input: &ModuleEnrichmentInput,
+    ) -> Result<String, AppError> {
+        // Build components list from available data
+        let classes_str = if input.classes.is_empty() {
+            "None".to_string()
+        } else {
+            input.classes.join(", ")
+        };
+        let functions_str = if input.functions.is_empty() {
+            "None".to_string()
+        } else {
+            input.functions.join(", ")
+        };
+        let exports_str = if input.exports.is_empty() {
+            "None".to_string()
+        } else {
+            input.exports.join(", ")
+        };
+
+        let prompt = format!(
+            r#"Analyze this module/file and provide a comprehensive structured summary for semantic search.
+
+**Code Entity Information:**
+- Qualified Name: {}
+- Module Name: {}
+- File Path: {}
+- Language: {}
+- Classes Defined: {}
+- Functions Defined: {}
+- Exports: {}
+
+**Output Requirements:**
+Provide a JSON response with the following structure:
+
+{{
+  "summary": {{
+    "overview": "Module purpose in the system and what functionality it provides. (150-300 words)",
+    "key_components": "Main classes, functions, and sub-modules defined here.",
+    "external_dependencies": "External packages and libraries imported/used.",
+    "module_role": "Role in the architecture (e.g., entry point, utility, domain logic, API layer)."
+  }},
+  "keywords": ["keyword1", "keyword2", ...],
+  "business_domain": "primary_domain",
+  "module_type": "core_module|utility_module|integration_module|configuration|test_module",
+  "cohesion_level": "high|medium|low"
+}}
+
+**Guidelines:**
+1. Focus on the module's role in the larger system
+2. Include 10-20 keywords covering: module purpose, main functionality, domain terms
+3. Be specific about module_type classification
+4. Infer purpose from the classes, functions, and exports listed"#,
+            input.qualified_name,
+            input.module_name,
+            input.file_path,
+            input.language,
+            classes_str,
+            functions_str,
+            exports_str
+        );
+
+        Ok(prompt)
     }
 }
 

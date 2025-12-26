@@ -17,6 +17,14 @@ pub fn get_stdlib_list(language: Language) -> &'static [&'static str] {
         Language::Rust => RUST_STDLIB,
         Language::Go => GO_STDLIB,
         Language::C | Language::Cpp => CPP_STDLIB,
+        Language::Ruby => RUBY_STDLIB,
+        Language::Php => PHP_STDLIB,
+        Language::CSharp => CSHARP_STDLIB,
+        Language::Kotlin => KOTLIN_STDLIB,
+        Language::Swift => SWIFT_STDLIB,
+        Language::Scala => SCALA_STDLIB,
+        Language::Bash => BASH_STDLIB,
+        Language::Html => HTML_STDLIB,
     }
 }
 
@@ -460,6 +468,45 @@ pub const KOTLIN_STDLIB: &[&str] = &[
     "kotlin.properties", "kotlin.ranges", "kotlin.reflect", "kotlin.sequences", "kotlin.system",
     "kotlin.text", "kotlin.time",
 ];
+
+// ============================================================================
+// Scala Standard Library
+// ============================================================================
+
+/// Scala standard library packages.
+///
+/// Source: https://www.scala-lang.org/api/current/
+pub const SCALA_STDLIB: &[&str] = &[
+    "scala", "scala.collection", "scala.collection.concurrent", "scala.collection.immutable",
+    "scala.collection.mutable", "scala.concurrent", "scala.concurrent.duration", "scala.io",
+    "scala.math", "scala.reflect", "scala.sys", "scala.util", "scala.util.matching",
+    "scala.util.control",
+];
+
+// ============================================================================
+// Bash/Shell Standard Library
+// ============================================================================
+
+/// Bash/Shell built-in commands and utilities.
+///
+/// Source: https://www.gnu.org/software/bash/manual/
+pub const BASH_STDLIB: &[&str] = &[
+    // Built-in commands
+    "echo", "printf", "read", "cd", "pwd", "export", "set", "unset", "source", "alias", "unalias",
+    "type", "declare", "local", "eval", "exec", "exit", "return", "break", "continue", "shift",
+    "wait", "trap", "kill", "test", "true", "false",
+    // Common utilities
+    "awk", "sed", "grep", "find", "xargs", "sort", "uniq", "cut", "paste", "tr", "wc", "head",
+    "tail", "cat", "tee", "diff", "comm", "join", "split", "basename", "dirname", "realpath",
+    "ls", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown", "touch", "ln",
+];
+
+// ============================================================================
+// HTML (Markup - no standard library, but common external resources)
+// ============================================================================
+
+/// HTML doesn't have a standard library. This list contains common CDN/external resources.
+pub const HTML_STDLIB: &[&str] = &[];
 
 #[cfg(test)]
 mod tests {

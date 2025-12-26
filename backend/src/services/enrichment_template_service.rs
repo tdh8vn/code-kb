@@ -21,6 +21,7 @@ use crate::models::{
     EnrichmentTemplateResponse, EnrichmentTemplateRow, ListTemplatesQuery,
     TemplateRenderContext, UpdateEnrichmentTemplateRequest,
 };
+use super::project_logger::{log_info, log_debug};
 
 /// Enrichment Template management service.
 ///
@@ -589,6 +590,11 @@ impl EnrichmentTemplateService {
     ) -> Result<EnrichmentTemplateResponse, AppError> {
         let entity_type_str = entity_type.to_string();
 
+        log_debug(project_id, "TEMPLATE_LOOKUP", &format!(
+            "Searching template for entity_type={}, classification='{}'",
+            entity_type_str, node_classification
+        ));
+
         // Step 1: Try to find a project template with matching node_classification
         // Using JSON_CONTAINS to check if node_classifications array contains the value
         let rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
@@ -611,9 +617,18 @@ impl EnrichmentTemplateService {
         .map_err(|e| AppError::Database(format!("Failed to fetch template: {}", e)))?;
 
         if let Some(row) = rows {
+            log_info(project_id, "TEMPLATE_LOOKUP", &format!(
+                "FOUND: Project template with classification='{}' → template_name='{}' (id={})",
+                node_classification, row.template_name, row.id
+            ));
             return EnrichmentTemplateResponse::try_from(row)
                 .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)));
         }
+
+        log_debug(project_id, "TEMPLATE_LOOKUP", &format!(
+            "No project template with classification='{}', trying project fallback...",
+            node_classification
+        ));
 
         // Step 2: Try to find a project template without classification (general fallback)
         let rows = sqlx::query_as::<_, EnrichmentTemplateRow>(
@@ -634,9 +649,17 @@ impl EnrichmentTemplateService {
         .map_err(|e| AppError::Database(format!("Failed to fetch template: {}", e)))?;
 
         if let Some(row) = rows {
+            log_info(project_id, "TEMPLATE_LOOKUP", &format!(
+                "FOUND: Project fallback template (no classification) → template_name='{}' (id={})",
+                row.template_name, row.id
+            ));
             return EnrichmentTemplateResponse::try_from(row)
                 .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)));
         }
+
+        log_debug(project_id, "TEMPLATE_LOOKUP",
+            "No project template found, trying default templates..."
+        );
 
         // Step 3: Try default template with matching node_classification
         let default_row = sqlx::query_as::<_, DefaultEnrichmentTemplateRow>(
@@ -656,13 +679,26 @@ impl EnrichmentTemplateService {
         .map_err(|e| AppError::Database(format!("Failed to fetch default template: {}", e)))?;
 
         if let Some(row) = default_row {
+            log_info(project_id, "TEMPLATE_LOOKUP", &format!(
+                "FOUND: Default template with classification='{}' → template_name='{}' (id={})",
+                node_classification, row.template_name, row.id
+            ));
             let default = DefaultEnrichmentTemplateResponse::try_from(row)
                 .map_err(|e| AppError::InternalError(format!("Failed to parse template: {}", e)))?;
             return Ok(self.convert_default_to_response(project_id, default));
         }
 
+        log_debug(project_id, "TEMPLATE_LOOKUP", &format!(
+            "No default template with classification='{}', using entity fallback for {}",
+            node_classification, entity_type_str
+        ));
+
         // Step 4: Fall back to default template for entity type
         let default = self.get_default_template_for_entity(entity_type).await?;
+        log_info(project_id, "TEMPLATE_LOOKUP", &format!(
+            "FOUND: Default fallback template for entity_type={} → template_name='{}' (id={})",
+            entity_type_str, default.template_name, default.id
+        ));
         Ok(self.convert_default_to_response(project_id, default))
     }
 
@@ -795,14 +831,9 @@ impl EnrichmentTemplateService {
             required_fields.extend(additional);
         }
 
-        // Create new template
-        let entity_type: EnrichmentEntityType = default
-            .entity_type
-            .parse()
-            .map_err(|e| AppError::InternalError(format!("Invalid entity type: {}", e)))?;
-
+        // Create new template - use entity_type directly as String
         let create_request = CreateEnrichmentTemplateRequest {
-            entity_type,
+            entity_type: default.entity_type.clone(),
             template_name: request
                 .template_name
                 .unwrap_or(format!("Custom {}", default.template_name)),
@@ -857,6 +888,14 @@ impl EnrichmentTemplateService {
     }
 
     /// Generate the expected JSON schema from field definitions.
+    ///
+    /// Includes fields from:
+    /// - `required_fields`: Standard enrichment fields
+    /// - `custom_fields`: User-defined additional fields
+    /// - `output_fields`: Fields for edge creation (automatically included as required)
+    ///
+    /// Fields from `output_fields` are automatically added to the schema since
+    /// edge creation requires the LLM to extract these values.
     pub fn generate_output_schema(
         &self,
         template: &EnrichmentTemplateResponse,
@@ -882,6 +921,27 @@ impl EnrichmentTemplateService {
                 );
                 if field.is_required {
                     required.push(serde_json::Value::String(field.field_name.clone()));
+                }
+            }
+        }
+
+        // Automatically include output_fields in the schema for edge creation
+        // These fields are required for edge creation, so they must be extracted by the LLM
+        if let Some(ref output_fields) = template.output_fields {
+            for field in output_fields {
+                // Skip if field already exists in required_fields or custom_fields
+                if properties.contains_key(&field.name) {
+                    continue;
+                }
+
+                properties.insert(
+                    field.name.clone(),
+                    self.output_field_type_to_json_schema(&field.field_type, &field.description),
+                );
+
+                // output_fields are always required for edge creation
+                if field.required {
+                    required.push(serde_json::Value::String(field.name.clone()));
                 }
             }
         }
@@ -962,11 +1022,13 @@ impl EnrichmentTemplateService {
             id: default.id,
             project_id: project_id.to_string(),
             entity_type: default.entity_type,
+            entity_types: default.entity_types,
             template_name: default.template_name,
             template_version: default.template_version,
             system_prompt: None,
             prompt_template: default.prompt_template,
             required_fields: default.required_fields,
+            system_required_fields: default.system_required_fields,
             custom_fields: None,
             validation_rules: None,
             // Pass through edge rules from default template for BELONGS_TO_FEATURE etc.
@@ -974,8 +1036,8 @@ impl EnrichmentTemplateService {
             edge_rules: default.edge_rules,
             is_active: true,
             is_system: true,
-            // P9-031: Default system templates have default priority and no conditions
-            priority: 50,
+            // Use priority from default template (lower = process first)
+            priority: default.priority,
             match_condition: None,
             description: Some(default.description),
             // P9-040: Copy node_classifications from default template
@@ -1131,6 +1193,85 @@ impl EnrichmentTemplateService {
                 })
             }
         }
+    }
+
+    /// Convert OutputFieldType (from dynamic_node_type) to JSON Schema.
+    ///
+    /// This handles the field types used in output_fields for edge creation.
+    fn output_field_type_to_json_schema(
+        &self,
+        field_type: &crate::models::dynamic_node_type::OutputFieldType,
+        description: &Option<String>,
+    ) -> serde_json::Value {
+        use crate::models::dynamic_node_type::OutputFieldType;
+
+        let mut schema = match field_type {
+            OutputFieldType::String => serde_json::json!({"type": "string"}),
+            OutputFieldType::Integer => serde_json::json!({"type": "integer"}),
+            OutputFieldType::Float => serde_json::json!({"type": "number"}),
+            OutputFieldType::Boolean => serde_json::json!({"type": "boolean"}),
+            OutputFieldType::StringArray => serde_json::json!({
+                "type": "array",
+                "items": {"type": "string"}
+            }),
+            OutputFieldType::IntegerArray => serde_json::json!({
+                "type": "array",
+                "items": {"type": "integer"}
+            }),
+            OutputFieldType::Object => serde_json::json!({"type": "object"}),
+            OutputFieldType::ObjectArray => serde_json::json!({
+                "type": "array",
+                "items": {"type": "object"}
+            }),
+            OutputFieldType::ObjectWithSchema(nested_fields) => {
+                let mut properties = serde_json::Map::new();
+                let mut required = Vec::new();
+                for nested in nested_fields {
+                    properties.insert(
+                        nested.name.clone(),
+                        self.output_field_type_to_json_schema(&nested.field_type, &nested.description),
+                    );
+                    if nested.required {
+                        required.push(serde_json::Value::String(nested.name.clone()));
+                    }
+                }
+                serde_json::json!({
+                    "type": "object",
+                    "properties": properties,
+                    "required": required
+                })
+            }
+            OutputFieldType::ObjectArrayWithSchema(nested_fields) => {
+                let mut properties = serde_json::Map::new();
+                let mut required = Vec::new();
+                for nested in nested_fields {
+                    properties.insert(
+                        nested.name.clone(),
+                        self.output_field_type_to_json_schema(&nested.field_type, &nested.description),
+                    );
+                    if nested.required {
+                        required.push(serde_json::Value::String(nested.name.clone()));
+                    }
+                }
+                serde_json::json!({
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": properties,
+                        "required": required
+                    }
+                })
+            }
+        };
+
+        // Add description if provided
+        if let Some(desc) = description {
+            if let Some(obj) = schema.as_object_mut() {
+                obj.insert("description".to_string(), serde_json::Value::String(desc.clone()));
+            }
+        }
+
+        schema
     }
 
 }

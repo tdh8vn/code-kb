@@ -31,9 +31,18 @@
       "Bash(cargo check:*)",
       "Bash(cd backend && cargo check:*)",
       "Bash(cd frontend && npm run build:*)",
-      "Bash(gh pr list:*)"
+      "Bash(gh pr list:*)",
+      "Bash(cargo run:*)",
+      "Bash(docker exec -it:*)",
+      "Bash(python:*)",
+      "Bash(netstat:*)",
+      "Bash(test:*)",
+      "Bash(find:*)"
     ],
     "deny": [],
     "ask": []
+  },
+  "enabledPlugins": {
+    "dev-browser@dev-browser-marketplace": true
   }
 }

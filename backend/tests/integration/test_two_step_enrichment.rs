@@ -58,7 +58,7 @@ impl MockClassificationService {
             DetectionRule {
                 classification: "Entity".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Entity".to_string()]),
+                    markers: Some(vec!["@Entity".to_string()]),
                     ..Default::default()
                 },
                 confidence: 0.95,
@@ -66,7 +66,7 @@ impl MockClassificationService {
             DetectionRule {
                 classification: "Controller".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Controller".to_string(), "@RestController".to_string()]),
+                    markers: Some(vec!["@Controller".to_string(), "@RestController".to_string()]),
                     ..Default::default()
                 },
                 confidence: 0.95,
@@ -74,7 +74,7 @@ impl MockClassificationService {
             DetectionRule {
                 classification: "Service".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Service".to_string()]),
+                    markers: Some(vec!["@Service".to_string()]),
                     ..Default::default()
                 },
                 confidence: 0.9,
@@ -82,7 +82,7 @@ impl MockClassificationService {
             DetectionRule {
                 classification: "Repository".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Repository".to_string()]),
+                    markers: Some(vec!["@Repository".to_string()]),
                     ..Default::default()
                 },
                 confidence: 0.9,
@@ -111,7 +111,7 @@ impl MockClassificationService {
             DetectionRule {
                 classification: "APIHandler".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec![
+                    markers: Some(vec![
                         "@GetMapping".to_string(),
                         "@PostMapping".to_string(),
                         "@PutMapping".to_string(),
@@ -157,7 +157,7 @@ impl MockClassificationService {
             for rule in rules {
                 if self.matches_rule(&rule.conditions, input) {
                     let result = ClassificationResult {
-                        node_classification: rule.classification.clone(),
+                        node_classifications: vec![rule.classification.clone()],
                         confidence: rule.confidence,
                         detection_method: DetectionMethod::Rule,
                         matched_rule: Some(format!("{} rule", rule.classification)),
@@ -178,7 +178,7 @@ impl MockClassificationService {
 
         // No rule matched - return Unknown (would go to LLM in real system)
         let result = ClassificationResult {
-            node_classification: "Unknown".to_string(),
+            node_classifications: vec!["Unknown".to_string()],
             confidence: 0.5,
             detection_method: DetectionMethod::Default,
             matched_rule: None,
@@ -197,10 +197,10 @@ impl MockClassificationService {
     /// Check if conditions match the input
     fn matches_rule(&self, conditions: &DetectionConditions, input: &ClassificationInput) -> bool {
         // Check annotations
-        if let Some(ref required_annotations) = conditions.annotations {
+        if let Some(ref required_annotations) = conditions.markers {
             if !required_annotations.is_empty() {
                 let has_match = required_annotations.iter().any(|ann| {
-                    input.annotations.iter().any(|input_ann| {
+                    input.markers.iter().any(|input_ann| {
                         input_ann.contains(ann) || input_ann == ann
                     })
                 });
@@ -294,7 +294,7 @@ pub struct ClassificationInput {
     pub node_type: String,
     pub qualified_name: String,
     pub name: String,
-    pub annotations: Vec<String>,
+    pub markers: Vec<String>,
     pub extends_class: Option<String>,
     pub implements_interfaces: Vec<String>,
     pub parameter_count: Option<usize>,
@@ -457,7 +457,7 @@ impl MockTwoStepEnrichmentService {
         // Step 2: Template Selection
         let template = self.template_selector.select_template(
             &input.node_type,
-            &classification.node_classification,
+            &classification.primary_classification(),
         )?;
 
         // Step 2: Deep Enrichment (mock)
@@ -465,7 +465,7 @@ impl MockTwoStepEnrichmentService {
 
         let result = MockEnrichmentResult {
             qualified_name: input.qualified_name.clone(),
-            classification: classification.node_classification,
+            classification: classification.primary_classification().to_string(),
             template_used: template.template_name.clone(),
             enrichment_data,
         };
@@ -531,7 +531,7 @@ fn test_classification_with_entity_annotation() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.entity.UserEntity".to_string(),
         name: "UserEntity".to_string(),
-        annotations: vec!["@Entity".to_string(), "@Table".to_string()],
+        markers: vec!["@Entity".to_string(), "@Table".to_string()],
         extends_class: Some("BaseEntity".to_string()),
         implements_interfaces: vec![],
         parameter_count: None,
@@ -540,7 +540,7 @@ fn test_classification_with_entity_annotation() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "Entity");
+    assert_eq!(result.primary_classification(), "Entity");
     assert_eq!(result.detection_method, DetectionMethod::Rule);
     assert!(result.confidence >= 0.9);
 }
@@ -553,7 +553,7 @@ fn test_classification_with_controller_annotation() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.controller.UserController".to_string(),
         name: "UserController".to_string(),
-        annotations: vec!["@RestController".to_string(), "@RequestMapping".to_string()],
+        markers: vec!["@RestController".to_string(), "@RequestMapping".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -562,7 +562,7 @@ fn test_classification_with_controller_annotation() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "Controller");
+    assert_eq!(result.primary_classification(), "Controller");
     assert_eq!(result.detection_method, DetectionMethod::Rule);
 }
 
@@ -574,7 +574,7 @@ fn test_classification_with_exception_inheritance() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.exception.UserNotFoundException".to_string(),
         name: "UserNotFoundException".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: Some("RuntimeException".to_string()),
         implements_interfaces: vec![],
         parameter_count: None,
@@ -583,7 +583,7 @@ fn test_classification_with_exception_inheritance() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "Exception");
+    assert_eq!(result.primary_classification(), "Exception");
 }
 
 #[test]
@@ -594,7 +594,7 @@ fn test_classification_getter_method() {
         node_type: "Method".to_string(),
         qualified_name: "com.example.entity.User.getName".to_string(),
         name: "getName".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: Some(0),
@@ -603,7 +603,7 @@ fn test_classification_getter_method() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "Getter");
+    assert_eq!(result.primary_classification(), "Getter");
 }
 
 #[test]
@@ -614,7 +614,7 @@ fn test_classification_api_handler_method() {
         node_type: "Method".to_string(),
         qualified_name: "com.example.controller.UserController.getUsers".to_string(),
         name: "getUsers".to_string(),
-        annotations: vec!["@GetMapping".to_string()],
+        markers: vec!["@GetMapping".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: Some(1),
@@ -623,7 +623,7 @@ fn test_classification_api_handler_method() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "APIHandler");
+    assert_eq!(result.primary_classification(), "APIHandler");
 }
 
 #[test]
@@ -634,7 +634,7 @@ fn test_classification_unknown_fallback() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.SomeUnknownClass".to_string(),
         name: "SomeUnknownClass".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -643,7 +643,7 @@ fn test_classification_unknown_fallback() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "Unknown");
+    assert_eq!(result.primary_classification(), "Unknown");
     assert_eq!(result.detection_method, DetectionMethod::Default);
 }
 
@@ -730,7 +730,7 @@ fn test_two_step_enrichment_entity() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.entity.UserEntity".to_string(),
         name: "UserEntity".to_string(),
-        annotations: vec!["@Entity".to_string()],
+        markers: vec!["@Entity".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -756,7 +756,7 @@ fn test_two_step_enrichment_controller() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.controller.UserController".to_string(),
         name: "UserController".to_string(),
-        annotations: vec!["@RestController".to_string()],
+        markers: vec!["@RestController".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -782,7 +782,7 @@ fn test_two_step_enrichment_api_handler() {
         node_type: "Method".to_string(),
         qualified_name: "com.example.controller.UserController.getUsers".to_string(),
         name: "getUsers".to_string(),
-        annotations: vec!["@GetMapping".to_string()],
+        markers: vec!["@GetMapping".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: Some(1),
@@ -808,7 +808,7 @@ fn test_two_step_enrichment_unknown_uses_generic() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.SomeClass".to_string(),
         name: "SomeClass".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -836,7 +836,7 @@ fn test_batch_classification() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.entity.User".to_string(),
             name: "User".to_string(),
-            annotations: vec!["@Entity".to_string()],
+            markers: vec!["@Entity".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -846,7 +846,7 @@ fn test_batch_classification() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.controller.UserController".to_string(),
             name: "UserController".to_string(),
-            annotations: vec!["@RestController".to_string()],
+            markers: vec!["@RestController".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -856,7 +856,7 @@ fn test_batch_classification() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.service.UserService".to_string(),
             name: "UserService".to_string(),
-            annotations: vec!["@Service".to_string()],
+            markers: vec!["@Service".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -868,9 +868,9 @@ fn test_batch_classification() {
     let results: Vec<_> = inputs.iter().map(|input| service.classify(input)).collect();
 
     assert_eq!(results.len(), 3);
-    assert_eq!(results[0].node_classification, "Entity");
-    assert_eq!(results[1].node_classification, "Controller");
-    assert_eq!(results[2].node_classification, "Service");
+    assert_eq!(results[0].primary_classification(), "Entity");
+    assert_eq!(results[1].primary_classification(), "Controller");
+    assert_eq!(results[2].primary_classification(), "Service");
 
     // Verify history
     assert_eq!(service.classification_count(), 3);
@@ -887,7 +887,7 @@ fn test_batch_enrichment() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.entity.User".to_string(),
             name: "User".to_string(),
-            annotations: vec!["@Entity".to_string()],
+            markers: vec!["@Entity".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -897,7 +897,7 @@ fn test_batch_enrichment() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.controller.UserController".to_string(),
             name: "UserController".to_string(),
-            annotations: vec!["@RestController".to_string()],
+            markers: vec!["@RestController".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -907,7 +907,7 @@ fn test_batch_enrichment() {
             node_type: "Method".to_string(),
             qualified_name: "com.example.controller.UserController.getUsers".to_string(),
             name: "getUsers".to_string(),
-            annotations: vec!["@GetMapping".to_string()],
+            markers: vec!["@GetMapping".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: Some(0),
@@ -965,7 +965,7 @@ fn test_classification_distribution() {
             node_type: node_type.to_string(),
             qualified_name: format!("com.example.{}", name),
             name: name.to_string(),
-            annotations,
+            markers: annotations,
             extends_class: extends,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -973,7 +973,7 @@ fn test_classification_distribution() {
         };
 
         let result = service.classify(&input);
-        *distribution.entry(result.node_classification).or_insert(0) += 1;
+        *distribution.entry(result.primary_classification().to_string()).or_insert(0) += 1;
     }
 
     // Verify distribution
@@ -1007,7 +1007,7 @@ fn test_higher_confidence_rule_wins() {
             DetectionRule {
                 classification: "Repository".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Repository".to_string()]),
+                    markers: Some(vec!["@Repository".to_string()]),
                     ..Default::default()
                 },
                 confidence: 0.95,
@@ -1018,7 +1018,7 @@ fn test_higher_confidence_rule_wins() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.UserRepositoryService".to_string(),
         name: "UserRepositoryService".to_string(),
-        annotations: vec!["@Repository".to_string()],
+        markers: vec!["@Repository".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -1028,7 +1028,7 @@ fn test_higher_confidence_rule_wins() {
     let result = service.classify(&input);
 
     // Should match Repository (higher confidence) even though name ends with Service
-    assert_eq!(result.node_classification, "Repository");
+    assert_eq!(result.primary_classification(), "Repository");
     assert!(result.confidence >= 0.9);
 }
 
@@ -1054,7 +1054,7 @@ fn test_implements_interface_exact_match() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.repository.UserRepository".to_string(),
         name: "UserRepository".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec!["JpaRepository".to_string()],
         parameter_count: None,
@@ -1063,7 +1063,7 @@ fn test_implements_interface_exact_match() {
 
     let result = service.classify(&input);
 
-    assert_eq!(result.node_classification, "Repository");
+    assert_eq!(result.primary_classification(), "Repository");
     assert!(result.confidence >= 0.9);
 }
 
@@ -1086,7 +1086,7 @@ fn test_implements_interface_partial_match() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.repository.UserRepository".to_string(),
         name: "UserRepository".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec!["org.springframework.data.jpa.repository.JpaRepository".to_string()],
         parameter_count: None,
@@ -1096,7 +1096,7 @@ fn test_implements_interface_partial_match() {
     let result = service.classify(&input);
 
     // Should match because "org.springframework...JpaRepository" contains "JpaRepository"
-    assert_eq!(result.node_classification, "Repository");
+    assert_eq!(result.primary_classification(), "Repository");
 }
 
 #[test]
@@ -1117,7 +1117,7 @@ fn test_implements_interface_multiple_interfaces() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.repository.UserRepository".to_string(),
         name: "UserRepository".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec![
             "Serializable".to_string(),
@@ -1131,7 +1131,7 @@ fn test_implements_interface_multiple_interfaces() {
     let result = service.classify(&input);
 
     // Should match because one of the interfaces is CrudRepository
-    assert_eq!(result.node_classification, "Repository");
+    assert_eq!(result.primary_classification(), "Repository");
 }
 
 #[test]
@@ -1152,7 +1152,7 @@ fn test_implements_interface_no_match() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.service.UserService".to_string(),
         name: "UserService".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec!["Serializable".to_string()], // Not JpaRepository
         parameter_count: None,
@@ -1162,7 +1162,7 @@ fn test_implements_interface_no_match() {
     let result = service.classify(&input);
 
     // Should NOT match - returns Unknown
-    assert_eq!(result.node_classification, "Unknown");
+    assert_eq!(result.primary_classification(), "Unknown");
 }
 
 #[test]
@@ -1183,7 +1183,7 @@ fn test_implements_interface_empty_input() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.service.UserService".to_string(),
         name: "UserService".to_string(),
-        annotations: vec![],
+        markers: vec![],
         extends_class: None,
         implements_interfaces: vec![], // No interfaces
         parameter_count: None,
@@ -1193,7 +1193,7 @@ fn test_implements_interface_empty_input() {
     let result = service.classify(&input);
 
     // Should NOT match - returns Unknown
-    assert_eq!(result.node_classification, "Unknown");
+    assert_eq!(result.primary_classification(), "Unknown");
 }
 
 #[test]
@@ -1204,7 +1204,7 @@ fn test_implements_interface_combined_with_annotation() {
             DetectionRule {
                 classification: "SpringDataRepository".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Repository".to_string()]),
+                    markers: Some(vec!["@Repository".to_string()]),
                     implements_interfaces: Some(vec!["JpaRepository".to_string()]),
                     ..Default::default()
                 },
@@ -1213,7 +1213,7 @@ fn test_implements_interface_combined_with_annotation() {
             DetectionRule {
                 classification: "Repository".to_string(),
                 conditions: DetectionConditions {
-                    annotations: Some(vec!["@Repository".to_string()]),
+                    markers: Some(vec!["@Repository".to_string()]),
                     ..Default::default()
                 },
                 confidence: 0.9,
@@ -1225,7 +1225,7 @@ fn test_implements_interface_combined_with_annotation() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.repository.UserRepository".to_string(),
         name: "UserRepository".to_string(),
-        annotations: vec!["@Repository".to_string()],
+        markers: vec!["@Repository".to_string()],
         extends_class: None,
         implements_interfaces: vec!["JpaRepository".to_string()],
         parameter_count: None,
@@ -1233,7 +1233,7 @@ fn test_implements_interface_combined_with_annotation() {
     };
 
     let result = service.classify(&input_both);
-    assert_eq!(result.node_classification, "SpringDataRepository");
+    assert_eq!(result.primary_classification(), "SpringDataRepository");
     assert!(result.confidence >= 0.98);
 
     // Input with only annotation (no interface)
@@ -1241,7 +1241,7 @@ fn test_implements_interface_combined_with_annotation() {
         node_type: "Class".to_string(),
         qualified_name: "com.example.repository.SimpleRepository".to_string(),
         name: "SimpleRepository".to_string(),
-        annotations: vec!["@Repository".to_string()],
+        markers: vec!["@Repository".to_string()],
         extends_class: None,
         implements_interfaces: vec![],
         parameter_count: None,
@@ -1250,7 +1250,7 @@ fn test_implements_interface_combined_with_annotation() {
 
     let result2 = service.classify(&input_annotation_only);
     // Should match the lower confidence "Repository" rule since SpringDataRepository requires interface
-    assert_eq!(result2.node_classification, "Repository");
+    assert_eq!(result2.primary_classification(), "Repository");
     assert!(result2.confidence >= 0.9 && result2.confidence < 0.98);
 }
 
@@ -1271,7 +1271,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.domain.User".to_string(),
             name: "User".to_string(),
-            annotations: vec!["@Entity".to_string(), "@Table".to_string()],
+            markers: vec!["@Entity".to_string(), "@Table".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1281,7 +1281,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.domain.Order".to_string(),
             name: "Order".to_string(),
-            annotations: vec!["@Entity".to_string()],
+            markers: vec!["@Entity".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1292,7 +1292,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.repository.UserRepository".to_string(),
             name: "UserRepository".to_string(),
-            annotations: vec!["@Repository".to_string()],
+            markers: vec!["@Repository".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1303,7 +1303,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.service.UserService".to_string(),
             name: "UserService".to_string(),
-            annotations: vec!["@Service".to_string()],
+            markers: vec!["@Service".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1314,7 +1314,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.controller.UserController".to_string(),
             name: "UserController".to_string(),
-            annotations: vec!["@RestController".to_string()],
+            markers: vec!["@RestController".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1325,7 +1325,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.dto.UserDTO".to_string(),
             name: "UserDTO".to_string(),
-            annotations: vec![],
+            markers: vec![],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1336,7 +1336,7 @@ fn test_full_spring_mvc_project_simulation() {
             node_type: "Class".to_string(),
             qualified_name: "com.example.exception.UserNotFoundException".to_string(),
             name: "UserNotFoundException".to_string(),
-            annotations: vec![],
+            markers: vec![],
             extends_class: Some("RuntimeException".to_string()),
             implements_interfaces: vec![],
             parameter_count: None,
@@ -1388,7 +1388,7 @@ fn test_method_classification_in_controller() {
             node_type: "Method".to_string(),
             qualified_name: "com.example.UserController.getUsers".to_string(),
             name: "getUsers".to_string(),
-            annotations: vec!["@GetMapping".to_string()],
+            markers: vec!["@GetMapping".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: Some(0),
@@ -1398,7 +1398,7 @@ fn test_method_classification_in_controller() {
             node_type: "Method".to_string(),
             qualified_name: "com.example.UserController.createUser".to_string(),
             name: "createUser".to_string(),
-            annotations: vec!["@PostMapping".to_string()],
+            markers: vec!["@PostMapping".to_string()],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: Some(1),
@@ -1409,7 +1409,7 @@ fn test_method_classification_in_controller() {
             node_type: "Method".to_string(),
             qualified_name: "com.example.User.getName".to_string(),
             name: "getName".to_string(),
-            annotations: vec![],
+            markers: vec![],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: Some(0),
@@ -1420,7 +1420,7 @@ fn test_method_classification_in_controller() {
             node_type: "Method".to_string(),
             qualified_name: "com.example.User.setName".to_string(),
             name: "setName".to_string(),
-            annotations: vec![],
+            markers: vec![],
             extends_class: None,
             implements_interfaces: vec![],
             parameter_count: Some(1),

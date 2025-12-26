@@ -70,9 +70,9 @@ pub struct NodeDetails {
     /// Implemented interfaces
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub implements: Vec<String>,
-    /// Java annotations (@Controller, @GetMapping, etc.)
+    /// Markers (Java annotations, Python decorators, Rust attributes, etc.)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub annotations: Vec<String>,
+    pub markers: Vec<String>,
 
     // Enriched fields (if available)
     /// AI-generated description
@@ -135,9 +135,9 @@ pub struct MethodSummary {
     /// Method parameters
     #[serde(default)]
     pub parameters: Vec<NodeParameterInfo>,
-    /// Java annotations
+    /// Markers (Java annotations, Python decorators, Rust attributes, etc.)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub annotations: Vec<String>,
+    pub markers: Vec<String>,
 }
 
 /// Parameter information for node discovery
@@ -440,7 +440,7 @@ mod tests {
             visibility: "public".to_string(),
             is_static: false,
             parameters: vec![],
-            annotations: vec!["@GetMapping".to_string()],
+            markers: vec!["@GetMapping".to_string()],
         };
         let json = serde_json::to_string(&method).unwrap();
         assert!(json.contains("listUsers"));

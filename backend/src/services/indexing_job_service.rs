@@ -134,8 +134,12 @@ pub struct IndexingJobConfig {
     pub enable_dynamic_nodes: bool,
     /// Maximum cost limit for enrichment (USD)
     pub max_enrichment_cost: Option<f64>,
-    /// Batch size for enrichment
+    /// Batch size for enrichment (default: 20)
     pub enrichment_batch_size: usize,
+    /// Concurrency level for parallel LLM calls within a batch (default: 15)
+    pub enrichment_concurrency: usize,
+    /// Skip trivial accessors (getters/setters) - auto-enrich without LLM (default: true)
+    pub skip_trivial_accessors: bool,
     /// Embedding model to use
     pub embedding_model: Option<String>,
     /// Incremental indexing - only process files not yet indexed or that had errors
@@ -160,7 +164,9 @@ impl Default for IndexingJobConfig {
             enable_embedding: false,
             enable_dynamic_nodes: true, // Enable by default (P9-033)
             max_enrichment_cost: Some(100.0), // $100 default limit
-            enrichment_batch_size: 5,
+            enrichment_batch_size: 20, // Increased from 5 for better throughput
+            enrichment_concurrency: 15, // Parallel LLM calls within batch
+            skip_trivial_accessors: true, // Auto-enrich getters/setters without LLM
             embedding_model: None, // Use default model
             incremental: false, // Full re-index by default
             enrichment_only: false, // Full indexing by default
@@ -799,6 +805,8 @@ mod tests {
         assert!(!config.enable_enrichment);
         assert!(!config.enable_embedding);
         assert_eq!(config.max_enrichment_cost, Some(100.0));
-        assert_eq!(config.enrichment_batch_size, 5);
+        assert_eq!(config.enrichment_batch_size, 20); // Increased for better throughput
+        assert_eq!(config.enrichment_concurrency, 15); // Default concurrency
+        assert!(config.skip_trivial_accessors); // Skip getters/setters by default
     }
 }

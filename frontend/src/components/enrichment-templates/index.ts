@@ -3,3 +3,7 @@ export { FieldDefinitionBuilder } from './FieldDefinitionBuilder'
 export { TemplatePreviewPanel } from './TemplatePreviewPanel'
 export { TemplateEditor } from './TemplateEditor'
 export type { TemplateFormData } from './TemplateEditor'
+
+// P-FILTER: Template Filter Bar
+export { TemplateFilterBar, defaultFilters } from './TemplateFilterBar'
+export type { TemplateFilters } from './TemplateFilterBar'

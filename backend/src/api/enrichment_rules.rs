@@ -265,15 +265,15 @@ pub async fn preview_matches(
         None => String::new(),  // Match all node types
     };
 
+    // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
     let query = format!(
-        r#"MATCH (n{} {{tenant_id: '{}'}})
+        r#"MATCH (n{})
         WHERE n.file_path IS NOT NULL OR n.qualified_name IS NOT NULL
         RETURN n.qualified_name as qualified_name,
                labels(n)[0] as node_type,
                COALESCE(n.file_path, '') as file_path
         LIMIT 1000"#,
-        node_type_filter,
-        project_id.replace('\'', "\\'")
+        node_type_filter
     );
 
     let result = falkordb_client
@@ -381,13 +381,11 @@ pub async fn suggest_rules(
     let graph_name = get_graph_name(&project_id);
 
     // Query file paths and node types from graph
-    let query = format!(
-        r#"MATCH (n {{tenant_id: '{}'}})
+    // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+    let query = r#"MATCH (n)
         WHERE n.file_path IS NOT NULL
         RETURN DISTINCT n.file_path as file_path, labels(n)[0] as node_type
-        LIMIT 5000"#,
-        project_id.replace('\'', "\\'")
-    );
+        LIMIT 5000"#;
 
     let result = falkordb_client
         .query_with_stats(&graph_name, &query)
@@ -453,7 +451,10 @@ pub async fn suggest_rules(
                 rule_type: RuleType::Path,
                 path_pattern: Some(pattern.to_string()),
                 node_type: None,
-                node_classification: None, // P9-040
+                node_classifications: None,
+                name_pattern: None,
+                extends_class: None,
+                implements_interface: None,
                 action_type: ActionType::Skip,
                 reasoning: format!("Found {} files matching test pattern", matches.len()),
                 estimated_matches: matches.len(),
@@ -479,7 +480,10 @@ pub async fn suggest_rules(
                 rule_type: RuleType::Path,
                 path_pattern: Some(pattern.to_string()),
                 node_type: None,
-                node_classification: None, // P9-040
+                node_classifications: None,
+                name_pattern: None,
+                extends_class: None,
+                implements_interface: None,
                 action_type: ActionType::Skip,
                 reasoning: format!("Found {} third-party/generated files", matches.len()),
                 estimated_matches: matches.len(),
@@ -503,7 +507,10 @@ pub async fn suggest_rules(
             rule_type: RuleType::Combined,
             path_pattern: Some(service_pattern.to_string()),
             node_type: Some("Class".to_string()),
-            node_classification: Some("Service".to_string()), // P9-040
+            node_classifications: Some(vec!["Service".to_string()]),
+            name_pattern: None,
+            extends_class: None,
+            implements_interface: None,
             action_type: ActionType::UseTemplate,
             reasoning: format!("Found {} service files - consider detailed enrichment", service_matches.len()),
             estimated_matches: service_matches.len(),
@@ -527,7 +534,10 @@ pub async fn suggest_rules(
                 rule_type: RuleType::Combined,
                 path_pattern: Some(pattern.to_string()),
                 node_type: Some("Class".to_string()),
-                node_classification: Some("Controller".to_string()), // P9-040
+                node_classifications: Some(vec!["Controller".to_string()]),
+                name_pattern: None,
+                extends_class: None,
+                implements_interface: None,
                 action_type: ActionType::UseTemplate,
                 reasoning: format!("Found {} API/controller files", matches.len()),
                 estimated_matches: matches.len(),

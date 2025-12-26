@@ -32,10 +32,17 @@ pub fn extract_parameters(
         Language::JavaScript | Language::TypeScript => {
             extract_js_parameters(params_node, source, &mut parameters)
         }
-        Language::Java => extract_java_parameters(params_node, source, &mut parameters),
+        Language::Java | Language::Kotlin => extract_java_parameters(params_node, source, &mut parameters),
         Language::Cpp | Language::C => extract_cpp_parameters(params_node, source, &mut parameters),
         Language::Rust => extract_rust_parameters(params_node, source, &mut parameters),
         Language::Go => extract_go_parameters(params_node, source, &mut parameters),
+        // Fallback to language-similar parameter extraction
+        Language::Ruby => extract_python_parameters(params_node, source, &mut parameters), // Ruby similar to Python
+        Language::Php => extract_java_parameters(params_node, source, &mut parameters),    // PHP similar to Java
+        Language::CSharp => extract_java_parameters(params_node, source, &mut parameters), // C# similar to Java
+        Language::Swift => extract_java_parameters(params_node, source, &mut parameters),  // Swift has typed params
+        Language::Scala => extract_java_parameters(params_node, source, &mut parameters),  // Scala similar to Java
+        Language::Bash | Language::Html => {}, // Bash/HTML don't have formal parameters
     }
 
     parameters

@@ -20,24 +20,42 @@ use crate::error::AppError;
 use crate::models::classification_template::{
     ClassificationTemplateRow, ClassificationTemplateResponse, ClassificationTemplateInfo,
     CreateClassificationTemplateRequest, UpdateClassificationTemplateRequest,
-    ListClassificationTemplatesQuery, ClassificationInput,
+    ListClassificationTemplatesQuery, ClassificationInput, ClassificationMetadata,
     ClassificationTemplateContext, TestClassificationRequest, TestClassificationResponse,
 };
 use crate::models::node_classification::{
     DetectionRule, DetectionConditions, DetectionMethod, ClassificationResult,
 };
-use crate::models::project_config::ProjectConfigRow;
 use super::project_logger::{log_info, log_debug, log_error, log_step_start, log_step_end, log_data};
 
 /// LLM response for classification
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LLMClassificationResponse {
-    /// The classification value
-    classification: String,
+    /// The classification values (array of classifications)
+    /// Also accepts "classification" (single string) for backward compatibility
+    #[serde(alias = "classification")]
+    classifications: LLMClassifications,
     /// Confidence score (0.0 - 1.0)
     confidence: f32,
     /// Reason for this classification
     reason: String,
+}
+
+/// Helper enum to accept both single string and array from LLM
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum LLMClassifications {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+impl LLMClassifications {
+    fn into_vec(self) -> Vec<String> {
+        match self {
+            LLMClassifications::Single(s) => vec![s],
+            LLMClassifications::Multiple(v) => v,
+        }
+    }
 }
 
 /// Project context for classification (tech stack, domains, etc.)
@@ -65,7 +83,7 @@ pub const DEFAULT_CLASS_CLASSIFICATION_PROMPT: &str = r#"Classify the following 
 - **Qualified Name**: {{qualified_name}}
 - **File Path**: {{file_path}}
 - **Package**: {{package}}
-- **Annotations**: {{annotations}}
+- **Markers**: {{markers}}
 - **Extends**: {{extends}}
 - **Implements**: {{implements}}
 
@@ -75,8 +93,13 @@ pub const DEFAULT_CLASS_CLASSIFICATION_PROMPT: &str = r#"Classify the following 
 ```
 
 ## CLASSIFICATION TASK
-Based on the technology stack and code patterns, classify this {{node_type}} into ONE of these categories:
+Based on the technology stack and code patterns, classify this {{node_type}} into ONE OR MORE of these categories:
 {{classification_values}}
+
+A class may belong to multiple categories. For example:
+- A JPA entity that implements Auditable → ["Entity", "Auditable"]
+- A controller that handles exceptions → ["Controller", "ExceptionHandler"]
+- A simple service → ["Service"]
 
 Consider:
 1. Framework-specific patterns (Spring Boot: @Entity, @Service, @Controller; Django: models.Model; Rails: ActiveRecord::Base)
@@ -86,7 +109,7 @@ Consider:
 5. Annotations and decorators
 6. The project's business domain context
 
-Respond with JSON: {"classification": "<value>", "confidence": <0.0-1.0>, "reason": "<explanation>"}
+Respond with JSON: {"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<explanation>"}
 "#;
 
 /// Default classification prompt template for Methods
@@ -99,7 +122,7 @@ pub const DEFAULT_METHOD_CLASSIFICATION_PROMPT: &str = r#"Classify the following
 ## CODE ELEMENT TO CLASSIFY
 - **Name**: {{name}}
 - **Qualified Name**: {{qualified_name}}
-- **Annotations**: {{annotations}}
+- **Markers**: {{markers}}
 
 ### Source Code:
 ```
@@ -107,17 +130,22 @@ pub const DEFAULT_METHOD_CLASSIFICATION_PROMPT: &str = r#"Classify the following
 ```
 
 ## CLASSIFICATION TASK
-Based on the technology stack and code patterns, classify this {{node_type}} into ONE of these categories:
+Based on the technology stack and code patterns, classify this {{node_type}} into ONE OR MORE of these categories:
 {{classification_values}}
 
+A method may belong to multiple categories. For example:
+- A REST endpoint that validates input → ["APIEndpoint", "Validator"]
+- A getter method → ["Accessor"]
+- A business logic method → ["BusinessLogic"]
+
 Consider:
-1. HTTP method annotations (@GetMapping, @PostMapping, @app.route)
+1. HTTP method markers (@GetMapping, @PostMapping, @app.route)
 2. Method naming patterns (get*, set*, find*, create*, update*, delete*, handle*, on*)
 3. Return type and parameters
 4. Business logic vs utility operations
 5. Event handlers and callbacks
 
-Respond with JSON: {"classification": "<value>", "confidence": <0.0-1.0>, "reason": "<explanation>"}
+Respond with JSON: {"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<explanation>"}
 "#;
 
 /// Classification service for managing classification templates and performing node classification.
@@ -144,13 +172,12 @@ impl ClassificationService {
         }
     }
 
-    /// Get project config (tech stack, domains, etc.) for enriching classification context.
+    /// Get project context from Agent Config (agent_md_content).
+    /// For now, returns default context. Can be enhanced to parse agent_md_content for structured data.
     async fn get_project_context(&self, project_id: &str) -> Result<ProjectContext, AppError> {
-        let row = sqlx::query_as::<_, ProjectConfigRow>(
-            r#"SELECT project_id, system_overview, tech_stack, domains,
-                      feature_mapping, critical_components, created_at, updated_at
-               FROM project_configs
-               WHERE project_id = ?"#
+        // Query agent_md_content from project_agent_configs
+        let row: Option<(Option<String>,)> = sqlx::query_as(
+            "SELECT agent_md_content FROM project_agent_configs WHERE project_id = ?"
         )
         .bind(project_id)
         .fetch_optional(&self.db_pool)
@@ -158,26 +185,12 @@ impl ClassificationService {
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
 
         match row {
-            Some(r) => {
-                let tech_stack: Vec<String> = r.tech_stack
-                    .as_ref()
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-
-                let business_domains: Vec<String> = r.domains
-                    .as_ref()
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-
-                let system_overview: Option<String> = r.system_overview
-                    .as_ref()
-                    .and_then(|v| {
-                        if v.is_string() {
-                            v.as_str().map(|s| s.to_string())
-                        } else {
-                            serde_json::to_string(v).ok()
-                        }
-                    });
+            Some((Some(content),)) => {
+                // Parse agent_md_content for tech stack and domains
+                // Simple heuristic: look for "Tech Stack:" and "Business Domains:" sections
+                let tech_stack = Self::extract_list_from_markdown(&content, "Tech Stack");
+                let business_domains = Self::extract_list_from_markdown(&content, "Business Domains");
+                let system_overview = Self::extract_section_from_markdown(&content, "Overview");
 
                 Ok(ProjectContext {
                     tech_stack,
@@ -185,8 +198,48 @@ impl ClassificationService {
                     system_overview,
                 })
             }
-            None => Ok(ProjectContext::default()),
+            _ => Ok(ProjectContext::default()),
         }
+    }
+
+    /// Extract a list from markdown section (e.g., "## Tech Stack\n- Java\n- Spring")
+    fn extract_list_from_markdown(content: &str, section_name: &str) -> Vec<String> {
+        let section_regex = format!(r"(?i)#{{1,3}}\s*{}\s*\n((?:[-*]\s*.+\n?)+)", section_name);
+        if let Ok(re) = Regex::new(&section_regex) {
+            if let Some(caps) = re.captures(content) {
+                if let Some(list_content) = caps.get(1) {
+                    return list_content
+                        .as_str()
+                        .lines()
+                        .filter_map(|line| {
+                            let trimmed = line.trim().trim_start_matches('-').trim_start_matches('*').trim();
+                            if !trimmed.is_empty() {
+                                Some(trimmed.to_string())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// Extract a section text from markdown
+    fn extract_section_from_markdown(content: &str, section_name: &str) -> Option<String> {
+        let section_regex = format!(r"(?i)#{{1,3}}\s*{}\s*\n([\s\S]*?)(?:#{{1,3}}\s|\z)", section_name);
+        if let Ok(re) = Regex::new(&section_regex) {
+            if let Some(caps) = re.captures(content) {
+                if let Some(section_content) = caps.get(1) {
+                    let text = section_content.as_str().trim();
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
+                }
+            }
+        }
+        None
     }
 
     // =========================================================================
@@ -522,14 +575,22 @@ impl ClassificationService {
         let start = Instant::now();
 
         // Get active classification template for this node type
+        log_step_start(project_id, "CLASSIFY", &format!(
+            "Classification for {} (type={})", input.qualified_name, input.node_type
+        ));
+
         let template = self.get_active_template(project_id, &input.node_type).await?;
 
         let template = match template {
             Some(t) => t,
             None => {
                 // No template found - return Unknown classification
+                log_info(project_id, "CLASSIFY", &format!(
+                    "No classification template found for node_type={}",
+                    input.node_type
+                ));
                 return Ok(ClassificationResult {
-                    node_classification: "Unknown".to_string(),
+                    node_classifications: vec!["Unknown".to_string()],
                     confidence: 0.0,
                     detection_method: DetectionMethod::Rule,
                     matched_rule: None,
@@ -538,15 +599,19 @@ impl ClassificationService {
             }
         };
 
-        // Step 1: Try detection rules first (heuristics)
-        if let Some(ref detection_rules) = template.detection_rules {
-            if let Some(result) = self.apply_detection_rules(detection_rules, input) {
-                // Debug: Classified via rule
-                return Ok(result);
-            }
-        }
+        log_info(project_id, "CLASSIFY", &format!(
+            "Using classification template: '{}' (id={}) with values: {:?}",
+            template.template_name, template.id, template.classification_values
+        ));
 
-        // Step 2: Fall back to LLM classification
+        // NOTE: Detection rules disabled - always use LLM for language-agnostic classification
+        // Detection rules were too overfit to specific languages (e.g., Java annotations)
+        // The detection_rules field is kept in the template for potential future use
+        //
+        // Previously: Step 1 tried detection rules first, Step 2 fell back to LLM
+        // Now: Always use LLM classification for consistent cross-language behavior
+
+        // Use LLM classification
         if let Some(ref llm_provider) = self.llm_provider {
             // Get project context for better classification
             let project_context = self.get_project_context(project_id).await?;
@@ -571,26 +636,38 @@ impl ClassificationService {
             log_step_start(project_id, "CLASSIFY_LLM", &format!(
                 "Classification for {} ({})", input.qualified_name, input.node_type
             ));
+
+            // Add "Unknown" to valid classifications if not already present
+            // This allows LLM to return "Unknown" when it cannot determine the classification
+            let mut valid_classifications = template.classification_values.clone();
+            if !valid_classifications.iter().any(|c| c.eq_ignore_ascii_case("unknown")) {
+                valid_classifications.push("Unknown".to_string());
+            }
+
             log_debug(project_id, "CLASSIFY_REQUEST", &format!(
-                "Valid classifications: {:?}", template.classification_values
+                "Valid classifications: {:?}", valid_classifications
             ));
             log_data(project_id, "CLASSIFY_PROMPT", "prompt", &prompt);
 
             // Call LLM
-            match self.classify_with_llm(llm_provider.as_ref(), &prompt, &template.classification_values).await {
+            match self.classify_with_llm(llm_provider.as_ref(), &prompt, &valid_classifications).await {
                 Ok(result) => {
                     let elapsed = start.elapsed();
                     // Log LLM classification response
                     log_info(project_id, "CLASSIFY_RESPONSE", &format!(
-                        "Classification: {}, Confidence: {:.2}, Reason: {:?}",
-                        result.node_classification, result.confidence, result.reason
+                        "Classifications: {:?}, Confidence: {:.2}, Reason: {:?}",
+                        result.node_classifications, result.confidence, result.reason
                     ));
                     log_step_end(project_id, "CLASSIFY_LLM", &format!(
                         "Classification for {}", input.qualified_name
                     ), true);
+                    log_step_end(project_id, "CLASSIFY", &format!(
+                        "Classification for {} → {:?}",
+                        input.qualified_name, result.node_classifications
+                    ), true);
 
-                    info!("LLM classified {} as {} (conf: {:.2}) in {:?}",
-                        input.qualified_name, result.node_classification, result.confidence, elapsed);
+                    info!("LLM classified {} as {:?} (conf: {:.2}) in {:?}",
+                        input.qualified_name, result.node_classifications, result.confidence, elapsed);
                     return Ok(result);
                 }
                 Err(e) => {
@@ -611,7 +688,7 @@ impl ClassificationService {
 
         // No detection rule matched and no LLM available - return Unknown
         let result = ClassificationResult {
-            node_classification: "Unknown".to_string(),
+            node_classifications: vec!["Unknown".to_string()],
             confidence: 0.0,
             detection_method: DetectionMethod::Default,
             matched_rule: None,
@@ -623,6 +700,9 @@ impl ClassificationService {
     }
 
     /// Render the classification prompt with project context.
+    ///
+    /// This function also auto-injects the array format instruction if the user's
+    /// prompt doesn't explicitly request classifications in array format.
     fn render_classification_prompt(
         &self,
         template: &str,
@@ -638,7 +718,7 @@ impl ClassificationService {
         result = result.replace("{{name}}", &context.name);
         result = result.replace("{{file_path}}", &context.file_path);
         result = result.replace("{{source_code}}", &context.source_code);
-        result = result.replace("{{annotations}}", &context.annotations);
+        result = result.replace("{{markers}}", &context.markers);
         result = result.replace("{{extends}}", &context.extends);
         result = result.replace("{{implements}}", &context.implements);
         result = result.replace("{{package}}", &context.package);
@@ -662,10 +742,56 @@ impl ClassificationService {
         let overview_str = project_context.system_overview.clone().unwrap_or_else(|| "Not specified".to_string());
         result = result.replace("{{system_overview}}", &overview_str);
 
+        // Auto-inject array format instruction if not present in user's prompt
+        // This ensures LLM always returns classifications as an array
+        result = self.inject_classifications_format_if_needed(result, classification_values);
+
         Ok(result)
     }
 
+    /// Inject array format instruction into prompt if user hasn't specified it.
+    ///
+    /// Checks if the prompt already contains instructions for returning classifications
+    /// as an array. If not, appends the required format instruction.
+    fn inject_classifications_format_if_needed(&self, prompt: String, classification_values: &[String]) -> String {
+        let prompt_lower = prompt.to_lowercase();
+
+        // Check if prompt already has array format instructions
+        let has_array_format =
+            prompt_lower.contains("\"classifications\"") ||
+            prompt_lower.contains("classifications:") ||
+            prompt_lower.contains("classifications\":") ||
+            prompt_lower.contains("[\"") ||  // JSON array syntax
+            prompt_lower.contains("as an array") ||
+            prompt_lower.contains("as array") ||
+            prompt_lower.contains("multiple classifications") ||
+            prompt_lower.contains("one or more");
+
+        if has_array_format {
+            // User's prompt already requests array format
+            return prompt;
+        }
+
+        // Inject array format instruction
+        let valid_values = classification_values.join("\", \"");
+        let injection = format!(r#"
+
+## RESPONSE FORMAT (REQUIRED)
+You MUST respond with a valid JSON object in exactly this format:
+{{"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<brief explanation>"}}
+
+Rules:
+- "classifications" MUST be an array containing one or more of: ["{valid_values}"]
+- A code element may belong to multiple categories (e.g., ["Entity", "Auditable"])
+- If uncertain, use ["Unknown"]
+- Do NOT wrap response in markdown code blocks
+"#);
+
+        format!("{}{}", prompt, injection)
+    }
+
     /// Classify a node using LLM.
+    /// Returns one or more classifications for the node.
     async fn classify_with_llm(
         &self,
         llm_provider: &dyn LLMProvider,
@@ -678,17 +804,18 @@ impl ClassificationService {
 
 IMPORTANT RULES:
 1. You MUST respond with ONLY a valid JSON object, no markdown code blocks
-2. The "classification" field MUST be one of these exact values: {}
-3. The "confidence" must be a number between 0.0 and 1.0
-4. The "reason" should explain why this classification was chosen
+2. The "classifications" field MUST be an array containing one or more of these exact values: {}
+3. A code element may belong to multiple categories (e.g., ["Entity", "Auditable"])
+4. The "confidence" must be a number between 0.0 and 1.0
+5. The "reason" should explain why these classifications were chosen
 
 JSON Format:
-{{"classification": "<one of the valid values>", "confidence": <0.0-1.0>, "reason": "<explanation>"}}
+{{"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<explanation>"}}
 
 VALID CLASSIFICATION VALUES:
 {}
 
-If you cannot determine the classification with confidence, use the most generic category available.
+If you cannot determine the classification with confidence, use ["Unknown"].
 "#,
             valid_classifications.join(", "),
             valid_classifications.iter().map(|c| format!("- {}", c)).collect::<Vec<_>>().join("\n")
@@ -732,24 +859,34 @@ If you cannot determine the classification with confidence, use the most generic
             ))
         })?;
 
-        // Validate classification is in the allowed list
-        let classification = if valid_classifications.contains(&llm_response.classification) {
-            llm_response.classification
-        } else {
-            // Try case-insensitive match
-            valid_classifications
-                .iter()
-                .find(|c| c.eq_ignore_ascii_case(&llm_response.classification))
-                .cloned()
-                .unwrap_or_else(|| {
-                    warn!("LLM returned invalid classification '{}', defaulting to Unknown",
-                        llm_response.classification);
-                    "Unknown".to_string()
-                })
-        };
+        // Convert to vec and validate each classification
+        let raw_classifications = llm_response.classifications.into_vec();
+        let mut validated_classifications = Vec::new();
+
+        for classification in raw_classifications {
+            if valid_classifications.contains(&classification) {
+                validated_classifications.push(classification);
+            } else {
+                // Try case-insensitive match
+                if let Some(matched) = valid_classifications
+                    .iter()
+                    .find(|c| c.eq_ignore_ascii_case(&classification))
+                {
+                    validated_classifications.push(matched.clone());
+                } else {
+                    warn!("LLM returned invalid classification '{}', skipping", classification);
+                }
+            }
+        }
+
+        // If no valid classifications found, default to Unknown
+        if validated_classifications.is_empty() {
+            warn!("No valid classifications found in LLM response, defaulting to Unknown");
+            validated_classifications.push("Unknown".to_string());
+        }
 
         Ok(ClassificationResult {
-            node_classification: classification,
+            node_classifications: validated_classifications,
             confidence: llm_response.confidence.clamp(0.0, 1.0),
             detection_method: DetectionMethod::Llm,
             matched_rule: None,
@@ -771,7 +908,8 @@ If you cannot determine the classification with confidence, use the most generic
         for rule in rules {
             if self.matches_detection_rule(&rule.conditions, input) {
                 let result = ClassificationResult {
-                    node_classification: rule.classification.clone(),
+                    // Detection rules return a single classification
+                    node_classifications: vec![rule.classification.clone()],
                     confidence: rule.confidence,
                     detection_method: DetectionMethod::Rule,
                     matched_rule: Some(format!("{} (conf: {:.2})", rule.classification, rule.confidence)),
@@ -792,14 +930,14 @@ If you cannot determine the classification with confidence, use the most generic
     fn matches_detection_rule(&self, conditions: &DetectionConditions, input: &ClassificationInput) -> bool {
         // All specified conditions must match (AND logic)
 
-        // Check annotations
-        if let Some(ref required_annotations) = conditions.annotations {
-            if required_annotations.is_empty() {
-                // Empty list means no annotation requirement
+        // Check markers
+        if let Some(ref required_markers) = conditions.markers {
+            if required_markers.is_empty() {
+                // Empty list means no marker requirement
             } else {
-                let has_match = required_annotations.iter().any(|ann| {
-                    input.metadata.annotations.iter().any(|input_ann| {
-                        input_ann.contains(ann) || input_ann == ann
+                let has_match = required_markers.iter().any(|marker| {
+                    input.metadata.markers.iter().any(|input_marker| {
+                        input_marker.contains(marker) || input_marker == marker
                     })
                 });
                 if !has_match {
@@ -912,13 +1050,13 @@ If you cannot determine the classification with confidence, use the most generic
     fn describe_rule_match(&self, conditions: &DetectionConditions, input: &ClassificationInput) -> String {
         let mut reasons = Vec::new();
 
-        if let Some(ref annotations) = conditions.annotations {
-            if !annotations.is_empty() {
-                let matched: Vec<_> = annotations.iter()
-                    .filter(|ann| input.metadata.annotations.iter().any(|a| a.contains(*ann)))
+        if let Some(ref markers) = conditions.markers {
+            if !markers.is_empty() {
+                let matched: Vec<_> = markers.iter()
+                    .filter(|marker| input.metadata.markers.iter().any(|m| m.contains(*marker)))
                     .collect();
                 if !matched.is_empty() {
-                    reasons.push(format!("annotations: {:?}", matched));
+                    reasons.push(format!("markers: {:?}", matched));
                 }
             }
         }
@@ -1032,7 +1170,7 @@ mod tests {
             file_path: "src/main/java/com/example/UserEntity.java".to_string(),
             source_code: "@Entity\n@Table(name=\"users\")\npublic class UserEntity {}".to_string(),
             metadata: ClassificationMetadata {
-                annotations: vec!["@Entity".to_string(), "@Table".to_string()],
+                markers: vec!["@Entity".to_string(), "@Table".to_string()],
                 modifiers: vec!["public".to_string()],
                 extends: None,
                 implements: vec!["Serializable".to_string()],
@@ -1047,12 +1185,12 @@ mod tests {
     /// Standalone function for testing detection rule matching without requiring service instance.
     /// This duplicates the logic from ClassificationService::matches_detection_rule for testing purposes.
     fn matches_detection_rule_test(conditions: &DetectionConditions, input: &ClassificationInput) -> bool {
-        // Check annotations
-        if let Some(ref required_annotations) = conditions.annotations {
-            if !required_annotations.is_empty() {
-                let has_match = required_annotations.iter().any(|ann| {
-                    input.metadata.annotations.iter().any(|input_ann| {
-                        input_ann.contains(ann) || input_ann == ann
+        // Check markers
+        if let Some(ref required_markers) = conditions.markers {
+            if !required_markers.is_empty() {
+                let has_match = required_markers.iter().any(|marker| {
+                    input.metadata.markers.iter().any(|input_marker| {
+                        input_marker.contains(marker) || input_marker == marker
                     })
                 });
                 if !has_match {
@@ -1157,9 +1295,9 @@ mod tests {
     }
 
     #[test]
-    fn test_annotation_matching() {
+    fn test_marker_matching() {
         let conditions = DetectionConditions {
-            annotations: Some(vec!["@Entity".to_string()]),
+            markers: Some(vec!["@Entity".to_string()]),
             name_patterns: None,
             extends_classes: None,
             implements_interfaces: None,
@@ -1176,7 +1314,7 @@ mod tests {
     #[test]
     fn test_name_pattern_matching() {
         let conditions = DetectionConditions {
-            annotations: None,
+            markers: None,
             name_patterns: Some(vec!["Entity".to_string()]),
             extends_classes: None,
             implements_interfaces: None,
@@ -1193,7 +1331,7 @@ mod tests {
     #[test]
     fn test_implements_matching() {
         let conditions = DetectionConditions {
-            annotations: None,
+            markers: None,
             name_patterns: None,
             extends_classes: None,
             implements_interfaces: Some(vec!["Serializable".to_string()]),
@@ -1211,7 +1349,7 @@ mod tests {
     fn test_combined_conditions() {
         // All conditions must match
         let conditions = DetectionConditions {
-            annotations: Some(vec!["@Entity".to_string()]),
+            markers: Some(vec!["@Entity".to_string()]),
             name_patterns: Some(vec!["Entity".to_string()]),
             extends_classes: None,
             implements_interfaces: Some(vec!["Serializable".to_string()]),
@@ -1226,9 +1364,9 @@ mod tests {
     }
 
     #[test]
-    fn test_no_match_wrong_annotation() {
+    fn test_no_match_wrong_marker() {
         let conditions = DetectionConditions {
-            annotations: Some(vec!["@Controller".to_string()]), // UserEntity doesn't have this
+            markers: Some(vec!["@Controller".to_string()]), // UserEntity doesn't have this
             name_patterns: None,
             extends_classes: None,
             implements_interfaces: None,
@@ -1240,5 +1378,119 @@ mod tests {
 
         let input = create_test_input();
         assert!(!matches_detection_rule_test(&conditions, &input));
+    }
+
+    // ========================================================================
+    // TESTS FOR AUTO-INJECT CLASSIFICATIONS FORMAT
+    // ========================================================================
+
+    /// Standalone test helper that mirrors inject_classifications_format_if_needed
+    fn inject_classifications_format_test(prompt: &str, classification_values: &[String]) -> String {
+        let prompt_lower = prompt.to_lowercase();
+
+        let has_array_format =
+            prompt_lower.contains("\"classifications\"") ||
+            prompt_lower.contains("classifications:") ||
+            prompt_lower.contains("classifications\":") ||
+            prompt_lower.contains("[\"") ||
+            prompt_lower.contains("as an array") ||
+            prompt_lower.contains("as array") ||
+            prompt_lower.contains("multiple classifications") ||
+            prompt_lower.contains("one or more");
+
+        if has_array_format {
+            return prompt.to_string();
+        }
+
+        let valid_values = classification_values.join("\", \"");
+        let injection = format!(r#"
+
+## RESPONSE FORMAT (REQUIRED)
+You MUST respond with a valid JSON object in exactly this format:
+{{"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<brief explanation>"}}
+
+Rules:
+- "classifications" MUST be an array containing one or more of: ["{valid_values}"]
+- A code element may belong to multiple categories (e.g., ["Entity", "Auditable"])
+- If uncertain, use ["Unknown"]
+- Do NOT wrap response in markdown code blocks
+"#);
+
+        format!("{}{}", prompt, injection)
+    }
+
+    #[test]
+    fn test_inject_format_when_prompt_has_no_array_instruction() {
+        let prompt = "Classify this class into one of: Entity, Service, Controller";
+        let values = vec!["Entity".to_string(), "Service".to_string(), "Controller".to_string()];
+
+        let result = inject_classifications_format_test(prompt, &values);
+
+        // Should inject format instruction
+        assert!(result.contains("## RESPONSE FORMAT (REQUIRED)"));
+        assert!(result.contains("\"classifications\""));
+        assert!(result.contains("Entity\", \"Service\", \"Controller"));
+    }
+
+    #[test]
+    fn test_no_inject_when_prompt_has_classifications_key() {
+        let prompt = r#"Classify this class.
+Return JSON: {"classifications": ["value"], "confidence": 0.9}"#;
+        let values = vec!["Entity".to_string()];
+
+        let result = inject_classifications_format_test(prompt, &values);
+
+        // Should NOT inject (prompt already has "classifications")
+        assert!(!result.contains("## RESPONSE FORMAT (REQUIRED)"));
+        assert_eq!(result, prompt);
+    }
+
+    #[test]
+    fn test_no_inject_when_prompt_has_array_syntax() {
+        let prompt = r#"Return response as: ["Entity", "Service"]"#;
+        let values = vec!["Entity".to_string()];
+
+        let result = inject_classifications_format_test(prompt, &values);
+
+        // Should NOT inject (prompt has JSON array syntax)
+        assert_eq!(result, prompt);
+    }
+
+    #[test]
+    fn test_no_inject_when_prompt_mentions_multiple_classifications() {
+        let prompt = "This entity may have multiple classifications, return all that apply.";
+        let values = vec!["Entity".to_string()];
+
+        let result = inject_classifications_format_test(prompt, &values);
+
+        // Should NOT inject (prompt mentions "multiple classifications")
+        assert_eq!(result, prompt);
+    }
+
+    #[test]
+    fn test_no_inject_when_prompt_says_one_or_more() {
+        let prompt = "Select one or more classifications from the list.";
+        let values = vec!["Entity".to_string()];
+
+        let result = inject_classifications_format_test(prompt, &values);
+
+        // Should NOT inject (prompt says "one or more")
+        assert_eq!(result, prompt);
+    }
+
+    #[test]
+    fn test_inject_includes_all_classification_values() {
+        let prompt = "Classify this class.";
+        let values = vec![
+            "Entity".to_string(),
+            "Service".to_string(),
+            "Controller".to_string(),
+            "Repository".to_string(),
+        ];
+
+        let result = inject_classifications_format_test(prompt, &values);
+
+        // Should include all values in the injection
+        assert!(result.contains("Entity\", \"Service\", \"Controller\", \"Repository"));
     }
 }

@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { Settings, FolderTree, Layers, AlertTriangle, Info } from 'lucide-react'
+import { Settings, FolderTree, Layers, AlertTriangle, Info, ListOrdered } from 'lucide-react'
 import { EnrichmentNodeTypeView } from './EnrichmentNodeTypeView'
 import { EnrichmentFileTreeView } from './EnrichmentFileTreeView'
+import { EnrichmentRulesView } from './EnrichmentRulesView'
 import type { EnrichmentPlan } from '@/types/enrichment'
 import { Button } from '@/components/ui'
 
 interface EnrichmentPlanViewerProps {
   plan: EnrichmentPlan
+  projectId?: string
   onStartEnrichment?: () => void
   onConfigureTemplate?: (entityType: string) => void
   onManageRules?: () => void
@@ -16,13 +18,14 @@ interface EnrichmentPlanViewerProps {
 
 export function EnrichmentPlanViewer({
   plan,
+  projectId,
   onStartEnrichment,
   onConfigureTemplate,
   onManageRules,
   onManageTemplates,
   isStartingEnrichment
 }: EnrichmentPlanViewerProps) {
-  const [activeTab, setActiveTab] = useState<'node-type' | 'file-tree'>('node-type')
+  const [activeTab, setActiveTab] = useState<'node-type' | 'file-tree' | 'rules'>('node-type')
 
   const tabs = [
     {
@@ -36,6 +39,12 @@ export function EnrichmentPlanViewer({
       label: 'By File Tree',
       icon: FolderTree,
       description: 'View enrichment by project file structure'
+    },
+    {
+      id: 'rules' as const,
+      label: 'By Rules',
+      icon: ListOrdered,
+      description: 'View enrichment rules execution order and affected entities'
     }
   ]
 
@@ -126,6 +135,20 @@ export function EnrichmentPlanViewer({
               plan={plan}
               showSkippedEntities={false}
             />
+          )}
+
+          {activeTab === 'rules' && projectId && (
+            <EnrichmentRulesView
+              plan={plan}
+              projectId={projectId}
+              onManageRules={onManageRules}
+            />
+          )}
+
+          {activeTab === 'rules' && !projectId && (
+            <div className="text-center py-8 text-gray-500">
+              Project ID is required to view rules.
+            </div>
           )}
         </div>
       </div>

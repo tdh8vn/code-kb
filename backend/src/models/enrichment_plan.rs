@@ -168,9 +168,9 @@ pub struct EntityInfo {
     /// Line number in file
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line_number: Option<u32>,
-    /// P9-031: Entity annotations (for template matching)
+    /// P9-031: Entity markers (for template matching)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub annotations: Option<Vec<String>>,
+    pub markers: Option<Vec<String>>,
     /// P9-031: Parent class (for template matching)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extends_class: Option<String>,
@@ -413,7 +413,7 @@ mod tests {
             ]),
             estimated_cost: Some(0.05),
             line_number: Some(15),
-            annotations: Some(vec!["@RestController".to_string(), "@RequestMapping".to_string()]),
+            markers: Some(vec!["@RestController".to_string(), "@RequestMapping".to_string()]),
             extends_class: Some("BaseController".to_string()),
             implements_interfaces: Some(vec!["UserApi".to_string()]),
         };
@@ -422,7 +422,7 @@ mod tests {
         let deserialized: EntityInfo = serde_json::from_str(&json).unwrap();
 
         assert_eq!(deserialized.matched_templates.as_ref().unwrap().len(), 2);
-        assert_eq!(deserialized.annotations.as_ref().unwrap().len(), 2);
+        assert_eq!(deserialized.markers.as_ref().unwrap().len(), 2);
         assert_eq!(deserialized.extends_class, Some("BaseController".to_string()));
     }
 

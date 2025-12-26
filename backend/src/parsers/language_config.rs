@@ -20,6 +20,14 @@ pub enum Language {
     C,
     Go,
     Rust,
+    Ruby,
+    Php,
+    CSharp,
+    Kotlin,
+    Swift,
+    Scala,
+    Bash,
+    Html,
 }
 
 impl Language {
@@ -34,6 +42,14 @@ impl Language {
             Language::C,
             Language::Go,
             Language::Rust,
+            Language::Ruby,
+            Language::Php,
+            Language::CSharp,
+            Language::Kotlin,
+            Language::Swift,
+            Language::Scala,
+            Language::Bash,
+            Language::Html,
         ]
     }
 
@@ -48,6 +64,14 @@ impl Language {
             Language::C => "c",
             Language::Go => "go",
             Language::Rust => "rust",
+            Language::Ruby => "ruby",
+            Language::Php => "php",
+            Language::CSharp => "csharp",
+            Language::Kotlin => "kotlin",
+            Language::Swift => "swift",
+            Language::Scala => "scala",
+            Language::Bash => "bash",
+            Language::Html => "html",
         }
     }
 
@@ -62,6 +86,14 @@ impl Language {
             Language::C => "C",
             Language::Go => "Go",
             Language::Rust => "Rust",
+            Language::Ruby => "Ruby",
+            Language::Php => "PHP",
+            Language::CSharp => "C#",
+            Language::Kotlin => "Kotlin",
+            Language::Swift => "Swift",
+            Language::Scala => "Scala",
+            Language::Bash => "Bash/Shell",
+            Language::Html => "HTML",
         }
     }
 
@@ -72,10 +104,18 @@ impl Language {
             Language::JavaScript => &["js", "mjs", "cjs", "jsx"],
             Language::TypeScript => &["ts", "mts", "cts", "tsx"],
             Language::Java => &["java"],
-            Language::Cpp => &["cpp", "cxx", "cc", "hpp", "hxx", "h"],
+            Language::Cpp => &["cpp", "cxx", "cc", "hpp", "hxx"],
             Language::C => &["c", "h"],
             Language::Go => &["go"],
             Language::Rust => &["rs"],
+            Language::Ruby => &["rb", "rake", "gemspec", "ru"],
+            Language::Php => &["php", "phtml", "php3", "php4", "php5", "phps"],
+            Language::CSharp => &["cs", "csx"],
+            Language::Kotlin => &["kt", "kts"],
+            Language::Swift => &["swift"],
+            Language::Scala => &["scala", "sc", "sbt"],
+            Language::Bash => &["sh", "bash", "zsh", "ksh"],
+            Language::Html => &["html", "htm", "xhtml"],
         }
     }
 
@@ -99,12 +139,15 @@ impl Language {
     /// Get the language family (for shared node types).
     pub fn family(&self) -> LanguageFamily {
         match self {
-            Language::Python => LanguageFamily::Scripting,
+            Language::Python | Language::Ruby => LanguageFamily::Scripting,
             Language::JavaScript | Language::TypeScript => LanguageFamily::JsFamily,
-            Language::Java => LanguageFamily::Jvm,
-            Language::Cpp | Language::C => LanguageFamily::Systems,
-            Language::Go => LanguageFamily::Systems,
-            Language::Rust => LanguageFamily::Systems,
+            Language::Java | Language::Kotlin | Language::Scala => LanguageFamily::Jvm,
+            Language::Cpp | Language::C | Language::Go | Language::Rust => LanguageFamily::Systems,
+            Language::Php => LanguageFamily::Scripting,
+            Language::CSharp => LanguageFamily::DotNet,
+            Language::Swift => LanguageFamily::Apple,
+            Language::Bash => LanguageFamily::Shell,
+            Language::Html => LanguageFamily::Markup,
         }
     }
 }
@@ -128,6 +171,14 @@ impl std::str::FromStr for Language {
             "c" => Ok(Language::C),
             "go" | "golang" => Ok(Language::Go),
             "rust" | "rs" => Ok(Language::Rust),
+            "ruby" | "rb" => Ok(Language::Ruby),
+            "php" => Ok(Language::Php),
+            "csharp" | "c#" | "cs" => Ok(Language::CSharp),
+            "kotlin" | "kt" => Ok(Language::Kotlin),
+            "swift" => Ok(Language::Swift),
+            "scala" => Ok(Language::Scala),
+            "bash" | "sh" | "shell" => Ok(Language::Bash),
+            "html" | "htm" => Ok(Language::Html),
             _ => Err(format!("Unknown language: {}", s)),
         }
     }
@@ -136,7 +187,7 @@ impl std::str::FromStr for Language {
 /// Language family groupings for shared behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanguageFamily {
-    /// Python, Lua, Ruby - dynamic typing, closures
+    /// Python, Ruby, PHP - dynamic typing, closures
     Scripting,
     /// JavaScript, TypeScript - ES6 modules, CommonJS
     JsFamily,
@@ -144,6 +195,14 @@ pub enum LanguageFamily {
     Jvm,
     /// C++, C, Rust, Go - systems programming
     Systems,
+    /// C# - .NET ecosystem
+    DotNet,
+    /// Swift - Apple ecosystem
+    Apple,
+    /// Bash, shell scripts
+    Shell,
+    /// HTML, XML, etc. - markup languages
+    Markup,
 }
 
 // =============================================================================
@@ -517,6 +576,251 @@ impl LanguageConfig {
         }
     }
 
+    /// Get configuration for Ruby.
+    pub fn ruby() -> Self {
+        Self {
+            language: Language::Ruby,
+            scope_node_types: HashSet::from([
+                "class",
+                "module",
+                "program",
+            ]),
+            function_node_types: HashSet::from([
+                "method",
+                "singleton_method",
+                "lambda",
+                "block",
+            ]),
+            class_node_types: HashSet::from([
+                "class",
+                "module",
+            ]),
+            call_node_types: HashSet::from([
+                "call",
+                "method_call",
+            ]),
+            import_node_types: HashSet::from([
+                "require",
+                "require_relative",
+            ]),
+            entry_point_files: vec!["main.rb", "app.rb"],
+            doc_comment_prefix: "#",
+        }
+    }
+
+    /// Get configuration for PHP.
+    pub fn php() -> Self {
+        Self {
+            language: Language::Php,
+            scope_node_types: HashSet::from([
+                "class_declaration",
+                "interface_declaration",
+                "trait_declaration",
+                "namespace_definition",
+                "program",
+            ]),
+            function_node_types: HashSet::from([
+                "function_definition",
+                "method_declaration",
+                "anonymous_function_creation_expression",
+                "arrow_function",
+            ]),
+            class_node_types: HashSet::from([
+                "class_declaration",
+                "interface_declaration",
+                "trait_declaration",
+                "enum_declaration",
+            ]),
+            call_node_types: HashSet::from([
+                "function_call_expression",
+                "member_call_expression",
+                "object_creation_expression",
+            ]),
+            import_node_types: HashSet::from([
+                "namespace_use_declaration",
+                "require_expression",
+                "require_once_expression",
+                "include_expression",
+            ]),
+            entry_point_files: vec!["index.php", "app.php"],
+            doc_comment_prefix: "/**",
+        }
+    }
+
+    /// Get configuration for C#.
+    pub fn csharp() -> Self {
+        Self {
+            language: Language::CSharp,
+            scope_node_types: HashSet::from([
+                "class_declaration",
+                "interface_declaration",
+                "struct_declaration",
+                "namespace_declaration",
+                "compilation_unit",
+            ]),
+            function_node_types: HashSet::from([
+                "method_declaration",
+                "constructor_declaration",
+                "lambda_expression",
+                "local_function_statement",
+            ]),
+            class_node_types: HashSet::from([
+                "class_declaration",
+                "interface_declaration",
+                "struct_declaration",
+                "enum_declaration",
+                "record_declaration",
+            ]),
+            call_node_types: HashSet::from([
+                "invocation_expression",
+                "object_creation_expression",
+            ]),
+            import_node_types: HashSet::from([
+                "using_directive",
+            ]),
+            entry_point_files: vec!["Program.cs", "Main.cs"],
+            doc_comment_prefix: "///",
+        }
+    }
+
+    /// Get configuration for Kotlin.
+    pub fn kotlin() -> Self {
+        Self {
+            language: Language::Kotlin,
+            scope_node_types: HashSet::from([
+                "class_declaration",
+                "object_declaration",
+                "interface_declaration",
+                "source_file",
+            ]),
+            function_node_types: HashSet::from([
+                "function_declaration",
+                "anonymous_function",
+                "lambda_literal",
+            ]),
+            class_node_types: HashSet::from([
+                "class_declaration",
+                "object_declaration",
+                "interface_declaration",
+                "enum_class_body",
+            ]),
+            call_node_types: HashSet::from([
+                "call_expression",
+            ]),
+            import_node_types: HashSet::from([
+                "import_header",
+            ]),
+            entry_point_files: vec!["Main.kt", "Application.kt"],
+            doc_comment_prefix: "/**",
+        }
+    }
+
+    /// Get configuration for Swift.
+    pub fn swift() -> Self {
+        Self {
+            language: Language::Swift,
+            scope_node_types: HashSet::from([
+                "class_declaration",
+                "struct_declaration",
+                "protocol_declaration",
+                "extension_declaration",
+                "source_file",
+            ]),
+            function_node_types: HashSet::from([
+                "function_declaration",
+                "initializer_declaration",
+                "closure_expression",
+            ]),
+            class_node_types: HashSet::from([
+                "class_declaration",
+                "struct_declaration",
+                "protocol_declaration",
+                "enum_declaration",
+            ]),
+            call_node_types: HashSet::from([
+                "call_expression",
+            ]),
+            import_node_types: HashSet::from([
+                "import_declaration",
+            ]),
+            entry_point_files: vec!["main.swift", "App.swift"],
+            doc_comment_prefix: "///",
+        }
+    }
+
+    /// Get configuration for Scala.
+    pub fn scala() -> Self {
+        Self {
+            language: Language::Scala,
+            scope_node_types: HashSet::from([
+                "class_definition",
+                "object_definition",
+                "trait_definition",
+                "compilation_unit",
+            ]),
+            function_node_types: HashSet::from([
+                "function_definition",
+                "lambda_expression",
+            ]),
+            class_node_types: HashSet::from([
+                "class_definition",
+                "object_definition",
+                "trait_definition",
+                "enum_definition",
+            ]),
+            call_node_types: HashSet::from([
+                "call_expression",
+            ]),
+            import_node_types: HashSet::from([
+                "import_declaration",
+            ]),
+            entry_point_files: vec!["Main.scala", "App.scala"],
+            doc_comment_prefix: "/**",
+        }
+    }
+
+    /// Get configuration for Bash/Shell.
+    pub fn bash() -> Self {
+        Self {
+            language: Language::Bash,
+            scope_node_types: HashSet::from([
+                "program",
+            ]),
+            function_node_types: HashSet::from([
+                "function_definition",
+            ]),
+            class_node_types: HashSet::from([]),  // Bash has no classes
+            call_node_types: HashSet::from([
+                "command",
+                "command_substitution",
+            ]),
+            import_node_types: HashSet::from([
+                "command",  // source/. commands
+            ]),
+            entry_point_files: vec!["main.sh", "install.sh", "setup.sh"],
+            doc_comment_prefix: "#",
+        }
+    }
+
+    /// Get configuration for HTML.
+    pub fn html() -> Self {
+        Self {
+            language: Language::Html,
+            scope_node_types: HashSet::from([
+                "document",
+            ]),
+            function_node_types: HashSet::from([]),  // HTML has no functions
+            class_node_types: HashSet::from([]),     // HTML has no classes
+            call_node_types: HashSet::from([]),      // HTML has no function calls
+            import_node_types: HashSet::from([
+                "script_element",  // <script src="...">
+                "style_element",   // <style>
+            ]),
+            entry_point_files: vec!["index.html", "default.html", "home.html"],
+            doc_comment_prefix: "<!--",
+        }
+    }
+
     /// Get configuration for a language.
     pub fn for_language(lang: Language) -> Self {
         match lang {
@@ -528,6 +832,14 @@ impl LanguageConfig {
             Language::C => Self::c(),
             Language::Go => Self::go(),
             Language::Rust => Self::rust(),
+            Language::Ruby => Self::ruby(),
+            Language::Php => Self::php(),
+            Language::CSharp => Self::csharp(),
+            Language::Kotlin => Self::kotlin(),
+            Language::Swift => Self::swift(),
+            Language::Scala => Self::scala(),
+            Language::Bash => Self::bash(),
+            Language::Html => Self::html(),
         }
     }
 

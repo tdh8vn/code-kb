@@ -258,7 +258,15 @@ impl SmartCallsUpdater {
             | Language::Rust
             | Language::Go
             | Language::Cpp
-            | Language::C => function_node.child_by_field_name("body"),
+            | Language::C
+            | Language::Ruby
+            | Language::Php
+            | Language::CSharp
+            | Language::Kotlin
+            | Language::Swift
+            | Language::Scala
+            | Language::Bash
+            | Language::Html => function_node.child_by_field_name("body"),
         }
     }
 
@@ -394,10 +402,17 @@ impl SmartCallsUpdater {
                     "function_declaration" | "method_definition" | "arrow_function"
                 )
             }
-            Language::Java => kind == "method_declaration",
+            Language::Java | Language::Kotlin => kind == "method_declaration" || kind == "function_declaration",
             Language::Rust => kind == "function_item",
             Language::Go => kind == "function_declaration" || kind == "method_declaration",
             Language::Cpp | Language::C => kind == "function_definition",
+            Language::Ruby => kind == "method" || kind == "singleton_method",
+            Language::Php => kind == "method_declaration" || kind == "function_definition",
+            Language::CSharp => kind == "method_declaration",
+            Language::Swift => kind == "function_declaration",
+            Language::Scala => kind == "function_definition" || kind == "def",
+            Language::Bash => kind == "function_definition",
+            Language::Html => false, // HTML doesn't have functions
         }
     }
 
@@ -410,6 +425,9 @@ impl SmartCallsUpdater {
             Language::Rust => "name",
             Language::Go => "name",
             Language::Cpp | Language::C => "declarator",
+            // Most languages use "name" field
+            Language::Ruby | Language::Php | Language::CSharp | Language::Kotlin
+            | Language::Swift | Language::Scala | Language::Bash | Language::Html => "name",
         };
 
         node.child_by_field_name(name_field)

@@ -25,9 +25,10 @@ use crate::services::{
     EnrichmentTemplateService, CustomEnrichmentService,
     FeatureService, AgentConfigService, EnrichmentRuleService,
     DynamicNodeTypeService, EnrichmentPlanService, ClassificationService,
-    ExportService,
+    ExportService, SelectiveEnrichmentService, SummaryEmbeddingService,
+    CodeEmbeddingService,
 };
-use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider};
+use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider, VoyageClient};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -127,6 +128,12 @@ async fn main() -> std::io::Result<()> {
         export_dir,
     );
 
+    // Create SelectiveEnrichmentService (basic version without LLM initially)
+    let selective_enrichment_service = SelectiveEnrichmentService::new(
+        mysql_pool.clone(),
+        falkordb_client.clone(),
+    );
+
     // Create LLMProvider based on configured provider
     // Supports: openrouter, google (gemini), openai, anthropic, ollama
     let llm_provider: Option<Arc<dyn LLMProvider>> = if !config.llm.orchestrator_api_key.is_empty() {
@@ -173,6 +180,46 @@ async fn main() -> std::io::Result<()> {
             config.task_models.clone(),
         )
     });
+
+    // Upgrade SelectiveEnrichmentService with LLM if available
+    let selective_enrichment_service = if let Some(ref llm) = llm_provider {
+        SelectiveEnrichmentService::with_llm(
+            mysql_pool.clone(),
+            falkordb_client.clone(),
+            llm.clone(),
+            Some(config.task_models.clone()),
+        )
+    } else {
+        selective_enrichment_service
+    };
+
+    // Create VoyageClient and SummaryEmbeddingService (if VOYAGE_API_KEY is set)
+    let (summary_embedding_service, code_embedding_service) = if let Ok(voyage_api_key) = std::env::var("VOYAGE_API_KEY") {
+        if !voyage_api_key.is_empty() {
+            log::info!("🚢 Initializing Voyage AI client for summary embedding (voyage-3.5)...");
+            let voyage_text_client = Arc::new(VoyageClient::new_for_text(voyage_api_key.clone()));
+            let summary_service = Some(SummaryEmbeddingService::new(
+                voyage_text_client,
+                Arc::new(falkordb_client.clone()),
+            ));
+
+            log::info!("🚢 Initializing Voyage AI client for code embedding (voyage-code-3)...");
+            let voyage_code_client = Arc::new(VoyageClient::new_for_code(voyage_api_key));
+            let code_service = Some(CodeEmbeddingService::new(
+                voyage_code_client,
+                Arc::new(falkordb_client.clone()),
+                Arc::new(storage_service.clone()),
+            ));
+
+            (summary_service, code_service)
+        } else {
+            log::warn!("⚠️ VOYAGE_API_KEY is empty. Embedding services will be disabled.");
+            (None, None)
+        }
+    } else {
+        log::warn!("⚠️ VOYAGE_API_KEY not set. Embedding services will be disabled.");
+        (None, None)
+    };
 
     log::info!("✅ All services initialized successfully");
 
@@ -237,7 +284,10 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(dynamic_node_type_service.clone()))
             .app_data(web::Data::new(classification_service.clone()))
             .app_data(web::Data::new(export_service.clone()))
+            .app_data(web::Data::new(selective_enrichment_service.clone()))
             .app_data(web::Data::new(custom_enrichment_service_clone.clone()))
+            .app_data(web::Data::new(summary_embedding_service.clone()))
+            .app_data(web::Data::new(code_embedding_service.clone()))
             .app_data(web::Data::new(llm_provider.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
@@ -254,12 +304,13 @@ async fn main() -> std::io::Result<()> {
                             .wrap(JwtAuth::new(config.jwt.secret.clone()))
                             // Protected auth routes (me, logout)
                             .configure(api::auth::configure_auth_protected)
-                            // Project routes (includes feature routes)
+                            // Project routes (includes all /projects/{id}/* routes)
+                            // NOTE: All project-related routes MUST be in configure_projects
+                            // to avoid Actix-web scope conflict. Do NOT add separate scopes like:
+                            // - /projects/{id}/agent-config (already in configure_projects)
+                            // - /projects/{id}/dynamic-node-types (already in configure_projects)
+                            // - /projects/{id}/enrichment/* (already in configure_projects)
                             .configure(api::projects::configure_projects)
-                              // Agent config routes
-                            .configure(api::agent_config::configure)
-                            // Dynamic node types routes
-                            .configure(api::dynamic_node_types::configure_routes)
                     )
             )
             // WebSocket routes (outside /api scope)

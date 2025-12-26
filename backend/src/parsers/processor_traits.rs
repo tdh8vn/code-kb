@@ -237,8 +237,6 @@ pub struct ClassDef {
     pub fields: Vec<Field>,
     pub is_abstract: bool,
     pub docstring: Option<String>,
-    /// Annotations on the class (e.g., @Repository, @Service, @Entity)
-    pub annotations: Vec<String>,
 }
 
 /// Function parameter metadata.

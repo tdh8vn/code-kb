@@ -25,6 +25,10 @@ pub mod feature_embedding_service;
 pub mod node_discovery_service;
 pub mod classification_service;
 pub mod export_service;
+pub mod selective_enrichment_service;
+pub mod file_enrichment_service;
+pub mod summary_embedding_service;
+pub mod code_embedding_service;
 
 pub use auth_service::*;
 pub use project_service::*;
@@ -52,3 +56,7 @@ pub use feature_embedding_service::*;
 pub use node_discovery_service::*;
 pub use classification_service::*;
 pub use export_service::*;
+pub use selective_enrichment_service::*;
+pub use file_enrichment_service::*;
+pub use summary_embedding_service::*;
+pub use code_embedding_service::*;

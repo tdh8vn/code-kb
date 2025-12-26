@@ -305,12 +305,12 @@ impl StalenessService {
         &self,
         graph_name: &str,
         node_type: &str,
-        project_id: &str,
+        _project_id: &str,
     ) -> Result<i64, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
         let query = format!(
-            "MATCH (n:{} {{tenant_id: '{}'}}) RETURN count(n) as count",
-            node_type,
-            escape_cypher_string(project_id)
+            "MATCH (n:{}) RETURN count(n) as count",
+            node_type
         );
 
         let result = self
@@ -322,15 +322,13 @@ impl StalenessService {
     }
 
     /// Count functions (Function + Method)
-    async fn count_functions(&self, graph_name: &str, project_id: &str) -> Result<i64, AppError> {
-        let query = format!(
-            "MATCH (n {{tenant_id: '{}'}}) WHERE n:Function OR n:Method RETURN count(n) as count",
-            escape_cypher_string(project_id)
-        );
+    async fn count_functions(&self, graph_name: &str, _project_id: &str) -> Result<i64, AppError> {
+        // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        let query = "MATCH (n) WHERE n:Function OR n:Method RETURN count(n) as count";
 
         let result = self
             .falkordb_client
-            .query_with_stats(graph_name, &query)
+            .query_with_stats(graph_name, query)
             .map_err(|e| AppError::InternalError(format!("Failed to count functions: {}", e)))?;
 
         Ok(parse_count(&result.data))

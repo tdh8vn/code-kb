@@ -139,3 +139,9 @@ docs/.doctrees/
 *.pid
 *.seed
 *.pid.lock
+
+knowledge-graph-main/*
+knowledge-graph-main/**/*
+gitlab-code-parser-main/*
+ast-chunk/*
+ast-chunk/**/*
