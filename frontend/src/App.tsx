@@ -24,6 +24,7 @@ const DynamicNodeTypesPage = lazy(() => import('./pages/project/dynamic-node-typ
 const ProcessingWorkflowPage = lazy(() => import('./pages/project/ProcessingWorkflowPage').then(m => ({ default: m.ProcessingWorkflowPage })))
 const ClassificationTemplatesPage = lazy(() => import('./pages/project/classification-templates/ClassificationTemplatesPage').then(m => ({ default: m.ClassificationTemplatesPage })))
 const EmbeddingPage = lazy(() => import('./pages/project/EmbeddingPage').then(m => ({ default: m.EmbeddingPage })))
+const McpSettingsPage = lazy(() => import('./pages/project/mcp/McpSettingsPage').then(m => ({ default: m.McpSettingsPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -214,6 +215,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <EmbeddingPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/mcp"
+                element={
+                  <ProtectedRoute>
+                    <McpSettingsPage />
                   </ProtectedRoute>
                 }
               />

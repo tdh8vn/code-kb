@@ -61,7 +61,7 @@ impl NodeDiscoveryService {
         let graph_name = get_graph_name(project_id);
         let escaped_query = escape_cypher_string(query);
 
-        // Build node type filter
+        // Schema V2: Build node type filter using definition_type property
         let type_filter = match &node_types {
             Some(types) if !types.is_empty() => {
                 let type_labels: Vec<String> = types
@@ -69,12 +69,12 @@ impl NodeDiscoveryService {
                     .map(|t| map_node_type_to_label(t))
                     .collect();
                 format!(
-                    " AND ({})",
+                    " AND n.definition_type IN [{}]",
                     type_labels
                         .iter()
-                        .map(|l| format!("n:{}", l))
+                        .map(|l| format!("'{}'", l))
                         .collect::<Vec<_>>()
-                        .join(" OR ")
+                        .join(", ")
                 )
             }
             _ => String::new(),
@@ -94,10 +94,11 @@ impl NodeDiscoveryService {
         };
 
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property
         let cypher = format!(
-            r#"MATCH (n)
+            r#"MATCH (n:DefinitionNode)
             WHERE (n.name CONTAINS '{}' OR n.qualified_name CONTAINS '{}'){}{}
-            RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
+            RETURN n.qualified_name as qn, n.definition_type as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             LIMIT {}"#,
@@ -143,9 +144,10 @@ impl NodeDiscoveryService {
 
         // Main node query
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property
         let cypher = format!(
-            r#"MATCH (n {{qualified_name: '{}'}})
-            RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
+            r#"MATCH (n:DefinitionNode {{qualified_name: '{}'}})
+            RETURN n.qualified_name as qn, n.definition_type as type, n.name as name,
                    n.file_path as file_path, n.start_line as start_line, n.end_line as end_line,
                    n.language as lang, n.signature as sig, n.return_type as ret,
                    n.parameters_json as params, n.modifiers as mods,
@@ -297,19 +299,20 @@ impl NodeDiscoveryService {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
 
         // Build query based on class_name or file_path
+        // Schema V2: Using DefinitionNode with definition_type property
         let match_clause = if let Some(cn) = class_name {
             format!(
-                r#"MATCH (c {{qualified_name: '{}'}})-[:DEFINES_METHOD]->(m:Method)"#,
+                r#"MATCH (c:DefinitionNode {{qualified_name: '{}'}})-[:DEFINES_METHOD]->(m:DefinitionNode {{definition_type: 'Method'}})"#,
                 escape_cypher_string(cn)
             )
         } else if let Some(fp) = file_path {
             format!(
-                r#"MATCH (m:Method {{file_path: '{}'}})"#,
+                r#"MATCH (m:DefinitionNode {{definition_type: 'Method', file_path: '{}'}})"#,
                 escape_cypher_string(fp)
             )
         } else {
             // List all methods in project (with limit)
-            r#"MATCH (m:Method)"#.to_string()
+            r#"MATCH (m:DefinitionNode {definition_type: 'Method'})"#.to_string()
         };
 
         // Visibility filter
@@ -368,7 +371,7 @@ impl NodeDiscoveryService {
     ) -> Result<Vec<NodeSummary>, AppError> {
         let graph_name = get_graph_name(project_id);
 
-        // Build node type filter
+        // Schema V2: Build node type filter using definition_type property
         let type_filter = match &node_types {
             Some(types) if !types.is_empty() => {
                 let type_labels: Vec<String> = types
@@ -376,22 +379,23 @@ impl NodeDiscoveryService {
                     .map(|t| map_node_type_to_label(t))
                     .collect();
                 format!(
-                    " AND ({})",
+                    " AND n.definition_type IN [{}]",
                     type_labels
                         .iter()
-                        .map(|l| format!("n:{}", l))
+                        .map(|l| format!("'{}'", l))
                         .collect::<Vec<_>>()
-                        .join(" OR ")
+                        .join(", ")
                 )
             }
             _ => String::new(),
         };
 
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property
         let cypher = format!(
-            r#"MATCH (n)
+            r#"MATCH (n:DefinitionNode)
             WHERE n.file_path = '{}'{}
-            RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
+            RETURN n.qualified_name as qn, n.definition_type as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             ORDER BY n.start_line"#,
@@ -467,10 +471,11 @@ impl NodeDiscoveryService {
             )
         };
 
+        // Schema V2: Using DefinitionNode with definition_type property
         let cypher = format!(
-            r#"MATCH (n)
+            r#"MATCH (n:DefinitionNode)
             WHERE {}
-            RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
+            RETURN n.qualified_name as qn, n.definition_type as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             LIMIT 50"#,
@@ -530,10 +535,11 @@ impl NodeDiscoveryService {
         let mut results = Vec::new();
 
         // Outgoing relationships
+        // Schema V2: Using DefinitionNode with definition_type property
         if matches!(direction, RelationshipDirection::Outgoing | RelationshipDirection::Both) {
             let cypher = format!(
-                r#"MATCH (n {{qualified_name: '{}'}})-[r:{}*1..{}]->(target)
-                RETURN type(r) as rel_type, target.qualified_name as qn, labels(target)[0] as type,
+                r#"MATCH (n:DefinitionNode {{qualified_name: '{}'}})-[r:{}*1..{}]->(target:DefinitionNode)
+                RETURN type(r) as rel_type, target.qualified_name as qn, target.definition_type as type,
                        target.name as name, target.file_path as file_path, target.language as lang
                 LIMIT 50"#,
                 escaped_qn, rel_types, max_depth
@@ -549,10 +555,11 @@ impl NodeDiscoveryService {
         }
 
         // Incoming relationships
+        // Schema V2: Using DefinitionNode with definition_type property
         if matches!(direction, RelationshipDirection::Incoming | RelationshipDirection::Both) {
             let cypher = format!(
-                r#"MATCH (source)-[r:{}*1..{}]->(n {{qualified_name: '{}'}})
-                RETURN type(r) as rel_type, source.qualified_name as qn, labels(source)[0] as type,
+                r#"MATCH (source:DefinitionNode)-[r:{}*1..{}]->(n:DefinitionNode {{qualified_name: '{}'}})
+                RETURN type(r) as rel_type, source.qualified_name as qn, source.definition_type as type,
                        source.name as name, source.file_path as file_path, source.language as lang
                 LIMIT 50"#,
                 rel_types, max_depth, escaped_qn
@@ -598,7 +605,7 @@ impl NodeDiscoveryService {
         };
         let escaped_annotation = escape_cypher_string(&normalized);
 
-        // Build node type filter
+        // Schema V2: Build node type filter using definition_type property
         let type_filter = match &node_types {
             Some(types) if !types.is_empty() => {
                 let type_labels: Vec<String> = types
@@ -606,23 +613,24 @@ impl NodeDiscoveryService {
                     .map(|t| map_node_type_to_label(t))
                     .collect();
                 format!(
-                    " AND ({})",
+                    " AND n.definition_type IN [{}]",
                     type_labels
                         .iter()
-                        .map(|l| format!("n:{}", l))
+                        .map(|l| format!("'{}'", l))
                         .collect::<Vec<_>>()
-                        .join(" OR ")
+                        .join(", ")
                 )
             }
-            _ => " AND (n:Class OR n:Method)".to_string(), // Default to Class and Method for annotations
+            _ => " AND n.definition_type IN ['Class', 'Method']".to_string(), // Default to Class and Method for annotations
         };
 
         // Search in decorators array (annotations stored as decorators in schema)
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property
         let cypher = format!(
-            r#"MATCH (n)
+            r#"MATCH (n:DefinitionNode)
             WHERE '{}' IN n.decorators{}
-            RETURN n.qualified_name as qn, labels(n)[0] as type, n.name as name,
+            RETURN n.qualified_name as qn, n.definition_type as type, n.name as name,
                    n.file_path as file_path, n.language as lang, n.description as desc,
                    n.signature as sig
             LIMIT 50"#,

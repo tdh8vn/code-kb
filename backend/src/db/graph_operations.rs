@@ -259,8 +259,9 @@ impl GraphOperations {
         }
 
         // 3. Update file_path on Class nodes from Module (if empty)
+        // Schema V2: Using DefinitionNode with definition_type property
         let update_class_file_path = r#"
-            MATCH (m:Module)-[:CONTAINS_CLASS]->(c:Class)
+            MATCH (m:DefinitionNode {definition_type: 'Module'})-[:CONTAINS_CLASS]->(c:DefinitionNode {definition_type: 'Class'})
             WHERE (c.file_path IS NULL OR c.file_path = '') AND m.file_path IS NOT NULL
             SET c.file_path = m.file_path
             RETURN count(c) as updated
@@ -273,8 +274,9 @@ impl GraphOperations {
         }
 
         // Alternative approach: Get file_path from DEFINES relationship
+        // Schema V2: Using DefinitionNode with definition_type property
         let update_class_from_defines = r#"
-            MATCH (m:Module)-[:DEFINES]->(c:Class)
+            MATCH (m:DefinitionNode {definition_type: 'Module'})-[:DEFINES]->(c:DefinitionNode {definition_type: 'Class'})
             WHERE (c.file_path IS NULL OR c.file_path = '') AND m.file_path IS NOT NULL
             SET c.file_path = m.file_path
             RETURN count(c) as updated
@@ -287,8 +289,9 @@ impl GraphOperations {
         }
 
         // 4. Update file_path on Method nodes from Class or Module
+        // Schema V2: Using DefinitionNode with definition_type property
         let update_method_file_path = r#"
-            MATCH (c:Class)-[:DEFINES_METHOD]->(m:Method)
+            MATCH (c:DefinitionNode {definition_type: 'Class'})-[:DEFINES_METHOD]->(m:DefinitionNode {definition_type: 'Method'})
             WHERE (m.file_path IS NULL OR m.file_path = '') AND c.file_path IS NOT NULL
             SET m.file_path = c.file_path
             RETURN count(m) as updated
@@ -401,6 +404,7 @@ impl GraphOperations {
     }
 
     /// Get all nodes of a specific type
+    /// Schema V2: Code entity types (Class, Method, Function, Module, etc.) use DefinitionNode with definition_type
     pub fn get_nodes_by_type(
         &self,
         graph_name: &str,
@@ -408,11 +412,20 @@ impl GraphOperations {
         limit: Option<usize>,
     ) -> Result<redis::Value, RedisError> {
         let limit_clause = limit.map(|l| format!(" LIMIT {}", l)).unwrap_or_default();
-        let query = format!(
-            "MATCH (n:{}) RETURN n{}",
-            node_type.as_str(),
-            limit_clause
-        );
+        // Schema V2: Use DefinitionNode with definition_type for code entity types
+        let query = if node_type.is_code_entity() {
+            format!(
+                "MATCH (n:DefinitionNode {{definition_type: '{}'}}) RETURN n{}",
+                node_type.as_str(),
+                limit_clause
+            )
+        } else {
+            format!(
+                "MATCH (n:{}) RETURN n{}",
+                node_type.as_str(),
+                limit_clause
+            )
+        };
         self.client.query(graph_name, &query)
     }
 

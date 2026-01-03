@@ -20,7 +20,7 @@ export function Header() {
           <div className="flex items-center gap-2">
             <Link to="/dashboard" className="flex items-center gap-2">
               <FolderCode className="h-8 w-8 text-blue-600" />
-              <span className="text-xl font-bold text-gray-900">Code Graph RAG</span>
+              <span className="text-xl font-bold text-gray-900">Codense</span>
             </Link>
           </div>
 

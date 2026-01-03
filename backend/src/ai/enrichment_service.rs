@@ -1286,8 +1286,9 @@ Return ONLY valid JSON."#,
         let security_json = serde_json::to_string(&enrichment.security_concerns).unwrap_or_default();
 
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // V2 Schema: Use DefinitionNode with definition_type filter
         let query = format!(
-            r#"MATCH (c:{} {{qualified_name: '{}'}})
+            r#"MATCH (c:DefinitionNode {{qualified_name: '{}', definition_type: '{}'}})
             SET c.enriched = true,
                 c.business_purpose = '{}',
                 c.summary = '{}',
@@ -1299,8 +1300,8 @@ Return ONLY valid JSON."#,
                 c.security_concerns = '{}',
                 c.enriched_at = {}
             RETURN c"#,
-            NodeType::Class.as_str(),
             escape_cypher_string(qualified_name),
+            NodeType::Class.as_str(),
             escape_cypher_string(&enrichment.business_purpose),
             escape_cypher_string(&enrichment.summary),
             escape_cypher_string(&enrichment.layer),
@@ -1333,9 +1334,10 @@ Return ONLY valid JSON."#,
         let tests_json = serde_json::to_string(&enrichment.test_scenarios).unwrap_or_default();
 
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // V2 Schema: Use DefinitionNode with definition_type filter
         let query = format!(
-            r#"MATCH (m {{qualified_name: '{}'}})
-            WHERE m:Method OR m:Function
+            r#"MATCH (m:DefinitionNode {{qualified_name: '{}'}})
+            WHERE m.definition_type IN ['Method', 'Function']
             SET m.enriched = true,
                 m.business_purpose = '{}',
                 m.summary = '{}',
@@ -1376,8 +1378,9 @@ Return ONLY valid JSON."#,
         let capabilities_json = serde_json::to_string(&enrichment.business_capabilities).unwrap_or_default();
 
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // V2 Schema: Use DefinitionNode with definition_type filter
         let query = format!(
-            r#"MATCH (m:{} {{qualified_name: '{}'}})
+            r#"MATCH (m:DefinitionNode {{qualified_name: '{}', definition_type: '{}'}})
             SET m.enriched = true,
                 m.summary = '{}',
                 m.business_capabilities = '{}',
@@ -1386,8 +1389,8 @@ Return ONLY valid JSON."#,
                 m.coupling_level = '{}',
                 m.enriched_at = {}
             RETURN m"#,
-            NodeType::Module.as_str(),
             escape_cypher_string(qualified_name),
+            NodeType::Module.as_str(),
             escape_cypher_string(&enrichment.summary),
             escape_cypher_string(&capabilities_json),
             escape_cypher_string(&enrichment.module_role),

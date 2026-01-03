@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Search, Filter, ZoomIn, ZoomOut, Maximize2, RotateCcw } from 'lucide-react'
 import { Button, Input } from '@/components/ui'
-import { NODE_TYPE_COLORS } from '@/types/graph'
+import { getNodeColor } from '@/types/graph'
 
 interface GraphControlsProps {
   onSearch: (query: string) => void
@@ -114,7 +114,7 @@ export function GraphControls({
           <div className="flex flex-wrap gap-2">
             {allNodeTypes.map((nodeType) => {
               const isSelected = selectedNodeTypes.includes(nodeType)
-              const color = NODE_TYPE_COLORS[nodeType] || '#64748b'
+              const color = getNodeColor(nodeType)
               return (
                 <button
                   key={nodeType}

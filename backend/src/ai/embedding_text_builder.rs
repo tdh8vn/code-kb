@@ -42,19 +42,23 @@ pub fn build_chunk_embedding_text(
     text
 }
 
-/// Build embedding text for Parent node (full summary)
+/// Build embedding text for Parent node using description
 ///
-/// Format: [Domain: {domain}]\n\n{summary}\n\nKeywords: {keywords}
+/// Format: [Domain: {domain}]\n\n{description}\n\nKeywords: {keywords}
+///
+/// The `description` parameter should be the synthesized description from
+/// DescriptionSynthesisService when available, or fallback to raw summary.
+/// Priority: description (synthesized, optimized for search) > summary (raw enrichment)
 ///
 /// # Arguments
-/// * `summary` - The full summary text
+/// * `description` - The description text (synthesized or summary fallback)
 /// * `keywords` - Keywords associated with the parent node
 /// * `business_domain` - The business domain of the entity
 ///
 /// # Returns
 /// Formatted embedding text optimized for voyage-3.5
 pub fn build_parent_embedding_text(
-    summary: &str,
+    description: &str,
     keywords: &[String],
     business_domain: &str,
 ) -> String {
@@ -65,8 +69,8 @@ pub fn build_parent_embedding_text(
         text.push_str(&format!("[Domain: {}]\n\n", business_domain));
     }
 
-    // Add summary
-    text.push_str(summary);
+    // Add description (synthesized or summary fallback)
+    text.push_str(description);
 
     // Add keywords if present
     if !keywords.is_empty() {
@@ -91,103 +95,6 @@ pub fn parse_keywords(keywords_json: &str) -> Vec<String> {
         Ok(keywords) => keywords,
         Err(_) => Vec::new(),
     }
-}
-
-/// Build embedding text for a function enrichment
-///
-/// # Arguments
-/// * `summary` - The function summary
-/// * `keywords` - Keywords associated with the function
-/// * `business_domain` - The business domain
-/// * `node_classification` - Optional node classification (e.g., "controller", "service")
-///
-/// # Returns
-/// Formatted embedding text optimized for voyage-3.5
-pub fn build_function_embedding_text(
-    summary: &str,
-    keywords: &[String],
-    business_domain: &str,
-    node_classification: Option<&str>,
-) -> String {
-    let mut text = String::new();
-
-    // Add domain and classification headers if present
-    let mut headers = Vec::new();
-    if !business_domain.is_empty() {
-        headers.push(format!("Domain: {}", business_domain));
-    }
-    if let Some(classification) = node_classification {
-        if !classification.is_empty() {
-            headers.push(format!("Type: {}", classification));
-        }
-    }
-
-    if !headers.is_empty() {
-        text.push_str(&format!("[{}]\n\n", headers.join(" | ")));
-    }
-
-    // Add summary
-    text.push_str(summary);
-
-    // Add keywords if present
-    if !keywords.is_empty() {
-        text.push_str("\n\nKeywords: ");
-        text.push_str(&keywords.join(", "));
-    }
-
-    text
-}
-
-/// Build embedding text for a class enrichment
-///
-/// # Arguments
-/// * `summary` - The class summary
-/// * `keywords` - Keywords associated with the class
-/// * `business_domain` - The business domain
-/// * `architectural_layer` - Optional architectural layer (e.g., "presentation", "business")
-/// * `class_stereotype` - Optional class stereotype (e.g., "entity", "service")
-///
-/// # Returns
-/// Formatted embedding text optimized for voyage-3.5
-pub fn build_class_embedding_text(
-    summary: &str,
-    keywords: &[String],
-    business_domain: &str,
-    architectural_layer: Option<&str>,
-    class_stereotype: Option<&str>,
-) -> String {
-    let mut text = String::new();
-
-    // Add domain, layer, and stereotype headers if present
-    let mut headers = Vec::new();
-    if !business_domain.is_empty() {
-        headers.push(format!("Domain: {}", business_domain));
-    }
-    if let Some(layer) = architectural_layer {
-        if !layer.is_empty() {
-            headers.push(format!("Layer: {}", layer));
-        }
-    }
-    if let Some(stereotype) = class_stereotype {
-        if !stereotype.is_empty() {
-            headers.push(format!("Type: {}", stereotype));
-        }
-    }
-
-    if !headers.is_empty() {
-        text.push_str(&format!("[{}]\n\n", headers.join(" | ")));
-    }
-
-    // Add summary
-    text.push_str(summary);
-
-    // Add keywords if present
-    if !keywords.is_empty() {
-        text.push_str("\n\nKeywords: ");
-        text.push_str(&keywords.join(", "));
-    }
-
-    text
 }
 
 #[cfg(test)]
@@ -294,120 +201,5 @@ mod tests {
     fn test_parse_keywords_null() {
         let keywords = parse_keywords("null");
         assert!(keywords.is_empty());
-    }
-
-    #[test]
-    fn test_build_function_embedding_text_full() {
-        let text = build_function_embedding_text(
-            "This function processes credit card payments",
-            &["payment".to_string(), "stripe".to_string()],
-            "payment",
-            Some("service"),
-        );
-        assert!(text.contains("[Domain: payment | Type: service]"));
-        assert!(text.contains("This function processes credit card payments"));
-        assert!(text.contains("Keywords: payment, stripe"));
-    }
-
-    #[test]
-    fn test_build_function_embedding_text_minimal() {
-        let text = build_function_embedding_text(
-            "Does something",
-            &[],
-            "",
-            None,
-        );
-        assert!(!text.contains("[Domain:"));
-        assert!(!text.contains("[Type:"));
-        assert!(text.contains("Does something"));
-        assert!(!text.contains("Keywords:"));
-    }
-
-    #[test]
-    fn test_build_function_embedding_text_domain_only() {
-        let text = build_function_embedding_text(
-            "Handles authentication",
-            &["auth".to_string()],
-            "security",
-            None,
-        );
-        assert!(text.contains("[Domain: security]"));
-        assert!(!text.contains("Type:"));
-        assert!(text.contains("Handles authentication"));
-        assert!(text.contains("Keywords: auth"));
-    }
-
-    #[test]
-    fn test_build_function_embedding_text_classification_only() {
-        let text = build_function_embedding_text(
-            "Controller method",
-            &["web".to_string()],
-            "",
-            Some("controller"),
-        );
-        assert!(text.contains("[Type: controller]"));
-        assert!(!text.contains("Domain:"));
-        assert!(text.contains("Controller method"));
-        assert!(text.contains("Keywords: web"));
-    }
-
-    #[test]
-    fn test_build_class_embedding_text_full() {
-        let text = build_class_embedding_text(
-            "Represents a payment processor",
-            &["payment".to_string(), "stripe".to_string()],
-            "payment",
-            Some("business"),
-            Some("service"),
-        );
-        assert!(text.contains("[Domain: payment | Layer: business | Type: service]"));
-        assert!(text.contains("Represents a payment processor"));
-        assert!(text.contains("Keywords: payment, stripe"));
-    }
-
-    #[test]
-    fn test_build_class_embedding_text_minimal() {
-        let text = build_class_embedding_text(
-            "Some class",
-            &[],
-            "",
-            None,
-            None,
-        );
-        assert!(!text.contains("[Domain:"));
-        assert!(!text.contains("[Layer:"));
-        assert!(!text.contains("[Type:"));
-        assert!(text.contains("Some class"));
-        assert!(!text.contains("Keywords:"));
-    }
-
-    #[test]
-    fn test_build_class_embedding_text_layer_and_stereotype() {
-        let text = build_class_embedding_text(
-            "Data access object",
-            &["database".to_string()],
-            "",
-            Some("data"),
-            Some("repository"),
-        );
-        assert!(text.contains("[Layer: data | Type: repository]"));
-        assert!(!text.contains("Domain:"));
-        assert!(text.contains("Data access object"));
-        assert!(text.contains("Keywords: database"));
-    }
-
-    #[test]
-    fn test_build_class_embedding_text_empty_optional_values() {
-        let text = build_class_embedding_text(
-            "Empty optionals",
-            &["test".to_string()],
-            "",
-            Some(""),
-            Some(""),
-        );
-        assert!(!text.contains("[Layer:"));
-        assert!(!text.contains("[Type:"));
-        assert!(text.contains("Empty optionals"));
-        assert!(text.contains("Keywords: test"));
     }
 }

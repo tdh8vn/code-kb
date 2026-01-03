@@ -322,10 +322,11 @@ impl FileEnrichmentService {
     ) -> Result<Vec<FileEnrichmentRequest>, AppError> {
         let graph_name = get_graph_name(project_id);
 
-        let query = r#"MATCH (f:File)
+        // V2 Schema: Use FileNode instead of File
+        let query = r#"MATCH (f:FileNode)
             WHERE f.file_enriched IS NULL OR f.file_enriched = false
-            RETURN f.qualified_name, f.path, f.extension, f.language, f.size
-            ORDER BY f.qualified_name
+            RETURN f.fqn, f.path, f.extension, f.language, f.size
+            ORDER BY f.fqn
             LIMIT 100"#;
 
         let result = self.falkordb_client
@@ -374,12 +375,13 @@ impl FileEnrichmentService {
     ) -> Result<Vec<ProjectFileInfo>, AppError> {
         let graph_name = get_graph_name(project_id);
 
+        // V2 Schema: Use FileNode instead of File
         // Get files with their Phase 1 enrichment data (if available)
         let query = format!(
-            r#"MATCH (f:File)
-            WHERE f.qualified_name <> '{}'
-            RETURN f.qualified_name, f.path, f.file_summary, f.file_type, f.file_key_concepts
-            ORDER BY f.qualified_name"#,
+            r#"MATCH (f:FileNode)
+            WHERE f.fqn <> '{}'
+            RETURN f.fqn, f.path, f.file_summary, f.file_type, f.file_key_concepts
+            ORDER BY f.fqn"#,
             escape_cypher_string(exclude_qualified_name)
         );
 
@@ -720,11 +722,12 @@ Respond ONLY with the JSON object, no additional text."#,
             }
         }
 
+        // V2 Schema: Use FileNode instead of File
         // Try CONTAINS match (for partial paths)
         let query = format!(
-            r#"MATCH (f:File)
+            r#"MATCH (f:FileNode)
             WHERE f.path CONTAINS '{}'
-            RETURN f.qualified_name
+            RETURN f.fqn
             LIMIT 1"#,
             escape_cypher_string(file_path)
         );

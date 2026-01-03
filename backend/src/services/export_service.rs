@@ -289,11 +289,12 @@ impl ExportService {
     // ========================================================================
 
     async fn get_basic_stats(&self, graph_name: &str) -> Result<(i64, i64, i64, i64), AppError> {
+        // V2 Schema: Use FileNode and DefinitionNode with definition_type
         let query = r#"
-            MATCH (f:File) WITH count(f) as files
-            MATCH (c:Class) WITH files, count(c) as classes
-            MATCH (m:Method) WITH files, classes, count(m) as methods
-            MATCH (fn:Function) WITH files, classes, methods, count(fn) as functions
+            MATCH (f:FileNode) WITH count(f) as files
+            MATCH (c:DefinitionNode {definition_type: 'Class'}) WITH files, count(c) as classes
+            MATCH (m:DefinitionNode {definition_type: 'Method'}) WITH files, classes, count(m) as methods
+            MATCH (fn:DefinitionNode {definition_type: 'Function'}) WITH files, classes, methods, count(fn) as functions
             RETURN files, classes, methods, functions
         "#;
 
@@ -315,13 +316,14 @@ impl ExportService {
     }
 
     async fn analyze_features(&self, graph_name: &str) -> Result<Vec<FeatureAnalysisItem>, AppError> {
+        // V2 Schema: Use DefinitionNode with definition_type for Class and Method
         let query = r#"
             MATCH (f:Feature)
             OPTIONAL MATCH (entity)-[:BELONGS_TO_FEATURE]->(f)
             WITH f, count(entity) as entity_count
-            OPTIONAL MATCH (c:Class)-[:BELONGS_TO_FEATURE]->(f)
+            OPTIONAL MATCH (c:DefinitionNode {definition_type: 'Class'})-[:BELONGS_TO_FEATURE]->(f)
             WITH f, entity_count, count(c) as class_count
-            OPTIONAL MATCH (m:Method)-[:BELONGS_TO_FEATURE]->(f)
+            OPTIONAL MATCH (m:DefinitionNode {definition_type: 'Method'})-[:BELONGS_TO_FEATURE]->(f)
             RETURN f.code as code, f.name as name, f.description as description,
                    entity_count, class_count, count(m) as method_count
             ORDER BY entity_count DESC
@@ -354,11 +356,12 @@ impl ExportService {
     }
 
     async fn analyze_screens(&self, graph_name: &str) -> Result<Vec<ScreenAnalysisItem>, AppError> {
+        // V2 Schema: DynamicNode is still valid, reference Class via DefinitionNode
         let query = r#"
             MATCH (n:DynamicNode)
-            WHERE n.dynamic_type = 'View' OR n.node_type = 'View'
-            OPTIONAL MATCH (n)-[:REFERENCES]->(c:Class)
-            RETURN n.qualified_name as qname, n.name as name, n.file_path as file_path,
+            WHERE n.dynamic_type = 'View' OR n.definition_type = 'View'
+            OPTIONAL MATCH (n)-[:REFERENCES]->(c:DefinitionNode {definition_type: 'Class'})
+            RETURN n.fqn as qname, n.name as name, n.file_path as file_path,
                    n.dynamic_type as screen_type, n.extracted_data as extracted_data,
                    collect(DISTINCT c.name) as referenced_classes
         "#;
@@ -393,9 +396,10 @@ impl ExportService {
     }
 
     async fn analyze_batch_jobs(&self, graph_name: &str) -> Result<Vec<BatchJobItem>, AppError> {
+        // V2 Schema: Use DefinitionNode with definition_type = 'Class' for classes
         // Note: FalkorDB doesn't support regex =~, use ENDS WITH and CONTAINS instead
         let query = r#"
-            MATCH (c:Class)
+            MATCH (c:DefinitionNode {definition_type: 'Class'})
             WHERE c.name ENDS WITH 'Job'
                OR c.name ENDS WITH 'Task'
                OR c.name ENDS WITH 'Scheduler'
@@ -405,8 +409,8 @@ impl ExportService {
                OR c.name ENDS WITH 'Consumer'
                OR c.name ENDS WITH 'Handler'
                OR c.architectural_role IN ['BatchProcessor', 'Scheduler', 'Job', 'Worker', 'Consumer']
-            OPTIONAL MATCH (c)-[:DEFINES_METHOD]->(m:Method)
-            RETURN c.qualified_name as qname, c.name as name, c.file_path as file_path,
+            OPTIONAL MATCH (c)-[:DEFINES_METHOD]->(m:DefinitionNode {definition_type: 'Method'})
+            RETURN c.fqn as qname, c.name as name, c.file_path as file_path,
                    c.lines_of_code as loc, c.complexity_level as complexity,
                    c.business_purpose as purpose, collect(DISTINCT m.name) as methods
             ORDER BY c.name
@@ -446,10 +450,11 @@ impl ExportService {
     }
 
     async fn analyze_api_endpoints(&self, graph_name: &str) -> Result<Vec<ApiEndpointItem>, AppError> {
+        // V2 Schema: Use DefinitionNode with definition_type = 'Method'
         // Query methods that look like API endpoints based on naming patterns and enrichment data
         // Note: FalkorDB doesn't support regex =~, use CONTAINS instead
         let query = r#"
-            MATCH (m:Method)
+            MATCH (m:DefinitionNode {definition_type: 'Method'})
             WHERE m.method_type IN ['API_ENDPOINT', 'REST_ENDPOINT', 'SOAP_ENDPOINT']
                OR m.architectural_role IN ['Endpoint', 'Controller', 'Handler']
                OR toLower(m.name) CONTAINS 'get'
@@ -458,7 +463,7 @@ impl ExportService {
                OR toLower(m.name) CONTAINS 'delete'
                OR toLower(m.name) CONTAINS 'patch'
                OR toLower(m.name) CONTAINS 'handle'
-            RETURN m.qualified_name as qname, m.name as name, m.file_path as file_path,
+            RETURN m.fqn as qname, m.name as name, m.file_path as file_path,
                    m.http_method as http_method, m.route_path as route_path,
                    m.lines_of_code as loc, m.business_purpose as purpose
             ORDER BY m.file_path, m.name
@@ -500,11 +505,12 @@ impl ExportService {
     }
 
     async fn analyze_database_tables(&self, graph_name: &str) -> Result<Vec<DatabaseTableItem>, AppError> {
+        // V2 Schema: Use DefinitionNode with definition_type = 'Method'
         // Query methods with database_operations and extract table names
         let query = r#"
-            MATCH (m:Method)
+            MATCH (m:DefinitionNode {definition_type: 'Method'})
             WHERE m.database_operations IS NOT NULL AND m.database_operations <> ''
-            RETURN m.qualified_name as method_name, m.database_operations as db_ops
+            RETURN m.fqn as method_name, m.database_operations as db_ops
         "#;
 
         let result = self
@@ -561,13 +567,14 @@ impl ExportService {
         graph_name: &str,
         min_usage: i32,
     ) -> Result<Vec<CommonFunctionItem>, AppError> {
+        // V2 Schema: Use DefinitionNode with definition_type = 'Function'
         let query = format!(
             r#"
-            MATCH (caller)-[:CALLS]->(f:Function)
+            MATCH (caller)-[:CALLS]->(f:DefinitionNode {{definition_type: 'Function'}})
             WITH f, count(DISTINCT caller) as usage_count,
-                 collect(DISTINCT caller.qualified_name)[0..5] as sample_callers
+                 collect(DISTINCT caller.fqn)[0..5] as sample_callers
             WHERE usage_count >= {}
-            RETURN f.qualified_name as qname, f.name as name, f.file_path as file_path,
+            RETURN f.fqn as qname, f.name as name, f.file_path as file_path,
                    f.lines_of_code as loc, f.complexity as complexity,
                    usage_count, sample_callers, f.business_purpose as purpose
             ORDER BY usage_count DESC
@@ -618,14 +625,15 @@ impl ExportService {
         graph_name: &str,
         min_usage: i32,
     ) -> Result<Vec<CommonClassItem>, AppError> {
+        // V2 Schema: Use DefinitionNode with definition_type = 'Class'
         // Query base classes (inherited by multiple subclasses)
         let base_query = format!(
             r#"
-            MATCH (child:Class)-[:INHERITS]->(parent:Class)
+            MATCH (child:DefinitionNode {{definition_type: 'Class'}})-[:INHERITS]->(parent:DefinitionNode {{definition_type: 'Class'}})
             WITH parent, count(child) as child_count,
                  collect(child.name)[0..5] as sample_children
             WHERE child_count >= {}
-            RETURN parent.qualified_name as qname, parent.name as name,
+            RETURN parent.fqn as qname, parent.name as name,
                    parent.file_path as file_path, parent.lines_of_code as loc,
                    'BaseClass' as category, child_count as usage_count,
                    sample_children, parent.complexity_level as complexity,
@@ -665,14 +673,14 @@ impl ExportService {
             }
         }
 
-        // Get interfaces
+        // V2 Schema: Use DefinitionNode with definition_type = 'Interface'
         let interface_query = format!(
             r#"
-            MATCH (impl:Class)-[:IMPLEMENTS]->(iface:Interface)
+            MATCH (impl:DefinitionNode {{definition_type: 'Class'}})-[:IMPLEMENTS]->(iface:DefinitionNode {{definition_type: 'Interface'}})
             WITH iface, count(impl) as impl_count,
                  collect(impl.name)[0..5] as sample_impls
             WHERE impl_count >= {}
-            RETURN iface.qualified_name as qname, iface.name as name,
+            RETURN iface.fqn as qname, iface.name as name,
                    iface.file_path as file_path, 0 as loc,
                    'Interface' as category, impl_count as usage_count,
                    sample_impls, '' as complexity, '' as purpose

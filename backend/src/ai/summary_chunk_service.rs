@@ -300,13 +300,14 @@ impl SummaryChunkService {
         architectural_layer: &str,
         class_stereotype: &str,
     ) -> Result<(), AppError> {
+        // V2 Schema: Use DefinitionNode label with definition_type filter
         let query = format!(
-            r#"MATCH (c:{} {{qualified_name: '{}'}})
+            r#"MATCH (c:DefinitionNode {{qualified_name: '{}', definition_type: '{}'}})
             SET c.architectural_layer = '{}',
                 c.class_stereotype = '{}'
             RETURN c"#,
-            NodeType::Class.as_str(),
             escape_cypher_string(qualified_name),
+            NodeType::Class.as_str(),
             escape_cypher_string(architectural_layer),
             escape_cypher_string(class_stereotype)
         );
@@ -332,12 +333,13 @@ impl SummaryChunkService {
             .map(|c| format!(", m.cohesion_level = '{}'", escape_cypher_string(c)))
             .unwrap_or_default();
 
+        // V2 Schema: Use DefinitionNode label with definition_type filter
         let query = format!(
-            r#"MATCH (m:{} {{qualified_name: '{}'}})
+            r#"MATCH (m:DefinitionNode {{qualified_name: '{}', definition_type: '{}'}})
             SET m.module_type = '{}'{}
             RETURN m"#,
-            NodeType::Module.as_str(),
             escape_cypher_string(qualified_name),
+            NodeType::Module.as_str(),
             escape_cypher_string(module_type),
             cohesion_clause
         );

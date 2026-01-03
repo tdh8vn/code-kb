@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { ChevronDown, ChevronRight, FileCode, Filter, CheckCircle, XCircle, AlertTriangle, ListOrdered, Settings } from 'lucide-react'
 import type { EnrichmentPlan, EntityInfo, EnrichmentFileTreeNode } from '@/types/enrichment'
 import type { EnrichmentRule } from '@/types/enrichment-rule'
-import { getRuleTypeLabel, getRuleTypeColor, getActionTypeColor } from '@/types/enrichment-rule'
+import { getRuleTypeLabel, getRuleTypeColor, getActionTypeColor, getRuleDefinitionType } from '@/types/enrichment-rule'
 import { Button } from '@/components/ui'
 import { enrichmentRulesApi } from '@/services/api/enrichment-rules'
 
@@ -93,8 +93,9 @@ export function EnrichmentRulesView({ plan, projectId, onManageRules }: Enrichme
   }
 
   const doesRuleMatchEntity = (rule: EnrichmentRule, entity: EntityInfo & { filePath: string }): boolean => {
-    // Check node_type match
-    if (rule.node_type && rule.node_type !== entity.type) {
+    // V2: Check definition_type match (prefers definition_type over node_type)
+    const ruleDefType = getRuleDefinitionType(rule)
+    if (ruleDefType && ruleDefType !== entity.type) {
       return false
     }
 
@@ -163,8 +164,10 @@ export function EnrichmentRulesView({ plan, projectId, onManageRules }: Enrichme
     if (rule.path_pattern) {
       conditions.push(`Path: ${rule.path_pattern}`)
     }
-    if (rule.node_type) {
-      conditions.push(`Node: ${rule.node_type}`)
+    // V2: Display definition_type (prefers definition_type over node_type)
+    const defType = getRuleDefinitionType(rule)
+    if (defType) {
+      conditions.push(`Node: ${defType}`)
     }
     if (rule.node_classifications && rule.node_classifications.length > 0) {
       conditions.push(`Classifications: ${rule.node_classifications.join(', ')}`)

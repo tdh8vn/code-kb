@@ -1,5 +1,6 @@
 // P9-020: EnrichmentRuleEditor - Editor for enrichment rules
 // P9-040: Dynamic classification values from project configuration
+// P9-041: Load definition_types and node_classifications from graph data
 import { useState, useCallback, useEffect } from 'react'
 import {
   Plus,
@@ -18,6 +19,7 @@ import {
 import { Button } from '@/components/ui/Button'
 import { enrichmentRulesApi } from '@/services/api/enrichment-rules'
 import { dynamicNodeTypesApi } from '@/services/api/dynamic-node-types'
+import { graphApi } from '@/services/api/graph'
 import { SelectiveJobProgressModal } from '@/components/enrichment'
 import { useRunEnrichmentRule } from '@/hooks/useSelectiveEnrichment'
 import type {
@@ -49,7 +51,8 @@ interface EditingRule {
   description: string
   rule_type: RuleType
   path_pattern: string
-  node_type: string
+  node_type: string // @deprecated: Use definition_type in API calls
+  definition_type?: string // V2: Semantic type for code definitions
   node_classifications: string  // P9-040: Comma-separated classifications (match ANY)
   // Match condition fields
   name_pattern: string         // Regex for entity name matching
@@ -59,6 +62,14 @@ interface EditingRule {
   template_id: string
   priority: number
   is_active: boolean
+}
+
+// Helper to get definition type from rule (prefers definition_type over node_type)
+const getDefinitionType = (rule: EditingRule | EnrichmentRule): string => {
+  if ('definition_type' in rule && rule.definition_type) {
+    return rule.definition_type
+  }
+  return rule.node_type || ''
 }
 
 const DEFAULT_RULE: EditingRule = {
@@ -77,9 +88,6 @@ const DEFAULT_RULE: EditingRule = {
   priority: 0,
   is_active: true,
 }
-
-// System node types (always available)
-const SYSTEM_NODE_TYPES = ['Function', 'Class', 'Method', 'Module', 'Interface', 'Enum', 'Package', 'File']
 
 // P9-040: Fallback classification values (used only when no dynamic values are available)
 const FALLBACK_CLASSIFICATIONS = [
@@ -102,8 +110,15 @@ export function EnrichmentRuleEditor({
   const [editingRule, setEditingRule] = useState<EditingRule | null>(null)
   const [isSaving, setIsSaving] = useState(false)
 
-  // Dynamic node types from project
+  // Dynamic node types from project (from dynamic_node_types table)
   const [dynamicNodeTypes, setDynamicNodeTypes] = useState<string[]>([])
+
+  // P9-041: Graph-based data (actual values from graph)
+  const [graphDefinitionTypes, setGraphDefinitionTypes] = useState<string[]>([])
+  const [graphClassifications, setGraphClassifications] = useState<string[]>([])
+  // Node type counts from graph (for display purposes)
+  const [definitionTypeCounts, setDefinitionTypeCounts] = useState<Record<string, number>>({})
+  const [classificationCounts, setClassificationCounts] = useState<Record<string, number>>({})
 
   // Selective enrichment state
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
@@ -115,33 +130,44 @@ export function EnrichmentRuleEditor({
 
   // Test match state
   const [testPath, setTestPath] = useState('')
-  const [testNodeType, setTestNodeType] = useState('Function')
+  const [testNodeType, setTestNodeType] = useState('')
   const [testResult, setTestResult] = useState<{
     matched: boolean
     ruleName?: string
     action?: string
   } | null>(null)
 
-  // Combined node types: system + dynamic
+  // Combined node types: dynamic + graph-based (no hardcoded values)
+  // P9-041: Merge dynamicNodeTypes + graphDefinitionTypes from API
   const getAllNodeTypes = useCallback((): string[] => {
-    const combined = [...SYSTEM_NODE_TYPES]
-    dynamicNodeTypes.forEach(dt => {
-      if (!combined.includes(dt)) {
-        combined.push(dt)
-      }
-    })
-    return combined
-  }, [dynamicNodeTypes])
+    const combined: Set<string> = new Set()
+    // Add dynamic node types from dynamic_node_types table
+    dynamicNodeTypes.forEach(dt => combined.add(dt))
+    // Add actual definition_types from graph API
+    graphDefinitionTypes.forEach(gt => combined.add(gt))
+    return [...combined].sort()
+  }, [dynamicNodeTypes, graphDefinitionTypes])
 
-  // P9-040: Get classification options - prefer dynamic values, fallback to hardcoded
-  const getClassificationOptions = (): string[] => {
+  // P9-040/P9-041: Get classification options
+  // Merge: template classifications + graph classifications + fallback
+  const getClassificationOptions = useCallback((): string[] => {
+    const combined: Set<string> = new Set()
+
+    // 1. Add classifications from templates (availableClassifications prop)
     if (availableClassifications && Object.keys(availableClassifications).length > 0) {
-      // Merge all classification values from all node types
-      const allValues = Object.values(availableClassifications).flat()
-      return [...new Set(allValues)]
+      Object.values(availableClassifications).flat().forEach(c => combined.add(c))
     }
-    return FALLBACK_CLASSIFICATIONS
-  }
+
+    // 2. Add actual classifications from graph data
+    graphClassifications.forEach(c => combined.add(c))
+
+    // 3. If nothing available, use fallback
+    if (combined.size === 0) {
+      return FALLBACK_CLASSIFICATIONS
+    }
+
+    return [...combined].sort()
+  }, [availableClassifications, graphClassifications])
 
   // Load dynamic node types
   const loadDynamicNodeTypes = useCallback(async () => {
@@ -156,10 +182,27 @@ export function EnrichmentRuleEditor({
     }
   }, [projectId])
 
-  // Load dynamic node types on mount
+  // P9-041: Load definition_types and classifications from graph node-types API
+  const loadGraphData = useCallback(async () => {
+    try {
+      // Load node types from new unified API endpoint
+      const nodeTypesData = await graphApi.getNodeTypes(projectId)
+      setGraphDefinitionTypes(nodeTypesData.definition_types)
+      setGraphClassifications(nodeTypesData.node_classifications)
+      // Store counts for display
+      setDefinitionTypeCounts(nodeTypesData.definition_type_counts || {})
+      setClassificationCounts(nodeTypesData.classification_counts || {})
+    } catch (err) {
+      console.error('Failed to load graph node types:', err)
+      // Don't show error - dropdown will be empty until graph is indexed
+    }
+  }, [projectId])
+
+  // Load dynamic node types and graph data on mount
   useEffect(() => {
     loadDynamicNodeTypes()
-  }, [loadDynamicNodeTypes])
+    loadGraphData()
+  }, [loadDynamicNodeTypes, loadGraphData])
 
   // Load rules
   const loadRules = useCallback(async () => {
@@ -206,12 +249,15 @@ export function EnrichmentRuleEditor({
         ? editingRule.node_classifications.split(',').map(c => c.trim()).filter(c => c)
         : null
 
+      // V2: Send definition_type (preferred) alongside node_type for backward compatibility
+      const definitionType = editingRule.node_type || null
       const request: CreateEnrichmentRuleRequest = {
         rule_name: editingRule.rule_name,
         description: editingRule.description || null,
         rule_type: editingRule.rule_type,
         path_pattern: editingRule.path_pattern || null,
-        node_type: editingRule.node_type || null,
+        node_type: definitionType, // @deprecated: kept for backward compatibility
+        definition_type: definitionType, // V2: preferred field
         node_classifications: classificationsArray && classificationsArray.length > 0 ? classificationsArray : null,
         // Match condition fields
         name_pattern: editingRule.name_pattern || null,
@@ -269,11 +315,17 @@ export function EnrichmentRuleEditor({
       setError('Enter a file path to test')
       return
     }
+    if (!testNodeType) {
+      setError('Select a node type to test')
+      return
+    }
 
     try {
+      // V2: Send definition_type (preferred) alongside node_type
       const result = await enrichmentRulesApi.testMatch(projectId, {
         file_path: testPath,
-        node_type: testNodeType,
+        node_type: testNodeType, // @deprecated
+        definition_type: testNodeType, // V2: preferred
       })
 
       if (result.matched_rule) {
@@ -294,13 +346,16 @@ export function EnrichmentRuleEditor({
 
   // Edit existing rule
   const handleEdit = (rule: EnrichmentRule) => {
+    // V2: Use getDefinitionType to prefer definition_type over node_type
+    const defType = getDefinitionType(rule)
     setEditingRule({
       id: rule.id,
       rule_name: rule.rule_name,
       description: rule.description || '',
       rule_type: rule.rule_type,
       path_pattern: rule.path_pattern || '',
-      node_type: rule.node_type || '',
+      node_type: defType, // Form field still uses node_type internally
+      definition_type: defType,
       node_classifications: rule.node_classifications ? rule.node_classifications.join(', ') : '',  // P9-040
       // Match condition fields
       name_pattern: rule.name_pattern || '',
@@ -481,41 +536,91 @@ export function EnrichmentRuleEditor({
                 className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
               >
                 <option value="">Any</option>
-                {getAllNodeTypes().map((type: string) => (
-                  <option key={type} value={type}>{type}</option>
-                ))}
+                {getAllNodeTypes().map((type: string) => {
+                  const count = definitionTypeCounts[type] || 0
+                  const label = count > 0 ? `${type} (${count})` : type
+                  return (
+                    <option key={type} value={type}>{label}</option>
+                  )
+                })}
               </select>
-              {dynamicNodeTypes.length > 0 && (
+              {(dynamicNodeTypes.length > 0 || graphDefinitionTypes.length > 0) && (
                 <p className="text-xs text-gray-500 mt-1">
-                  Includes {dynamicNodeTypes.length} dynamic node type(s)
+                  {graphDefinitionTypes.length > 0 && (
+                    <span className="text-green-600">{graphDefinitionTypes.length} from graph</span>
+                  )}
+                  {dynamicNodeTypes.length > 0 && graphDefinitionTypes.length > 0 && ', '}
+                  {dynamicNodeTypes.length > 0 && (
+                    <span className="text-purple-600">{dynamicNodeTypes.length} dynamic</span>
+                  )}
+                </p>
+              )}
+              {graphDefinitionTypes.length === 0 && dynamicNodeTypes.length === 0 && (
+                <p className="text-xs text-gray-400 mt-1">
+                  Index project to populate node types
                 </p>
               )}
             </div>
           </div>
 
-          {/* P9-040: Node Classifications */}
+          {/* P9-040: Node Classifications - Multi-select dropdown */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Node Classifications (Step 1 result)
             </label>
-            <input
-              type="text"
-              value={editingRule.node_classifications}
-              onChange={(e) => setEditingRule({ ...editingRule, node_classifications: e.target.value })}
-              placeholder="e.g., Entity, Service, Controller"
-              className="w-full font-mono border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
-            />
-            <p className="text-xs text-gray-500 mt-1">
-              Comma-separated classifications to match (match ANY). Values from Two-Step Enrichment Step 1.
-              {availableClassifications && Object.keys(availableClassifications).length > 0 && (
-                <span className="text-green-600 ml-1">(Using project's classification templates)</span>
-              )}
-            </p>
-            {/* Show available classifications as suggestions */}
-            {getClassificationOptions().length > 0 && (
-              <div className="mt-2">
-                <span className="text-xs text-gray-500">Available: </span>
-                <span className="text-xs text-blue-600">{getClassificationOptions().join(', ')}</span>
+            {getClassificationOptions().length > 0 ? (
+              <div className="space-y-2">
+                <select
+                  multiple
+                  value={editingRule.node_classifications ? editingRule.node_classifications.split(',').map(s => s.trim()).filter(Boolean) : []}
+                  onChange={(e) => {
+                    const selectedOptions = Array.from(e.target.selectedOptions, option => option.value)
+                    setEditingRule({ ...editingRule, node_classifications: selectedOptions.join(', ') })
+                  }}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500 min-h-[100px]"
+                >
+                  {getClassificationOptions().map((classification: string) => {
+                    const count = classificationCounts[classification] || 0
+                    const label = count > 0 ? `${classification} (${count})` : classification
+                    return (
+                      <option key={classification} value={classification}>{label}</option>
+                    )
+                  })}
+                </select>
+                <p className="text-xs text-gray-500">
+                  Hold Ctrl/Cmd to select multiple. Match ANY selected classification.
+                  {graphClassifications.length > 0 && (
+                    <span className="text-green-600 ml-1">({graphClassifications.length} from graph)</span>
+                  )}
+                </p>
+                {editingRule.node_classifications && (
+                  <div className="flex flex-wrap gap-1">
+                    {editingRule.node_classifications.split(',').map(s => s.trim()).filter(Boolean).map((c, i) => (
+                      <span
+                        key={i}
+                        className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700"
+                      >
+                        {c}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const current = editingRule.node_classifications.split(',').map(s => s.trim()).filter(Boolean)
+                            const updated = current.filter(x => x !== c)
+                            setEditingRule({ ...editingRule, node_classifications: updated.join(', ') })
+                          }}
+                          className="ml-1 text-orange-500 hover:text-orange-700"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-500">
+                <p>No classifications available.</p>
+                <p className="text-xs mt-1">Run classification on your project first to see available options.</p>
               </div>
             )}
           </div>
@@ -656,7 +761,8 @@ export function EnrichmentRuleEditor({
                   </td>
                   <td className="px-4 py-3 font-mono text-xs">
                     {rule.path_pattern && <div title={rule.path_pattern}>{rule.path_pattern}</div>}
-                    {rule.node_type && <div className="text-purple-600">{rule.node_type}</div>}
+                    {/* V2: Use getDefinitionType for display (prefers definition_type) */}
+                    {getDefinitionType(rule) && <div className="text-purple-600">{getDefinitionType(rule)}</div>}
                     {rule.node_classifications && rule.node_classifications.length > 0 && (
                       <div className="text-orange-600" title="Node Classifications (match ANY)">
                         [{rule.node_classifications.join(', ')}]
@@ -765,11 +871,16 @@ export function EnrichmentRuleEditor({
               value={testNodeType}
               onChange={(e) => setTestNodeType(e.target.value)}
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+              disabled={getAllNodeTypes().length === 0}
             >
+              <option value="">Select type...</option>
               {getAllNodeTypes().map((type: string) => (
                 <option key={type} value={type}>{type}</option>
               ))}
             </select>
+            {getAllNodeTypes().length === 0 && (
+              <p className="text-xs text-gray-400 mt-1">Index project first</p>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-3">

@@ -66,17 +66,17 @@ pub fn extract_bearer_token(auth_header: &str) -> Result<String, AppError> {
     Ok(auth_header[7..].to_string())
 }
 
-/// Access token expiration in minutes
-const ACCESS_TOKEN_EXPIRATION_MINUTES: i64 = 15;
+/// Access token expiration in hours
+const ACCESS_TOKEN_EXPIRATION_HOURS: i64 = 24;
 
-/// Generate an access token (short-lived, for API requests)
+/// Generate an access token (for API requests)
 pub fn generate_access_token(
     user_id: &str,
     email: &str,
     secret: &str,
 ) -> Result<String, AppError> {
     let now = Utc::now();
-    let expiration = now + Duration::minutes(ACCESS_TOKEN_EXPIRATION_MINUTES);
+    let expiration = now + Duration::hours(ACCESS_TOKEN_EXPIRATION_HOURS);
 
     let claims = Claims {
         sub: user_id.to_string(),

@@ -19,6 +19,7 @@ pub mod selective_enrichment;
 pub mod file_enrichment;
 pub mod summary_embedding;
 pub mod code_embedding;
+pub mod mcp;
 
 pub use auth::*;
 pub use graph::*;
@@ -36,4 +37,5 @@ pub use classification_templates::*;
 pub use export::*;
 pub use selective_enrichment::*;
 pub use file_enrichment::*;
-// Note: summary_embedding and code_embedding routes are configured in main.rs
+pub use mcp::*;
+// Note: summary_embedding, code_embedding, and mcp routes are configured in main.rs

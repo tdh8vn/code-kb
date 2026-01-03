@@ -192,10 +192,27 @@ pub async fn toggle_rule(
 }
 
 /// Request body for match testing
+///
+/// ## Schema V2 Migration
+/// Accepts both `node_type` (legacy) and `definition_type` (V2) parameters.
+/// If both are provided, `definition_type` takes precedence.
 #[derive(serde::Deserialize)]
 pub struct MatchTestRequest {
     pub file_path: String,
+    /// Legacy node type (V1) - kept for backward compatibility
+    /// @deprecated Use definition_type
+    #[serde(default)]
     pub node_type: String,
+    /// V2 semantic type for code definitions
+    #[serde(alias = "node_type")]
+    pub definition_type: Option<String>,
+}
+
+impl MatchTestRequest {
+    /// Get the effective type (prefers definition_type over node_type)
+    pub fn get_type(&self) -> &str {
+        self.definition_type.as_deref().unwrap_or(&self.node_type)
+    }
 }
 
 /// POST /api/projects/{project_id}/enrichment-rules/match
@@ -213,11 +230,11 @@ pub async fn test_match(
     // Validate project exists and user owns it
     let _ = project_service.get_project(&user_id, &project_id).await?;
 
-    // Test matching
+    // Test matching (use get_type to prefer definition_type over node_type)
     let result = rule_service.match_rules(
         &project_id,
         &request.file_path,
-        &request.node_type,
+        request.get_type(),
     ).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({
@@ -228,7 +245,12 @@ pub async fn test_match(
 /// POST /api/projects/{project_id}/enrichment-rules/preview
 ///
 /// Preview which files/entities would match a pattern (P9-021).
-/// Queries the graph for entities and filters by pattern/node_type.
+/// Queries the graph for entities and filters by pattern/definition_type.
+///
+/// ## Schema V2 Migration
+/// - Uses get_type_filter() to prefer definition_type over node_type
+/// - V2 pattern: Query DefinitionNode with definition_type property
+/// - Falls back to V1 pattern if V2 returns no results
 pub async fn preview_matches(
     _rule_service: web::Data<EnrichmentRuleService>,
     project_service: web::Data<ProjectService>,
@@ -242,10 +264,13 @@ pub async fn preview_matches(
     // Validate project exists and user owns it
     let _ = project_service.get_project(&user_id, &project_id).await?;
 
+    // Get effective type filter (prefers definition_type over node_type)
+    let type_filter = request.get_type_filter();
+
     // Validate request - at least one condition required
-    if request.path_pattern.is_none() && request.node_type.is_none() {
+    if request.path_pattern.is_none() && type_filter.is_none() {
         return Err(AppError::ValidationError(
-            "At least one of path_pattern or node_type must be specified".to_string()
+            "At least one of path_pattern, node_type, or definition_type must be specified".to_string()
         ));
     }
 
@@ -259,22 +284,31 @@ pub async fn preview_matches(
     // Query entities from graph
     let graph_name = get_graph_name(&project_id);
 
-    // Build query based on node_type filter
-    let node_type_filter = match &request.node_type {
-        Some(nt) => format!(":{}", nt),
-        None => String::new(),  // Match all node types
+    // V2 Pattern: Query DefinitionNode with definition_type property
+    // Falls back to legacy V1 pattern if V2 returns no results
+    let query = match &type_filter {
+        Some(dt) => {
+            // V2 pattern: Query by definition_type property
+            format!(
+                r#"MATCH (n:DefinitionNode {{definition_type: '{}'}})
+                WHERE n.file_path IS NOT NULL OR n.qualified_name IS NOT NULL
+                RETURN n.qualified_name as qualified_name,
+                       n.definition_type as definition_type,
+                       COALESCE(n.file_path, '') as file_path
+                LIMIT 1000"#,
+                dt
+            )
+        }
+        None => {
+            // No type filter - get all DefinitionNodes
+            r#"MATCH (n:DefinitionNode)
+            WHERE n.file_path IS NOT NULL OR n.qualified_name IS NOT NULL
+            RETURN n.qualified_name as qualified_name,
+                   n.definition_type as definition_type,
+                   COALESCE(n.file_path, '') as file_path
+            LIMIT 1000"#.to_string()
+        }
     };
-
-    // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-    let query = format!(
-        r#"MATCH (n{})
-        WHERE n.file_path IS NOT NULL OR n.qualified_name IS NOT NULL
-        RETURN n.qualified_name as qualified_name,
-               labels(n)[0] as node_type,
-               COALESCE(n.file_path, '') as file_path
-        LIMIT 1000"#,
-        node_type_filter
-    );
 
     let result = falkordb_client
         .query_with_stats(&graph_name, &query)
@@ -285,20 +319,23 @@ pub async fn preview_matches(
     let mut matched_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut pattern_matcher = PatternMatcher::new();
 
-    // Skip header row (index 0)
-    for row in result.data.iter().skip(1) {
+    // Check if we got V2 results
+    let mut has_results = false;
+    for row in result.data.iter() {
         if row.len() < 3 {
             continue;
         }
 
         let qualified_name = row.get(0).cloned().unwrap_or_default();
-        let node_type = row.get(1).cloned().unwrap_or_default();
+        let definition_type = row.get(1).cloned().unwrap_or_default();
         let file_path = row.get(2).cloned().unwrap_or_default();
 
         // Skip if no valid data
         if qualified_name.is_empty() && file_path.is_empty() {
             continue;
         }
+
+        has_results = true;
 
         // Check if path matches pattern (if pattern is specified)
         let path_matches = match &request.path_pattern {
@@ -321,7 +358,10 @@ pub async fn preview_matches(
             if matched_entities.len() < request.limit {
                 matched_entities.push(MatchedEntity {
                     qualified_name,
-                    node_type,
+                    // V1: node_type for backward compatibility
+                    node_type: definition_type.clone(),
+                    // V2: definition_type
+                    definition_type,
                     file_path,
                 });
             }

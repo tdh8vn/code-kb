@@ -38,6 +38,7 @@ pub mod affected_scope;
 pub mod error;
 pub mod graph_updater;
 pub mod ingestor;
+pub mod ingestor_v2;
 pub mod property_value;
 pub mod realtime_updater;
 pub mod smart_calls_updater;
@@ -63,3 +64,4 @@ pub use realtime_updater::{
     RealtimeConfig, RealtimeUpdateResult, RealtimeUpdater, RealtimeUpdaterBuilder,
     WatcherHandle, watch_with_callback,
 };
+pub use ingestor_v2::{BufferedNodeV2, BufferedRelationshipV2};

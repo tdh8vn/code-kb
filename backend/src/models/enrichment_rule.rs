@@ -371,15 +371,31 @@ impl Default for RuleMatchResult {
 }
 
 /// Request to preview which files/entities match a pattern
+///
+/// ## Schema V2 Migration
+/// Accepts both `node_type` (legacy) and `definition_type` (V2) parameters.
+/// If both are provided, `definition_type` takes precedence.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreviewMatchesRequest {
     /// Path pattern to test
     pub path_pattern: Option<String>,
-    /// Node type to match
+    /// Legacy node type filter (V1) - kept for backward compatibility
+    /// @deprecated Use definition_type
     pub node_type: Option<String>,
+    /// V2 semantic type filter
+    /// Values: Class, Interface, Enum, Function, Method, Constructor, etc.
+    #[serde(alias = "node_type")]
+    pub definition_type: Option<String>,
     /// Maximum number of results to return
     #[serde(default = "default_limit")]
     pub limit: usize,
+}
+
+impl PreviewMatchesRequest {
+    /// Get the effective type filter (prefers definition_type over node_type)
+    pub fn get_type_filter(&self) -> Option<&String> {
+        self.definition_type.as_ref().or(self.node_type.as_ref())
+    }
 }
 
 fn default_limit() -> usize {
@@ -397,10 +413,15 @@ pub struct PreviewMatchesResponse {
     pub sample_entities: Vec<MatchedEntity>,
 }
 
+/// Matched entity with both legacy and V2 schema support
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchedEntity {
     pub qualified_name: String,
+    /// Legacy node type (V1) - kept for backward compatibility
+    /// @deprecated Use definition_type
     pub node_type: String,
+    /// V2 semantic type for code definitions
+    pub definition_type: String,
     pub file_path: String,
 }
 

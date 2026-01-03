@@ -1,8 +1,16 @@
-//! FalkorDB Ingestor for batched graph writes.
+//! FalkorDB Ingestor for batched graph writes (Schema V2).
 //!
 //! This module provides the `FalkorDBIngestor` which buffers nodes and
 //! relationships in memory and flushes them to FalkorDB in configurable
 //! batches using Cypher MERGE queries with UNWIND for optimal performance.
+//!
+//! ## Schema V2 Changes
+//!
+//! - Code entities (Class, Function, Method, etc.) are stored as `DefinitionNode`
+//!   with `definition_type` property instead of separate labels
+//! - Uses `fqn` as primary key instead of `qualified_name`
+//! - File nodes use `FileNode` label, directories use `DirectoryNode`
+//! - All nodes include `project_id` for tenant isolation
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -149,7 +157,8 @@ pub struct IngestorStats {
 /// ```
 pub struct FalkorDBIngestor {
     /// FalkorDB client for database operations
-    client: FalkorDBClient,
+    /// Made pub(crate) for V2 ingestor access
+    pub(crate) client: FalkorDBClient,
     /// Graph name (project_{project_id})
     graph_name: String,
     /// Configuration
@@ -216,23 +225,52 @@ impl FalkorDBIngestor {
         self.relationship_buffer.read().unwrap().len()
     }
 
-    /// Initialize the graph (create if needed with indexes).
+    /// Initialize the graph with V2 schema indexes.
+    ///
+    /// Creates indexes for V2 node types:
+    /// - DefinitionNode: fqn (primary key), definition_type, file_path, project_id
+    /// - FileNode: path, project_id
+    /// - DirectoryNode: path, project_id
+    /// - Feature: code, tenant_id
+    /// - SummaryChunk, CodeChunk: parent_qualified_name, project_id
     pub fn initialize_graph(&self) -> IndexingResult<()> {
-        info!("Initializing graph: {}", self.graph_name);
+        info!("Initializing graph (V2 schema): {}", self.graph_name);
 
         // Create graph with a simple query
         self.client
             .create_graph(&self.graph_name)
             .map_err(|e| IndexingError::connection_error(e.to_string()))?;
 
-        // Create indexes for common lookups
+        // V2 Schema Indexes
         let index_queries = vec![
-            "CREATE INDEX FOR (n:Function) ON (n.qualified_name)",
-            "CREATE INDEX FOR (n:Class) ON (n.qualified_name)",
-            "CREATE INDEX FOR (n:Method) ON (n.qualified_name)",
-            "CREATE INDEX FOR (n:Module) ON (n.qualified_name)",
-            "CREATE INDEX FOR (n:Package) ON (n.qualified_name)",
-            "CREATE INDEX FOR (n:File) ON (n.path)",
+            // DefinitionNode indexes (primary schema for code entities)
+            "CREATE INDEX FOR (n:DefinitionNode) ON (n.fqn)",
+            "CREATE INDEX FOR (n:DefinitionNode) ON (n.definition_type)",
+            "CREATE INDEX FOR (n:DefinitionNode) ON (n.file_path)",
+            "CREATE INDEX FOR (n:DefinitionNode) ON (n.project_id)",
+            // FileNode indexes
+            "CREATE INDEX FOR (n:FileNode) ON (n.path)",
+            "CREATE INDEX FOR (n:FileNode) ON (n.project_id)",
+            // DirectoryNode indexes
+            "CREATE INDEX FOR (n:DirectoryNode) ON (n.path)",
+            "CREATE INDEX FOR (n:DirectoryNode) ON (n.project_id)",
+            // ExternalPackage indexes
+            "CREATE INDEX FOR (n:ExternalPackage) ON (n.name)",
+            "CREATE INDEX FOR (n:ExternalPackage) ON (n.project_id)",
+            // ImportedSymbolNode indexes
+            "CREATE INDEX FOR (n:ImportedSymbolNode) ON (n.name)",
+            "CREATE INDEX FOR (n:ImportedSymbolNode) ON (n.file_path)",
+            // Feature indexes
+            "CREATE INDEX FOR (n:Feature) ON (n.code)",
+            "CREATE INDEX FOR (n:Feature) ON (n.tenant_id)",
+            // SummaryChunk indexes
+            "CREATE INDEX FOR (n:SummaryChunk) ON (n.parent_qualified_name)",
+            "CREATE INDEX FOR (n:SummaryChunk) ON (n.project_id)",
+            // CodeChunk indexes
+            "CREATE INDEX FOR (n:CodeChunk) ON (n.parent_qualified_name)",
+            "CREATE INDEX FOR (n:CodeChunk) ON (n.project_id)",
+            // Legacy compatibility - support queries using qualified_name
+            "CREATE INDEX FOR (n:DefinitionNode) ON (n.qualified_name)",
         ];
 
         for query in index_queries {
@@ -240,6 +278,7 @@ impl FalkorDBIngestor {
             let _ = self.client.query(&self.graph_name, query);
         }
 
+        info!("Graph initialized with V2 schema indexes");
         Ok(())
     }
 
@@ -443,78 +482,78 @@ impl FalkorDBIngestor {
     }
 
     // ========================================================================
-    // Delete Operations (for real-time updates)
+    // Delete Operations (V2 Schema - for real-time updates)
     // ========================================================================
 
-    /// Delete all nodes and relationships where the qualified_name starts with the given prefix.
+    /// Delete all nodes and relationships where the fqn/qualified_name starts with the given prefix.
     ///
     /// This is used when a file is removed or modified to clean up stale data.
+    /// V2 Schema: Uses fqn as primary key with qualified_name fallback.
+    ///
     /// Deletes:
-    /// 1. Module node with matching qualified_name
-    /// 2. All Function/Class/Method nodes under that module
-    /// 3. All CALLS relationships where caller or callee matches the prefix
-    /// 4. All DEFINES/DEFINES_METHOD relationships from the module
+    /// 1. DefinitionNode (Module, Function, Class, Method) with matching fqn
+    /// 2. All relationships involving these nodes
     ///
     /// # Arguments
     /// * `qn_prefix` - Qualified name prefix (e.g., "project.module" removes project.module.*)
     pub fn delete_by_qualified_name_prefix(&self, qn_prefix: &str) -> IndexingResult<()> {
         info!("Deleting nodes and relationships with prefix: {}", qn_prefix);
+        let escaped_prefix = escape_cypher_string(qn_prefix);
 
-        // First, delete relationships involving nodes with this prefix
-        // Delete CALLS relationships where either side matches
+        // V2 Schema: Delete CALLS relationships using fqn or qualified_name
         let delete_calls_query = format!(
             r#"
             MATCH (a)-[r:CALLS]->(b)
-            WHERE a.qualified_name STARTS WITH '{}' OR b.qualified_name STARTS WITH '{}'
+            WHERE (a.fqn STARTS WITH '{}' OR a.qualified_name STARTS WITH '{}')
+               OR (b.fqn STARTS WITH '{}' OR b.qualified_name STARTS WITH '{}')
             DELETE r
             "#,
-            escape_cypher_string(qn_prefix),
-            escape_cypher_string(qn_prefix)
+            escaped_prefix, escaped_prefix, escaped_prefix, escaped_prefix
         );
         self.execute_with_retry(&delete_calls_query)?;
 
-        // Delete DEFINES/DEFINES_METHOD relationships from this module
+        // Delete DEFINES/DEFINES_METHOD/FILE_DEFINES relationships
         let delete_defines_query = format!(
             r#"
-            MATCH (m)-[r:DEFINES|DEFINES_METHOD]->(n)
-            WHERE m.qualified_name STARTS WITH '{}'
+            MATCH (m)-[r:DEFINES|DEFINES_METHOD|FILE_DEFINES]->(n)
+            WHERE m.fqn STARTS WITH '{}' OR m.qualified_name STARTS WITH '{}' OR m.path STARTS WITH '{}'
             DELETE r
             "#,
-            escape_cypher_string(qn_prefix)
+            escaped_prefix, escaped_prefix, escaped_prefix
         );
         self.execute_with_retry(&delete_defines_query)?;
 
-        // Delete INHERITS/IMPLEMENTS relationships involving this module's classes
+        // Delete INHERITS/IMPLEMENTS relationships
         let delete_inheritance_query = format!(
             r#"
             MATCH (a)-[r:INHERITS|IMPLEMENTS]->(b)
-            WHERE a.qualified_name STARTS WITH '{}' OR b.qualified_name STARTS WITH '{}'
+            WHERE (a.fqn STARTS WITH '{}' OR a.qualified_name STARTS WITH '{}')
+               OR (b.fqn STARTS WITH '{}' OR b.qualified_name STARTS WITH '{}')
             DELETE r
             "#,
-            escape_cypher_string(qn_prefix),
-            escape_cypher_string(qn_prefix)
+            escaped_prefix, escaped_prefix, escaped_prefix, escaped_prefix
         );
         self.execute_with_retry(&delete_inheritance_query)?;
 
-        // Delete IMPORTS relationships from this module
+        // Delete IMPORTS/FILE_IMPORTS relationships
         let delete_imports_query = format!(
             r#"
-            MATCH (m)-[r:IMPORTS]->(n)
-            WHERE m.qualified_name STARTS WITH '{}'
+            MATCH (m)-[r:IMPORTS|FILE_IMPORTS]->(n)
+            WHERE m.fqn STARTS WITH '{}' OR m.qualified_name STARTS WITH '{}' OR m.path STARTS WITH '{}'
             DELETE r
             "#,
-            escape_cypher_string(qn_prefix)
+            escaped_prefix, escaped_prefix, escaped_prefix
         );
         self.execute_with_retry(&delete_imports_query)?;
 
-        // Now delete the nodes themselves (Functions, Classes, Methods, Module)
+        // Delete DefinitionNode, FileNode, DirectoryNode matching prefix
         let delete_nodes_query = format!(
             r#"
             MATCH (n)
-            WHERE n.qualified_name STARTS WITH '{}'
+            WHERE n.fqn STARTS WITH '{}' OR n.qualified_name STARTS WITH '{}' OR n.path STARTS WITH '{}'
             DETACH DELETE n
             "#,
-            escape_cypher_string(qn_prefix)
+            escaped_prefix, escaped_prefix, escaped_prefix
         );
         self.execute_with_retry(&delete_nodes_query)?;
 
@@ -522,44 +561,92 @@ impl FalkorDBIngestor {
         Ok(())
     }
 
-    /// Delete a specific node by its qualified name.
+    /// Delete a specific node by its fqn/qualified_name (V2 Schema).
     ///
     /// Also deletes all relationships connected to this node.
     pub fn delete_node(&self, qualified_name: &str) -> IndexingResult<()> {
+        let escaped_qn = escape_cypher_string(qualified_name);
         let query = format!(
             r#"
-            MATCH (n {{qualified_name: '{}'}})
+            MATCH (n)
+            WHERE n.fqn = '{}' OR n.qualified_name = '{}'
             DETACH DELETE n
             "#,
-            escape_cypher_string(qualified_name)
+            escaped_qn, escaped_qn
         );
         self.execute_with_retry(&query)
     }
 
-    /// Delete all CALLS relationships for a specific caller.
+    /// Delete all CALLS relationships for a specific caller (V2 Schema).
     ///
     /// Used when re-processing a function to update its calls.
     pub fn delete_calls_from(&self, caller_qn: &str) -> IndexingResult<()> {
+        let escaped_qn = escape_cypher_string(caller_qn);
         let query = format!(
             r#"
-            MATCH (caller {{qualified_name: '{}'}})-[r:CALLS]->()
+            MATCH (caller)-[r:CALLS]->()
+            WHERE caller.fqn = '{}' OR caller.qualified_name = '{}'
             DELETE r
             "#,
-            escape_cypher_string(caller_qn)
+            escaped_qn, escaped_qn
         );
         self.execute_with_retry(&query)
     }
 
-    /// Delete File node by path.
+    /// Delete FileNode by path (V2 Schema).
     pub fn delete_file_by_path(&self, file_path: &str) -> IndexingResult<()> {
+        let escaped_path = escape_cypher_string(file_path);
         let query = format!(
             r#"
-            MATCH (f:File {{path: '{}'}})
+            MATCH (f:FileNode {{path: '{}'}})
             DETACH DELETE f
             "#,
-            escape_cypher_string(file_path)
+            escaped_path
         );
         self.execute_with_retry(&query)
+    }
+
+    /// Delete all nodes and relationships for a specific file by path (V2 Schema).
+    ///
+    /// This deletes:
+    /// 1. The FileNode itself
+    /// 2. All DefinitionNodes defined in this file
+    /// 3. All ImportedSymbolNodes from this file
+    pub fn delete_file_data(&self, file_path: &str) -> IndexingResult<()> {
+        let escaped_path = escape_cypher_string(file_path);
+
+        // Delete all DefinitionNodes in this file
+        let delete_definitions_query = format!(
+            r#"
+            MATCH (n:DefinitionNode {{file_path: '{}'}})
+            DETACH DELETE n
+            "#,
+            escaped_path
+        );
+        self.execute_with_retry(&delete_definitions_query)?;
+
+        // Delete all ImportedSymbolNodes from this file
+        let delete_imports_query = format!(
+            r#"
+            MATCH (n:ImportedSymbolNode {{file_path: '{}'}})
+            DETACH DELETE n
+            "#,
+            escaped_path
+        );
+        self.execute_with_retry(&delete_imports_query)?;
+
+        // Delete the FileNode itself
+        let delete_file_query = format!(
+            r#"
+            MATCH (f:FileNode {{path: '{}'}})
+            DETACH DELETE f
+            "#,
+            escaped_path
+        );
+        self.execute_with_retry(&delete_file_query)?;
+
+        info!("Deleted all data for file: {}", file_path);
+        Ok(())
     }
 
     // ========================================================================
@@ -695,42 +782,141 @@ impl GraphIngestor for FalkorDBIngestor {
 }
 
 // ============================================================================
-// Query Builders
+// Query Builders (V2 Schema)
 // ============================================================================
 
-/// Build a MERGE query for a batch of nodes of the same type.
+/// Check if a NodeType is a code entity (should be stored as DefinitionNode)
+fn is_code_entity_type(node_type: &NodeType) -> bool {
+    matches!(
+        node_type,
+        NodeType::Function
+            | NodeType::Class
+            | NodeType::Method
+            | NodeType::Module
+            | NodeType::Interface
+            | NodeType::Enum
+            | NodeType::Constructor
+            | NodeType::Type
+            | NodeType::DynamicNode
+    )
+}
+
+/// Get the V2 label for a NodeType
+fn get_v2_label(node_type: &NodeType) -> &'static str {
+    match node_type {
+        // Code entities → DefinitionNode
+        NodeType::Function
+        | NodeType::Class
+        | NodeType::Method
+        | NodeType::Module
+        | NodeType::Interface
+        | NodeType::Enum
+        | NodeType::Constructor
+        | NodeType::Type
+        | NodeType::DynamicNode => "DefinitionNode",
+        // Structural nodes
+        NodeType::File => "FileNode",
+        NodeType::Package | NodeType::Folder => "DirectoryNode",
+        NodeType::ExternalPackage => "ExternalPackage",
+        NodeType::Feature => "Feature",
+        NodeType::SummaryChunk => "SummaryChunk",
+        NodeType::CodeChunk => "CodeChunk",
+        // Default to DefinitionNode for unknown types
+        _ => "DefinitionNode",
+    }
+}
+
+/// Build a MERGE query for a batch of nodes of the same type (V2 Schema).
+///
+/// V2 Schema changes:
+/// - Code entities (Function, Class, Method, etc.) → DefinitionNode with definition_type property
+/// - File → FileNode with path as key
+/// - Package/Folder → DirectoryNode with path as key
+/// - Uses fqn as primary key (with qualified_name fallback)
 fn build_node_merge_query(node_type: &NodeType, nodes: &[&BufferedNode]) -> String {
     if nodes.is_empty() {
         return String::new();
     }
 
-    let label = node_type.as_str();
+    let v2_label = get_v2_label(node_type);
+    let is_code_entity = is_code_entity_type(node_type);
+    let definition_type = node_type.as_str();
 
-    // Build the list of node data
+    // Build the list of node data with V2 properties
     let node_data: Vec<String> = nodes
         .iter()
         .map(|node| {
-            let props: Vec<String> = node
+            let mut props: Vec<String> = node
                 .properties
                 .iter()
-                .map(|(k, v)| format!("{}: {}", k, v.to_cypher()))
+                .map(|(k, v)| {
+                    // Map qualified_name to fqn for V2 schema
+                    let key = if k == "qualified_name" { "fqn" } else { k };
+                    format!("{}: {}", key, v.to_cypher())
+                })
                 .collect();
+
+            // Add definition_type for code entities
+            if is_code_entity {
+                props.push(format!("definition_type: '{}'", definition_type));
+            }
+
+            // Keep qualified_name for backward compatibility
+            if let Some(qn) = node.properties.get("qualified_name") {
+                if !node.properties.contains_key("fqn") {
+                    // fqn is already added via the mapping above,
+                    // but ensure qualified_name is also set for legacy queries
+                    props.push(format!("qualified_name: {}", qn.to_cypher()));
+                }
+            }
+
             format!("{{{}}}", props.join(", "))
         })
         .collect();
 
-    // Build UNWIND MERGE query
-    // Note: qualified_name is the unique key for MERGE
-    format!(
-        "UNWIND [{}] AS props \
-         MERGE (n:{} {{qualified_name: props.qualified_name}}) \
-         SET n += props",
-        node_data.join(", "),
-        label
-    )
+    // Build UNWIND MERGE query based on node type
+    if is_code_entity {
+        // Code entities use fqn as primary key
+        format!(
+            "UNWIND [{}] AS props \
+             MERGE (n:{} {{fqn: props.fqn}}) \
+             SET n += props",
+            node_data.join(", "),
+            v2_label
+        )
+    } else if matches!(node_type, NodeType::File) {
+        // FileNode uses path as primary key
+        format!(
+            "UNWIND [{}] AS props \
+             MERGE (n:{} {{path: props.path}}) \
+             SET n += props",
+            node_data.join(", "),
+            v2_label
+        )
+    } else if matches!(node_type, NodeType::Package | NodeType::Folder) {
+        // DirectoryNode uses path as primary key
+        format!(
+            "UNWIND [{}] AS props \
+             MERGE (n:{} {{path: props.path}}) \
+             SET n += props",
+            node_data.join(", "),
+            v2_label
+        )
+    } else {
+        // Other nodes use qualified_name/fqn as key
+        format!(
+            "UNWIND [{}] AS props \
+             MERGE (n:{} {{fqn: props.fqn}}) \
+             SET n += props",
+            node_data.join(", "),
+            v2_label
+        )
+    }
 }
 
-/// Build a MERGE query for a batch of relationships of the same type.
+/// Build a MERGE query for a batch of relationships of the same type (V2 Schema).
+///
+/// V2 Schema: Uses fqn as primary key with qualified_name fallback for matching nodes.
 fn build_relationship_merge_query(
     rel_type: &RelationshipType,
     relationships: &[&BufferedRelationship],
@@ -761,11 +947,12 @@ fn build_relationship_merge_query(
         })
         .collect();
 
-    // Build UNWIND MATCH MERGE query
+    // V2 Schema: Match using fqn (primary) OR qualified_name (fallback)
+    // This ensures compatibility with both V2 nodes and any remaining V1 nodes
     format!(
         "UNWIND [{}] AS rel \
-         MATCH (a {{qualified_name: rel.from_qn}}) \
-         MATCH (b {{qualified_name: rel.to_qn}}) \
+         MATCH (a) WHERE a.fqn = rel.from_qn OR a.qualified_name = rel.from_qn \
+         MATCH (b) WHERE b.fqn = rel.to_qn OR b.qualified_name = rel.to_qn \
          MERGE (a)-[r:{}]->(b)",
         rel_data.join(", "),
         rel_label
@@ -781,7 +968,7 @@ fn escape_cypher(s: &str) -> String {
 }
 
 // ============================================================================
-// Tests
+// Tests (V2 Schema)
 // ============================================================================
 
 #[cfg(test)]
@@ -797,7 +984,37 @@ mod tests {
     }
 
     #[test]
-    fn test_build_node_merge_query() {
+    fn test_is_code_entity_type() {
+        assert!(is_code_entity_type(&NodeType::Function));
+        assert!(is_code_entity_type(&NodeType::Class));
+        assert!(is_code_entity_type(&NodeType::Method));
+        assert!(is_code_entity_type(&NodeType::Module));
+        assert!(is_code_entity_type(&NodeType::Interface));
+        assert!(is_code_entity_type(&NodeType::Enum));
+        assert!(is_code_entity_type(&NodeType::Constructor));
+        assert!(is_code_entity_type(&NodeType::DynamicNode));
+        // Non-code entity types
+        assert!(!is_code_entity_type(&NodeType::File));
+        assert!(!is_code_entity_type(&NodeType::Package));
+        assert!(!is_code_entity_type(&NodeType::Folder));
+    }
+
+    #[test]
+    fn test_get_v2_label() {
+        // Code entities → DefinitionNode
+        assert_eq!(get_v2_label(&NodeType::Function), "DefinitionNode");
+        assert_eq!(get_v2_label(&NodeType::Class), "DefinitionNode");
+        assert_eq!(get_v2_label(&NodeType::Method), "DefinitionNode");
+        assert_eq!(get_v2_label(&NodeType::Module), "DefinitionNode");
+        // Structural nodes
+        assert_eq!(get_v2_label(&NodeType::File), "FileNode");
+        assert_eq!(get_v2_label(&NodeType::Package), "DirectoryNode");
+        assert_eq!(get_v2_label(&NodeType::Folder), "DirectoryNode");
+        assert_eq!(get_v2_label(&NodeType::ExternalPackage), "ExternalPackage");
+    }
+
+    #[test]
+    fn test_build_node_merge_query_v2_code_entity() {
         let mut props = HashMap::new();
         props.insert("qualified_name".to_string(), PropertyValue::String("pkg.mod.func".to_string()));
         props.insert("name".to_string(), PropertyValue::String("func".to_string()));
@@ -810,15 +1027,53 @@ mod tests {
 
         let query = build_node_merge_query(&NodeType::Function, &[&node]);
 
+        // V2: Should use DefinitionNode label with fqn as key
         assert!(query.contains("UNWIND"));
         assert!(query.contains("MERGE"));
-        assert!(query.contains(":Function"));
-        assert!(query.contains("qualified_name"));
+        assert!(query.contains(":DefinitionNode"));
+        assert!(query.contains("fqn: props.fqn"));
+        assert!(query.contains("definition_type: 'Function'"));
         assert!(query.contains("pkg.mod.func"));
     }
 
     #[test]
-    fn test_build_relationship_merge_query() {
+    fn test_build_node_merge_query_v2_file_node() {
+        let mut props = HashMap::new();
+        props.insert("path".to_string(), PropertyValue::String("/src/main.rs".to_string()));
+        props.insert("name".to_string(), PropertyValue::String("main.rs".to_string()));
+
+        let node = BufferedNode {
+            node_type: NodeType::File,
+            properties: props,
+        };
+
+        let query = build_node_merge_query(&NodeType::File, &[&node]);
+
+        // V2: Should use FileNode label with path as key
+        assert!(query.contains(":FileNode"));
+        assert!(query.contains("path: props.path"));
+    }
+
+    #[test]
+    fn test_build_node_merge_query_v2_directory_node() {
+        let mut props = HashMap::new();
+        props.insert("path".to_string(), PropertyValue::String("/src".to_string()));
+        props.insert("name".to_string(), PropertyValue::String("src".to_string()));
+
+        let node = BufferedNode {
+            node_type: NodeType::Folder,
+            properties: props,
+        };
+
+        let query = build_node_merge_query(&NodeType::Folder, &[&node]);
+
+        // V2: Should use DirectoryNode label with path as key
+        assert!(query.contains(":DirectoryNode"));
+        assert!(query.contains("path: props.path"));
+    }
+
+    #[test]
+    fn test_build_relationship_merge_query_v2() {
         let rel = BufferedRelationship {
             from_qn: "pkg.caller".to_string(),
             rel_type: RelationshipType::Calls,
@@ -832,8 +1087,9 @@ mod tests {
         assert!(query.contains("MATCH"));
         assert!(query.contains("MERGE"));
         assert!(query.contains(":CALLS"));
-        assert!(query.contains("pkg.caller"));
-        assert!(query.contains("pkg.callee"));
+        // V2: Should match using fqn OR qualified_name
+        assert!(query.contains("a.fqn = rel.from_qn OR a.qualified_name = rel.from_qn"));
+        assert!(query.contains("b.fqn = rel.to_qn OR b.qualified_name = rel.to_qn"));
     }
 
     #[test]

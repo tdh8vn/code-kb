@@ -216,7 +216,8 @@ export function EnrichmentNodeTypeView({ plan, onConfigureTemplate, onManageRule
                           }`}>
                             <span className="text-xs text-gray-500 w-20">Rule #{rule.priority}</span>
                             <span className="flex-1 text-sm">
-                              {rule.path_pattern || rule.node_type || 'Default'}
+                              {/* V2: Prefer definition_type over node_type */}
+                              {rule.path_pattern || (rule as any).definition_type || rule.node_type || 'Default'}
                             </span>
                             <span className={`text-xs px-2 py-1 rounded ${
                               rule.is_selected ? 'bg-green-200 text-green-800' :

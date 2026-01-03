@@ -414,6 +414,44 @@ interface ClassificationTemplateEditorProps {
   isLoading: boolean
 }
 
+// Validate prompt template has proper JSON format instructions
+function validatePromptFormat(prompt: string): { valid: boolean; warnings: string[] } {
+  const warnings: string[] = []
+  const promptLower = prompt.toLowerCase()
+
+  // Check if prompt mentions JSON response format
+  const hasJsonInstruction =
+    promptLower.includes('json') ||
+    promptLower.includes('respond with') ||
+    promptLower.includes('return')
+
+  // Check if prompt has classifications array format
+  const hasClassificationsArray =
+    promptLower.includes('"classifications"') ||
+    promptLower.includes('classifications":') ||
+    promptLower.includes('["<value') ||
+    promptLower.includes('["value')
+
+  // Check for old singular format (potential issue)
+  const hasSingularFormat =
+    promptLower.includes('"classification":') &&
+    !promptLower.includes('"classifications":')
+
+  if (hasSingularFormat) {
+    warnings.push('Prompt uses singular "classification" format. Consider updating to "classifications" array format: {"classifications": ["value1", "value2"], ...}')
+  }
+
+  if (!hasJsonInstruction) {
+    warnings.push('Prompt does not mention JSON response format. The system will auto-inject format instructions, but explicit instructions are recommended.')
+  }
+
+  if (!hasClassificationsArray && hasJsonInstruction) {
+    warnings.push('Prompt mentions JSON but may not specify the correct array format. Ensure LLM knows to return: {"classifications": [...], "confidence": X, "reason": "..."}')
+  }
+
+  return { valid: warnings.length === 0, warnings }
+}
+
 function ClassificationTemplateEditor({
   template,
   nodeType = 'Class',
@@ -438,6 +476,29 @@ function ClassificationTemplateEditor({
   })
 
   const [newClassification, setNewClassification] = useState('')
+  const [validationWarnings, setValidationWarnings] = useState<string[]>([])
+  const [validationErrors, setValidationErrors] = useState<string[]>([])
+
+  // Validate prompt template when it changes
+  useEffect(() => {
+    const { warnings } = validatePromptFormat(formData.prompt_template)
+    setValidationWarnings(warnings)
+  }, [formData.prompt_template])
+
+  // Validate form for errors (blocking issues)
+  useEffect(() => {
+    const errors: string[] = []
+    if (formData.classification_values.length === 0) {
+      errors.push('At least one classification value is required')
+    }
+    if (!formData.template_name.trim()) {
+      errors.push('Template name is required')
+    }
+    if (!formData.prompt_template.trim()) {
+      errors.push('Prompt template is required')
+    }
+    setValidationErrors(errors)
+  }, [formData.classification_values, formData.template_name, formData.prompt_template])
 
   const handleAddClassification = () => {
     if (newClassification.trim() && !formData.classification_values.includes(newClassification.trim())) {
@@ -551,6 +612,32 @@ function ClassificationTemplateEditor({
         />
       </div>
 
+      {/* LLM Response Format Info */}
+      <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+        <h4 className="font-medium text-amber-900 dark:text-amber-100 mb-2">
+          Required LLM Response Format
+        </h4>
+        <p className="text-sm text-amber-700 dark:text-amber-300 mb-3">
+          Your prompt must instruct the LLM to return a JSON response in this exact format:
+        </p>
+        <pre className="p-3 bg-amber-100 dark:bg-amber-900/40 rounded-md text-xs font-mono text-amber-900 dark:text-amber-100 overflow-x-auto">
+{`{
+  "classifications": ["Entity", "Auditable"],  // Array of 1+ values from your classification_values
+  "confidence": 0.95,                          // Number between 0.0 and 1.0
+  "reason": "Has @Entity annotation..."        // Brief explanation
+}`}
+        </pre>
+        <div className="mt-3 text-xs text-amber-600 dark:text-amber-400 space-y-1">
+          <p><strong>Important:</strong></p>
+          <ul className="list-disc list-inside space-y-1 ml-2">
+            <li><code className="bg-amber-100 dark:bg-amber-900/40 px-1 rounded">classifications</code> must be an <strong>array</strong> (even for single value: <code>["Entity"]</code>)</li>
+            <li>Values must match exactly from your Classification Values list above</li>
+            <li>If uncertain, LLM should return <code>["Unknown"]</code></li>
+            <li>If your prompt doesn't include format instructions, the system will auto-inject them</li>
+          </ul>
+        </div>
+      </div>
+
       {/* Prompt Template */}
       <div>
         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -623,10 +710,26 @@ function ClassificationTemplateEditor({
         <textarea
           value={formData.prompt_template}
           onChange={(e) => setFormData(prev => ({ ...prev, prompt_template: e.target.value }))}
-          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-mono text-sm"
+          className={`w-full px-3 py-2 border rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-mono text-sm ${
+            validationWarnings.length > 0
+              ? 'border-amber-400 dark:border-amber-600'
+              : 'border-gray-300 dark:border-gray-600'
+          }`}
           rows={12}
           placeholder="Enter classification prompt..."
         />
+
+        {/* Validation Warnings for Prompt */}
+        {validationWarnings.length > 0 && (
+          <div className="mt-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md">
+            <p className="text-sm font-medium text-amber-800 dark:text-amber-200 mb-1">Warnings:</p>
+            <ul className="text-xs text-amber-700 dark:text-amber-300 list-disc list-inside space-y-1">
+              {validationWarnings.map((warning, i) => (
+                <li key={i}>{warning}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       {/* Active Toggle */}
@@ -643,12 +746,28 @@ function ClassificationTemplateEditor({
         </label>
       </div>
 
+      {/* Validation Errors */}
+      {validationErrors.length > 0 && (
+        <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md">
+          <p className="text-sm font-medium text-red-800 dark:text-red-200 mb-1">Please fix the following errors:</p>
+          <ul className="text-xs text-red-700 dark:text-red-300 list-disc list-inside space-y-1">
+            {validationErrors.map((error, i) => (
+              <li key={i}>{error}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Actions */}
       <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={isLoading || formData.classification_values.length === 0}>
+        <Button
+          type="submit"
+          disabled={isLoading || validationErrors.length > 0}
+          title={validationErrors.length > 0 ? validationErrors.join(', ') : undefined}
+        >
           {isLoading ? 'Saving...' : template ? 'Update Template' : 'Create Template'}
         </Button>
       </div>
@@ -812,8 +931,13 @@ function getDefaultPromptTemplate(nodeType: ClassificationNodeType): string {
 \`\`\`
 
 ## CLASSIFICATION TASK
-Based on the technology stack and code patterns, classify this {{node_type}} into ONE of these categories:
+Based on the technology stack and code patterns, classify this {{node_type}} into ONE OR MORE of these categories:
 {{classification_values}}
+
+A method may belong to multiple categories. For example:
+- A REST endpoint that validates input -> ["APIEndpoint", "Validator"]
+- A getter method -> ["Accessor"]
+- A business logic method -> ["BusinessLogic"]
 
 Consider:
 1. HTTP method annotations (@GetMapping, @PostMapping, @app.route)
@@ -822,7 +946,7 @@ Consider:
 4. Business logic vs utility operations
 5. Event handlers and callbacks
 
-Respond with JSON: {"classification": "<value>", "confidence": <0.0-1.0>, "reason": "<explanation>"}`
+Respond with JSON: {"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<explanation>"}`
   }
 
   // Default for Class, Module, Interface, Enum
@@ -848,8 +972,13 @@ Respond with JSON: {"classification": "<value>", "confidence": <0.0-1.0>, "reaso
 \`\`\`
 
 ## CLASSIFICATION TASK
-Based on the technology stack and code patterns, classify this {{node_type}} into ONE of these categories:
+Based on the technology stack and code patterns, classify this {{node_type}} into ONE OR MORE of these categories:
 {{classification_values}}
+
+A class may belong to multiple categories. For example:
+- A JPA entity that implements Auditable -> ["Entity", "Auditable"]
+- A controller that handles exceptions -> ["Controller", "ExceptionHandler"]
+- A simple service -> ["Service"]
 
 Consider:
 1. Framework-specific patterns (Spring Boot: @Entity, @Service, @Controller; Django: models.Model; Rails: ActiveRecord::Base)
@@ -859,7 +988,7 @@ Consider:
 5. Annotations and decorators
 6. The project's business domain context
 
-Respond with JSON: {"classification": "<value>", "confidence": <0.0-1.0>, "reason": "<explanation>"}`
+Respond with JSON: {"classifications": ["<value1>", "<value2>", ...], "confidence": <0.0-1.0>, "reason": "<explanation>"}`
 }
 
 export default ClassificationTemplatesPage

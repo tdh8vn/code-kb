@@ -343,11 +343,12 @@ pub async fn get_file_relationships(
 
     let graph_name = crate::db::graph_schema::get_graph_name(project_id);
 
+    // V2 Schema: Use FileNode instead of File, fqn instead of qualified_name
     // Query outgoing relationships
     let outgoing_query = format!(
-        r#"MATCH (source:File {{qualified_name: '{}'}})-[r]->(target:File)
+        r#"MATCH (source:FileNode {{fqn: '{}'}})-[r]->(target:FileNode)
         WHERE type(r) IN ['FILE_DIRECT_MATCH', 'FILE_PARTIAL_MATCH', 'FILE_REFERENCES', 'FILE_UTILITY']
-        RETURN target.qualified_name, target.path, type(r), r.confidence_score, r.helpful_aspects, r.usage_suggestions"#,
+        RETURN target.fqn, target.path, type(r), r.confidence_score, r.helpful_aspects, r.usage_suggestions"#,
         escape_cypher_string(&file_qn)
     );
 
@@ -369,11 +370,12 @@ pub async fn get_file_relationships(
         }
     }
 
+    // V2 Schema: Use FileNode instead of File, fqn instead of qualified_name
     // Query incoming relationships
     let incoming_query = format!(
-        r#"MATCH (source:File)-[r]->(target:File {{qualified_name: '{}'}})
+        r#"MATCH (source:FileNode)-[r]->(target:FileNode {{fqn: '{}'}})
         WHERE type(r) IN ['FILE_DIRECT_MATCH', 'FILE_PARTIAL_MATCH', 'FILE_REFERENCES', 'FILE_UTILITY']
-        RETURN source.qualified_name, source.path, type(r), r.confidence_score, r.helpful_aspects, r.usage_suggestions"#,
+        RETURN source.fqn, source.path, type(r), r.confidence_score, r.helpful_aspects, r.usage_suggestions"#,
         escape_cypher_string(&file_qn)
     );
 

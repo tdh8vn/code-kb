@@ -308,10 +308,20 @@ impl StalenessService {
         _project_id: &str,
     ) -> Result<i64, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = format!(
-            "MATCH (n:{}) RETURN count(n) as count",
-            node_type
-        );
+        // Schema V2: File and Package are structural nodes, Class is DefinitionNode
+        let query = match node_type {
+            // Structural nodes keep their original labels
+            "File" | "Package" | "Folder" | "Project" => {
+                format!("MATCH (n:{}) RETURN count(n) as count", node_type)
+            }
+            // Code entity nodes use DefinitionNode with definition_type property
+            _ => {
+                format!(
+                    "MATCH (n:DefinitionNode {{definition_type: '{}'}}) RETURN count(n) as count",
+                    node_type
+                )
+            }
+        };
 
         let result = self
             .falkordb_client
@@ -324,7 +334,8 @@ impl StalenessService {
     /// Count functions (Function + Method)
     async fn count_functions(&self, graph_name: &str, _project_id: &str) -> Result<i64, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = "MATCH (n) WHERE n:Function OR n:Method RETURN count(n) as count";
+        // Schema V2: Using DefinitionNode with definition_type property
+        let query = "MATCH (n:DefinitionNode) WHERE n.definition_type IN ['Function', 'Method'] RETURN count(n) as count";
 
         let result = self
             .falkordb_client

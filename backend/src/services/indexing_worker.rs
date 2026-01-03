@@ -49,6 +49,7 @@ use super::storage_service::StorageService;
 use super::custom_enrichment_service::{CustomEnrichmentService, CustomEnrichmentInput};
 use super::dynamic_node_type_service::DynamicNodeTypeService;
 use super::enrichment_rule_service::EnrichmentRuleService;
+use super::description_synthesis_service::DescriptionSynthesisService;
 use crate::indexing::property_value::escape_cypher_string;
 
 /// Worker configuration
@@ -99,6 +100,8 @@ pub struct IndexingWorker {
     falkordb_client: FalkorDBClient,
     /// Optional CustomEnrichmentService for LLM enrichment
     custom_enrichment_service: Option<CustomEnrichmentService>,
+    /// Optional DescriptionSynthesisService for post-enrichment description generation
+    description_synthesis_service: Option<DescriptionSynthesisService>,
     /// Optional DynamicNodeTypeService for dynamic node processing
     dynamic_node_type_service: Option<DynamicNodeTypeService>,
     /// Optional LLMProvider for dynamic node extraction
@@ -129,6 +132,7 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service: None,
+            description_synthesis_service: None,
             dynamic_node_type_service: None,
             llm_provider: None,
             rule_service: None,
@@ -156,6 +160,7 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service: None,
+            description_synthesis_service: None,
             dynamic_node_type_service: None,
             llm_provider: None,
             rule_service: None,
@@ -184,6 +189,7 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service,
+            description_synthesis_service: None,
             dynamic_node_type_service: None,
             llm_provider: None,
             rule_service,
@@ -194,7 +200,7 @@ impl IndexingWorker {
         }
     }
 
-    /// Create with all services including dynamic node processing
+    /// Create with all services including dynamic node processing and description synthesis
     pub fn with_all_services(
         job_service: IndexingJobService,
         pubsub_service: IndexingPubSubService,
@@ -202,6 +208,7 @@ impl IndexingWorker {
         project_service: ProjectService,
         falkordb_client: FalkorDBClient,
         custom_enrichment_service: Option<CustomEnrichmentService>,
+        description_synthesis_service: Option<DescriptionSynthesisService>,
         dynamic_node_type_service: Option<DynamicNodeTypeService>,
         llm_provider: Option<Arc<dyn LLMProvider>>,
         rule_service: Option<EnrichmentRuleService>,
@@ -214,6 +221,7 @@ impl IndexingWorker {
             project_service,
             falkordb_client,
             custom_enrichment_service,
+            description_synthesis_service,
             dynamic_node_type_service,
             llm_provider,
             rule_service,
@@ -920,6 +928,34 @@ impl IndexingWorker {
             entities_done, trivial_count, cost_spent, batch_num
         ));
 
+        // Step: Description Synthesis (generate optimized descriptions for semantic search)
+        if let Some(ref synthesis_service) = self.description_synthesis_service {
+            log_separator(project_id, "DESCRIPTION SYNTHESIS STAGE");
+            log_info(project_id, "DESCRIPTION_SYNTHESIS", &format!(
+                "Starting description synthesis for enriched entities in project {}",
+                project_id
+            ));
+
+            match synthesis_service.synthesize_all_descriptions(project_id, false).await {
+                Ok(result) => {
+                    log_info(project_id, "DESCRIPTION_SYNTHESIS", &format!(
+                        "Description synthesis completed: {} synthesized, {} failed, {} total",
+                        result.synthesized, result.failed, result.total
+                    ));
+                }
+                Err(e) => {
+                    log_warn(project_id, "DESCRIPTION_SYNTHESIS", &format!(
+                        "Description synthesis failed: {}. Embedding will use summary as fallback.",
+                        e
+                    ));
+                    // Don't fail the job - embedding can use summary as fallback
+                }
+            }
+        } else {
+            log_debug(project_id, "DESCRIPTION_SYNTHESIS",
+                "DescriptionSynthesisService not available, skipping description synthesis. Embedding will use summary.");
+        }
+
         Ok(())
     }
 
@@ -1005,8 +1041,9 @@ impl IndexingWorker {
             let escaped_data = escape_cypher_string(&serde_json::to_string(&enrichment_data).unwrap_or_default());
             let escaped_text = escape_cypher_string(purpose);
 
+            // V2 Schema: Use DefinitionNode with definition_type filter
             let query = format!(
-                r#"MATCH (n:Method {{qualified_name: '{}'}})
+                r#"MATCH (n:DefinitionNode {{qualified_name: '{}', definition_type: 'Method'}})
                 SET n.custom_enrichment_data = '{}',
                     n.custom_enrichment_text = '{}',
                     n.enriched_at = {},
@@ -1045,8 +1082,9 @@ impl IndexingWorker {
     ) -> Result<Vec<CustomEnrichmentInput>, AppError> {
         let mut entities = Vec::new();
 
+        // V2 Schema: Use DefinitionNode with definition_type = 'Class'
         // Diagnostic: Check total Classes and their enrichment status
-        let diagnostic_query = r#"MATCH (c:Class)
+        let diagnostic_query = r#"MATCH (c:DefinitionNode {definition_type: 'Class'})
             RETURN count(c) as total,
                    sum(CASE WHEN c.custom_enriched = true THEN 1 ELSE 0 END) as enriched,
                    sum(CASE WHEN NOT EXISTS(c.custom_enriched) OR c.custom_enriched = false THEN 1 ELSE 0 END) as not_enriched"#;
@@ -1074,25 +1112,26 @@ impl IndexingWorker {
             "WHERE NOT EXISTS(c.custom_enriched) OR c.custom_enriched = false"
         };
 
+        // V2 Schema: Use DefinitionNode with definition_type = 'Class'
         // Query Classes - conditionally filter by enrichment status
-        let class_query = format!(r#"MATCH (c:Class)
+        let class_query = format!(r#"MATCH (c:DefinitionNode {{definition_type: 'Class'}})
             {}
-            RETURN c.qualified_name as qn, c.name as name, c.file_path as file_path,
+            RETURN c.fqn as qn, c.name as name, c.file_path as file_path,
                    CASE
-                     WHEN c.qualified_name ENDS WITH 'Test' THEN 'java'
-                     WHEN c.qualified_name CONTAINS '.java.' THEN 'java'
-                     WHEN c.qualified_name CONTAINS '.py.' THEN 'python'
-                     WHEN c.qualified_name CONTAINS '.js.' THEN 'javascript'
-                     WHEN c.qualified_name CONTAINS '.ts.' THEN 'typescript'
-                     WHEN c.qualified_name CONTAINS '.cpp.' OR c.qualified_name CONTAINS '.cc.' THEN 'cpp'
-                     WHEN c.qualified_name CONTAINS '.c.' THEN 'c'
-                     WHEN c.qualified_name CONTAINS '.go.' THEN 'go'
-                     WHEN c.qualified_name CONTAINS '.rs.' THEN 'rust'
-                     WHEN c.qualified_name CONTAINS '.php.' THEN 'php'
-                     WHEN c.qualified_name CONTAINS '.rb.' THEN 'ruby'
-                     WHEN c.qualified_name CONTAINS '.swift.' THEN 'swift'
-                     WHEN c.qualified_name CONTAINS '.kt.' THEN 'kotlin'
-                     WHEN c.qualified_name CONTAINS '.cs.' THEN 'csharp'
+                     WHEN c.fqn ENDS WITH 'Test' THEN 'java'
+                     WHEN c.fqn CONTAINS '.java.' THEN 'java'
+                     WHEN c.fqn CONTAINS '.py.' THEN 'python'
+                     WHEN c.fqn CONTAINS '.js.' THEN 'javascript'
+                     WHEN c.fqn CONTAINS '.ts.' THEN 'typescript'
+                     WHEN c.fqn CONTAINS '.cpp.' OR c.fqn CONTAINS '.cc.' THEN 'cpp'
+                     WHEN c.fqn CONTAINS '.c.' THEN 'c'
+                     WHEN c.fqn CONTAINS '.go.' THEN 'go'
+                     WHEN c.fqn CONTAINS '.rs.' THEN 'rust'
+                     WHEN c.fqn CONTAINS '.php.' THEN 'php'
+                     WHEN c.fqn CONTAINS '.rb.' THEN 'ruby'
+                     WHEN c.fqn CONTAINS '.swift.' THEN 'swift'
+                     WHEN c.fqn CONTAINS '.kt.' THEN 'kotlin'
+                     WHEN c.fqn CONTAINS '.cs.' THEN 'csharp'
                      ELSE 'java'
                    END as language,
                    '' as source_code, '' as docstring
@@ -1137,30 +1176,31 @@ impl IndexingWorker {
             }
         }
 
+        // V2 Schema: Use DefinitionNode with definition_type = 'Method'
         // Query Methods with start_line/end_line for code extraction
         let method_filter = if override_existing {
             "" // No filter - include all entities
         } else {
             "WHERE NOT EXISTS(m.custom_enriched) OR m.custom_enriched = false"
         };
-        let method_query = format!(r#"MATCH (m:Method)
+        let method_query = format!(r#"MATCH (m:DefinitionNode {{definition_type: 'Method'}})
             {}
-            RETURN m.qualified_name as qn, m.name as name, m.file_path as file_path,
+            RETURN m.fqn as qn, m.name as name, m.file_path as file_path,
                    CASE
-                     WHEN m.qualified_name ENDS WITH 'Test' THEN 'java'
-                     WHEN m.qualified_name CONTAINS '.java.' THEN 'java'
-                     WHEN m.qualified_name CONTAINS '.py.' THEN 'python'
-                     WHEN m.qualified_name CONTAINS '.js.' THEN 'javascript'
-                     WHEN m.qualified_name CONTAINS '.ts.' THEN 'typescript'
-                     WHEN m.qualified_name CONTAINS '.cpp.' OR m.qualified_name CONTAINS '.cc.' THEN 'cpp'
-                     WHEN m.qualified_name CONTAINS '.c.' THEN 'c'
-                     WHEN m.qualified_name CONTAINS '.go.' THEN 'go'
-                     WHEN m.qualified_name CONTAINS '.rs.' THEN 'rust'
-                     WHEN m.qualified_name CONTAINS '.php.' THEN 'php'
-                     WHEN m.qualified_name CONTAINS '.rb.' THEN 'ruby'
-                     WHEN m.qualified_name CONTAINS '.swift.' THEN 'swift'
-                     WHEN m.qualified_name CONTAINS '.kt.' THEN 'kotlin'
-                     WHEN m.qualified_name CONTAINS '.cs.' THEN 'csharp'
+                     WHEN m.fqn ENDS WITH 'Test' THEN 'java'
+                     WHEN m.fqn CONTAINS '.java.' THEN 'java'
+                     WHEN m.fqn CONTAINS '.py.' THEN 'python'
+                     WHEN m.fqn CONTAINS '.js.' THEN 'javascript'
+                     WHEN m.fqn CONTAINS '.ts.' THEN 'typescript'
+                     WHEN m.fqn CONTAINS '.cpp.' OR m.fqn CONTAINS '.cc.' THEN 'cpp'
+                     WHEN m.fqn CONTAINS '.c.' THEN 'c'
+                     WHEN m.fqn CONTAINS '.go.' THEN 'go'
+                     WHEN m.fqn CONTAINS '.rs.' THEN 'rust'
+                     WHEN m.fqn CONTAINS '.php.' THEN 'php'
+                     WHEN m.fqn CONTAINS '.rb.' THEN 'ruby'
+                     WHEN m.fqn CONTAINS '.swift.' THEN 'swift'
+                     WHEN m.fqn CONTAINS '.kt.' THEN 'kotlin'
+                     WHEN m.fqn CONTAINS '.cs.' THEN 'csharp'
                      ELSE 'java'
                    END as language,
                    '' as source_code, '' as docstring,
@@ -1198,29 +1238,30 @@ impl IndexingWorker {
             }
         }
 
+        // V2 Schema: Use DefinitionNode with definition_type = 'Module'
         // Query Modules - use same filter pattern (note: 'm' is reused as node alias)
         let module_filter = if override_existing {
             "" // No filter - include all entities
         } else {
             "WHERE NOT EXISTS(m.custom_enriched) OR m.custom_enriched = false"
         };
-        let module_query = format!(r#"MATCH (m:Module)
+        let module_query = format!(r#"MATCH (m:DefinitionNode {{definition_type: 'Module'}})
             {}
-            RETURN m.qualified_name as qn, m.name as name, m.file_path as file_path,
+            RETURN m.fqn as qn, m.name as name, m.file_path as file_path,
                    CASE
-                     WHEN m.qualified_name CONTAINS '.java.' THEN 'java'
-                     WHEN m.qualified_name CONTAINS '.py.' THEN 'python'
-                     WHEN m.qualified_name CONTAINS '.js.' THEN 'javascript'
-                     WHEN m.qualified_name CONTAINS '.ts.' THEN 'typescript'
-                     WHEN m.qualified_name CONTAINS '.cpp.' OR m.qualified_name CONTAINS '.cc.' THEN 'cpp'
-                     WHEN m.qualified_name CONTAINS '.c.' THEN 'c'
-                     WHEN m.qualified_name CONTAINS '.go.' THEN 'go'
-                     WHEN m.qualified_name CONTAINS '.rs.' THEN 'rust'
-                     WHEN m.qualified_name CONTAINS '.php.' THEN 'php'
-                     WHEN m.qualified_name CONTAINS '.rb.' THEN 'ruby'
-                     WHEN m.qualified_name CONTAINS '.swift.' THEN 'swift'
-                     WHEN m.qualified_name CONTAINS '.kt.' THEN 'kotlin'
-                     WHEN m.qualified_name CONTAINS '.cs.' THEN 'csharp'
+                     WHEN m.fqn CONTAINS '.java.' THEN 'java'
+                     WHEN m.fqn CONTAINS '.py.' THEN 'python'
+                     WHEN m.fqn CONTAINS '.js.' THEN 'javascript'
+                     WHEN m.fqn CONTAINS '.ts.' THEN 'typescript'
+                     WHEN m.fqn CONTAINS '.cpp.' OR m.fqn CONTAINS '.cc.' THEN 'cpp'
+                     WHEN m.fqn CONTAINS '.c.' THEN 'c'
+                     WHEN m.fqn CONTAINS '.go.' THEN 'go'
+                     WHEN m.fqn CONTAINS '.rs.' THEN 'rust'
+                     WHEN m.fqn CONTAINS '.php.' THEN 'php'
+                     WHEN m.fqn CONTAINS '.rb.' THEN 'ruby'
+                     WHEN m.fqn CONTAINS '.swift.' THEN 'swift'
+                     WHEN m.fqn CONTAINS '.kt.' THEN 'kotlin'
+                     WHEN m.fqn CONTAINS '.cs.' THEN 'csharp'
                      ELSE 'java'
                    END as language,
                    '' as source_code, '' as docstring
@@ -1624,8 +1665,9 @@ impl IndexingWorker {
     async fn get_indexed_files_count(&self, project_id: &str) -> Result<i64, AppError> {
         let graph_name = get_graph_name(project_id);
 
+        // V2 Schema: Use FileNode instead of File
         // Query for File nodes count
-        let query = r#"MATCH (f:File) RETURN count(f) as count"#.to_string();
+        let query = r#"MATCH (f:FileNode) RETURN count(f) as count"#.to_string();
 
         match self.falkordb_client.query_with_stats(&graph_name, &query) {
             Ok(result) => {
@@ -1654,8 +1696,9 @@ impl IndexingWorker {
         let graph_name = get_graph_name(project_id);
 
         // Query for entities that haven't been enriched yet
-        let query = r#"MATCH (n)
-            WHERE (n:Class OR n:Method OR n:Module)
+        // V2 Schema: Use DefinitionNode with definition_type filter
+        let query = r#"MATCH (n:DefinitionNode)
+            WHERE n.definition_type IN ['Class', 'Method', 'Module']
             AND (NOT EXISTS(n.custom_enriched) OR n.custom_enriched = false)
             RETURN count(n) as count"#.to_string();
 

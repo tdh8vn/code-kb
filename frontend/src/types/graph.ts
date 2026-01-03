@@ -1,18 +1,45 @@
 // Graph visualization types
 
-export type NodeType =
-  | 'Project'
-  | 'Package'
-  | 'Folder'
-  | 'File'
-  | 'Module'
+// Definition types for code entities (from definition_type property)
+export type DefinitionType =
+  // Class-like types
   | 'Class'
   | 'Interface'
   | 'Enum'
+  | 'EnumConstant'
   | 'Type'
+  | 'Struct'
+  | 'Trait'
+  | 'Impl'
+  // Function-like types
   | 'Function'
   | 'Method'
+  | 'AsyncFunction'
+  | 'AsyncMethod'
   | 'Constructor'
+  | 'Lambda'
+  // Members
+  | 'Field'
+  | 'Property'
+  | 'Const'
+  | 'Static'
+  | 'Annotation'
+  // Container types
+  | 'Module'
+  | 'Package'
+  | 'Namespace'
+  // Special types
+  | 'DynamicNode'
+  | 'Unknown'
+
+// Node types including structural nodes (backward compatible)
+export type NodeType =
+  | DefinitionType
+  | 'Project'
+  | 'DirectoryNode'
+  | 'FileNode'
+  | 'Folder' // Legacy alias for DirectoryNode
+  | 'File' // Legacy alias for FileNode
   | 'ExternalPackage'
 
 export type EdgeType =
@@ -40,6 +67,7 @@ export type EdgeType =
 export interface GraphNode {
   id: string
   node_type: string
+  definition_type?: string // NEW: More specific type from definition_type property
   qualified_name: string
   name: string
   file_path?: string
@@ -62,8 +90,16 @@ export interface GraphData {
 }
 
 export interface NodeStats {
-  node_type: string
+  node_type: string // @deprecated Use definition_type
+  definition_type?: string // V2: semantic type for code definitions
   count: number
+}
+
+/**
+ * Get the display type from NodeStats (prefers definition_type over node_type)
+ */
+export function getStatsDisplayType(stats: NodeStats): string {
+  return stats.definition_type ?? stats.node_type
 }
 
 export interface EdgeStats {
@@ -78,8 +114,39 @@ export interface GraphStats {
   edges_by_type: EdgeStats[]
 }
 
+/**
+ * Response from GET /graph/classifications
+ * Contains actual node_classifications values from the graph
+ */
+export interface GraphClassificationsResponse {
+  /** All unique node_classifications values found in the graph */
+  classifications: string[]
+  /** Classifications grouped by definition_type */
+  by_definition_type: Record<string, string[]>
+  /** Total count of classified nodes */
+  classified_count: number
+  /** Total count of unclassified nodes */
+  unclassified_count: number
+}
+
+/**
+ * Response from GET /graph/node-types
+ * Contains all node types from the graph for enrichment rule configuration
+ */
+export interface GraphNodeTypesResponse {
+  /** All unique definition_type values from DefinitionNode */
+  definition_types: string[]
+  /** All unique node_classifications values (for classification-based rules) */
+  node_classifications: string[]
+  /** Count of nodes by definition_type */
+  definition_type_counts: Record<string, number>
+  /** Count of nodes by classification */
+  classification_counts: Record<string, number>
+}
+
 export interface NodesQuery {
-  node_type?: string
+  node_type?: string // @deprecated Use definition_type
+  definition_type?: string // V2: filter by semantic type
   limit?: number
   offset?: number
   search?: string
@@ -106,21 +173,52 @@ export interface CypherQueryResponse {
   execution_time_ms: number
 }
 
+// Default color for unknown node types
+export const DEFAULT_NODE_COLOR = '#9ca3af' // gray-400
+
 // Color mapping for node types in visualization
 export const NODE_TYPE_COLORS: Record<string, string> = {
+  // Structural nodes
   Project: '#6366f1', // indigo
-  Package: '#8b5cf6', // purple
-  Folder: '#a855f7', // fuchsia
-  File: '#d946ef', // pink
-  Module: '#ec4899', // rose
-  Class: '#f43f5e', // red
-  Interface: '#ef4444', // red-500
-  Enum: '#f97316', // orange
-  Type: '#fb923c', // orange-400
-  Function: '#22c55e', // green
-  Method: '#10b981', // emerald
-  Constructor: '#14b8a6', // teal
-  ExternalPackage: '#64748b', // slate
+  DirectoryNode: '#94a3b8', // slate-400
+  FileNode: '#64748b', // slate-500
+  Folder: '#94a3b8', // slate-400 (legacy alias)
+  File: '#64748b', // slate-500 (legacy alias)
+  ExternalPackage: '#475569', // slate-600
+
+  // Class-like definition types
+  Class: '#3b82f6', // blue-500
+  Interface: '#8b5cf6', // violet-500
+  Enum: '#f59e0b', // amber-500
+  EnumConstant: '#fbbf24', // amber-400
+  Type: '#a855f7', // fuchsia-500
+  Struct: '#06b6d4', // cyan-500
+  Trait: '#ec4899', // pink-500
+  Impl: '#d946ef', // fuchsia-500
+
+  // Function-like definition types
+  Function: '#10b981', // emerald-500
+  Method: '#22c55e', // green-500
+  AsyncFunction: '#059669', // emerald-600
+  AsyncMethod: '#16a34a', // green-600
+  Constructor: '#14b8a6', // teal-500
+  Lambda: '#2dd4bf', // teal-400
+
+  // Member types
+  Field: '#f97316', // orange-500
+  Property: '#fb923c', // orange-400
+  Const: '#eab308', // yellow-500
+  Static: '#facc15', // yellow-400
+  Annotation: '#a3e635', // lime-400
+
+  // Container types
+  Module: '#6366f1', // indigo-500
+  Package: '#8b5cf6', // violet-500
+  Namespace: '#a78bfa', // violet-400
+
+  // Special types
+  DynamicNode: '#f472b6', // pink-400
+  Unknown: DEFAULT_NODE_COLOR,
 }
 
 // Color mapping for edge types
@@ -153,12 +251,19 @@ export interface ForceGraphNodeData {
   id: string
   name: string
   nodeType: string
+  definitionType?: string // NEW: More specific type from definition_type property
   color: string
   val: number // node size
   qualifiedName: string
   filePath?: string
   startLine?: number
   endLine?: number
+  // AI-generated description from enrichment
+  description?: string
+  // Node classifications from enrichment (e.g., ["Entity"], ["Controller"])
+  nodeClassifications?: string[]
+  // Enrichment data JSON
+  customEnrichmentData?: Record<string, unknown>
 }
 
 // Extended node with d3-force simulation properties (added by react-force-graph)
@@ -189,17 +294,22 @@ export interface ForceGraphData {
 
 // Helper function to convert GraphData to ForceGraphData
 export function toForceGraphData(data: GraphData): ForceGraphData {
-  const nodes: ForceGraphNode[] = data.nodes.map((node) => ({
-    id: node.qualified_name,
-    name: node.name,
-    nodeType: node.node_type,
-    color: NODE_TYPE_COLORS[node.node_type] || '#64748b',
-    val: getNodeSize(node.node_type),
-    qualifiedName: node.qualified_name,
-    filePath: node.file_path,
-    startLine: node.start_line,
-    endLine: node.end_line,
-  }))
+  const nodes: ForceGraphNode[] = data.nodes.map((node) => {
+    // Use definition_type with fallback to node_type for display
+    const displayType = getDisplayType(node)
+    return {
+      id: node.qualified_name,
+      name: node.name,
+      nodeType: node.node_type,
+      definitionType: node.definition_type,
+      color: getNodeColor(displayType),
+      val: getNodeSize(displayType),
+      qualifiedName: node.qualified_name,
+      filePath: node.file_path,
+      startLine: node.start_line,
+      endLine: node.end_line,
+    }
+  })
 
   const links: ForceGraphLink[] = data.edges.map((edge) => ({
     source: edge.source,
@@ -211,32 +321,143 @@ export function toForceGraphData(data: GraphData): ForceGraphData {
   return { nodes, links }
 }
 
-// Helper function to determine node size based on type
-function getNodeSize(nodeType: string): number {
-  switch (nodeType) {
-    case 'Project':
-      return 20
-    case 'Package':
-      return 15
-    case 'Folder':
-      return 12
-    case 'File':
-      return 10
-    case 'Module':
-      return 10
-    case 'Class':
-      return 8
-    case 'Interface':
-      return 8
-    case 'Enum':
-      return 6
-    case 'Function':
-      return 5
-    case 'Method':
-      return 4
-    case 'Constructor':
-      return 4
-    default:
-      return 5
+// ============================================================================
+// Node Type Utility Functions
+// ============================================================================
+
+/**
+ * Get the display type for a node (uses definition_type with fallback to node_type)
+ */
+export function getDisplayType(node: GraphNode | ForceGraphNode): string {
+  // Check for GraphNode's definition_type
+  if ('definition_type' in node && typeof node.definition_type === 'string' && node.definition_type) {
+    return node.definition_type
   }
+  // Check for ForceGraphNode's definitionType
+  if ('definitionType' in node && typeof node.definitionType === 'string' && node.definitionType) {
+    return node.definitionType
+  }
+  // Fallback to node_type or nodeType
+  if ('node_type' in node && typeof node.node_type === 'string') {
+    return node.node_type
+  }
+  if ('nodeType' in node && typeof node.nodeType === 'string') {
+    return node.nodeType
+  }
+  return 'Unknown'
+}
+
+/**
+ * Get the display type from a ForceGraphNode (uses definitionType with fallback)
+ */
+export function getForceNodeDisplayType(node: ForceGraphNode): string {
+  return node.definitionType ?? node.nodeType ?? 'Unknown'
+}
+
+/**
+ * Get the color for a node type
+ */
+export function getNodeColor(nodeType: string): string {
+  return NODE_TYPE_COLORS[nodeType] ?? DEFAULT_NODE_COLOR
+}
+
+/**
+ * Check if a type is callable (function-like)
+ */
+export function isCallable(type: string): boolean {
+  return [
+    'Function',
+    'Method',
+    'AsyncFunction',
+    'AsyncMethod',
+    'Constructor',
+    'Lambda',
+  ].includes(type)
+}
+
+/**
+ * Check if a type is class-like
+ */
+export function isClassLike(type: string): boolean {
+  return ['Class', 'Interface', 'Struct', 'Trait', 'Enum', 'Type'].includes(type)
+}
+
+/**
+ * Check if a type is a container type
+ */
+export function isContainer(type: string): boolean {
+  return ['Module', 'Package', 'Namespace'].includes(type)
+}
+
+/**
+ * Check if a type is a structural node (file system structure)
+ */
+export function isStructuralNode(type: string): boolean {
+  return [
+    'Project',
+    'DirectoryNode',
+    'FileNode',
+    'Folder',
+    'File',
+    'ExternalPackage',
+  ].includes(type)
+}
+
+/**
+ * Check if a type is a member type (field, property, etc.)
+ */
+export function isMember(type: string): boolean {
+  return ['Field', 'Property', 'Const', 'Static', 'Annotation'].includes(type)
+}
+
+// Node size mapping for visualization
+const NODE_SIZE_MAP: Record<string, number> = {
+  // Structural nodes (largest)
+  Project: 20,
+  DirectoryNode: 12,
+  FileNode: 10,
+  Folder: 12,
+  File: 10,
+  ExternalPackage: 8,
+
+  // Container types
+  Module: 10,
+  Package: 15,
+  Namespace: 10,
+
+  // Class-like types
+  Class: 8,
+  Interface: 8,
+  Struct: 8,
+  Trait: 8,
+  Enum: 6,
+  EnumConstant: 4,
+  Type: 6,
+  Impl: 7,
+
+  // Function-like types
+  Function: 5,
+  Method: 4,
+  AsyncFunction: 5,
+  AsyncMethod: 4,
+  Constructor: 4,
+  Lambda: 3,
+
+  // Member types
+  Field: 3,
+  Property: 3,
+  Const: 3,
+  Static: 3,
+  Annotation: 2,
+
+  // Special types
+  DynamicNode: 6,
+  Unknown: 5,
+}
+
+/**
+ * Get the size for a node type in visualization
+ */
+export function getNodeSize(nodeType: string): number {
+  return NODE_SIZE_MAP[nodeType] ?? 5
 }

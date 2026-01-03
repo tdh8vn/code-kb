@@ -17,6 +17,7 @@ import {
 import { enrichmentTemplatesApi } from '@/services/api/enrichment-templates'
 import { classificationTemplatesApi } from '@/services/api/classification-templates'
 import { dynamicNodeTypesApi } from '@/services/api/dynamic-node-types'
+import { graphApi } from '@/services/api/graph'
 import type {
   EnrichmentTemplate,
   DefaultEnrichmentTemplate,
@@ -45,6 +46,10 @@ export function EnrichmentTemplatesPage() {
   // Dynamic node types for edge rule builder
   const [dynamicNodeTypes, setDynamicNodeTypes] = useState<string[]>([])
 
+  // P9-041: Graph-based data (actual values from graph)
+  const [graphDefinitionTypes, setGraphDefinitionTypes] = useState<string[]>([])
+  const [graphClassifications, setGraphClassifications] = useState<string[]>([])
+
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
@@ -59,12 +64,13 @@ export function EnrichmentTemplatesPage() {
   const [importClassifications, setImportClassifications] = useState<string[]>([])
   const [importIpaOnly, setImportIpaOnly] = useState(false)
 
-  // Load templates, classifications, and dynamic node types
+  // Load templates, classifications, dynamic node types, and graph data
   useEffect(() => {
     loadTemplates()
     loadDefaultTemplates()
     loadAvailableClassifications()
     loadDynamicNodeTypes()
+    loadGraphData()
   }, [projectId])
 
   const loadTemplates = async () => {
@@ -116,12 +122,47 @@ export function EnrichmentTemplatesPage() {
     }
   }
 
-  // P-FILTER: Compute all unique classifications from availableClassifications
+  // P9-041: Load graph-based data (actual values from graph)
+  const loadGraphData = async () => {
+    if (!projectId) return
+    try {
+      // Load definition types from graph stats
+      const stats = await graphApi.getStats(projectId)
+      const defTypes = stats.nodes_by_type
+        .map(n => n.definition_type ?? n.node_type)
+        .filter((t): t is string => Boolean(t))
+      setGraphDefinitionTypes([...new Set(defTypes)].sort())
+
+      // Load classifications from graph
+      const classData = await graphApi.getGraphClassifications(projectId)
+      setGraphClassifications(classData.classifications)
+    } catch (e) {
+      console.error('Failed to load graph data:', e)
+      // Not critical - will use template-based data
+    }
+  }
+
+  // P-FILTER/P9-041: Compute all unique classifications (templates + graph)
   const allClassifications = useMemo(() => {
-    if (!availableClassifications) return []
-    const all = Object.values(availableClassifications).flat()
-    return [...new Set(all)].sort()
-  }, [availableClassifications])
+    const combined = new Set<string>()
+    // Add template-based classifications
+    if (availableClassifications) {
+      Object.values(availableClassifications).flat().forEach(c => combined.add(c))
+    }
+    // Add graph-based classifications
+    graphClassifications.forEach(c => combined.add(c))
+    return [...combined].sort()
+  }, [availableClassifications, graphClassifications])
+
+  // P9-041: Compute all unique node types (dynamic + graph-based)
+  const allDynamicNodeTypes = useMemo(() => {
+    const combined = new Set<string>()
+    // Add dynamic node types from dynamic_node_types table
+    dynamicNodeTypes.forEach(t => combined.add(t))
+    // Add actual definition_types from graph stats
+    graphDefinitionTypes.forEach(t => combined.add(t))
+    return [...combined].sort()
+  }, [dynamicNodeTypes, graphDefinitionTypes])
 
   // Import modal: Compute unique classifications from default templates
   const defaultTemplateClassifications = useMemo(() => {
@@ -411,7 +452,7 @@ export function EnrichmentTemplatesPage() {
           onCancel={() => setShowCreateModal(false)}
           isLoading={saving}
           availableClassifications={availableClassifications}
-          dynamicNodeTypes={dynamicNodeTypes}
+          dynamicNodeTypes={allDynamicNodeTypes}
         />
       </Modal>
 
@@ -435,7 +476,7 @@ export function EnrichmentTemplatesPage() {
             }}
             isLoading={saving}
             availableClassifications={availableClassifications}
-            dynamicNodeTypes={dynamicNodeTypes}
+            dynamicNodeTypes={allDynamicNodeTypes}
           />
         )}
       </Modal>

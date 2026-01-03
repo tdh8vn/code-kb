@@ -281,9 +281,10 @@ impl EnrichmentPlanService {
         let graph_name = get_graph_name(project_id);
         let mut counts = HashMap::new();
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property
 
         // Query Classes
-        let class_query = "MATCH (c:Class) RETURN count(c) as count";
+        let class_query = "MATCH (c:DefinitionNode {definition_type: 'Class'}) RETURN count(c) as count";
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, class_query) {
             if let Some(count_str) = result.data.get(1).and_then(|row| row.first()) {
                 if let Ok(count) = count_str.parse::<u32>() {
@@ -293,7 +294,7 @@ impl EnrichmentPlanService {
         }
 
         // Query Methods
-        let method_query = "MATCH (m:Method) RETURN count(m) as count";
+        let method_query = "MATCH (m:DefinitionNode {definition_type: 'Method'}) RETURN count(m) as count";
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, method_query) {
             if let Some(count_str) = result.data.get(1).and_then(|row| row.first()) {
                 if let Ok(count) = count_str.parse::<u32>() {
@@ -303,7 +304,7 @@ impl EnrichmentPlanService {
         }
 
         // Query Modules
-        let module_query = "MATCH (m:Module) RETURN count(m) as count";
+        let module_query = "MATCH (m:DefinitionNode {definition_type: 'Module'}) RETURN count(m) as count";
         if let Ok(result) = self.falkordb_client.query_with_stats(&graph_name, module_query) {
             if let Some(count_str) = result.data.get(1).and_then(|row| row.first()) {
                 if let Ok(count) = count_str.parse::<u32>() {
@@ -506,12 +507,13 @@ impl EnrichmentPlanService {
         if node.node_type == "file" {
             // Query entities for this file
             // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+            // Schema V2: Using DefinitionNode with definition_type property
             let file_path = node.path.trim_start_matches('/');
             let entities_query = format!(
                 r#"
-                MATCH (e)
+                MATCH (e:DefinitionNode)
                 WHERE e.file_path = '{}'
-                RETURN e.name as name, labels(e)[0] as type, e.qualified_name as qn,
+                RETURN e.name as name, e.definition_type as type, e.qualified_name as qn,
                        e.line_number as line, e.custom_enriched as enriched
                 ORDER BY e.line_number
                 "#,

@@ -187,6 +187,9 @@ pub struct TaskModelsConfig {
     pub cypher: TaskModelConfig,
     pub system_prompt: TaskModelConfig,
     pub suggestion: TaskModelConfig,
+    /// Model for synthesizing description from enriched fields
+    /// Used after enrichment to generate optimized description for semantic search
+    pub description_synthesis: TaskModelConfig,
 }
 
 /// Legacy LLM Config (deprecated - use OpenRouterConfig)
@@ -412,6 +415,20 @@ impl Config {
                         .unwrap_or_else(|_| "openai/gpt-4o-mini".to_string()),
                     fallback_provider: None,
                     fallback_model: None,
+                },
+                description_synthesis: TaskModelConfig {
+                    provider: env::var("DESCRIPTION_SYNTHESIS_PROVIDER")
+                        .unwrap_or_else(|_| "openrouter".to_string())
+                        .parse()
+                        .unwrap_or(LlmProvider::OpenRouter),
+                    model: env::var("DESCRIPTION_SYNTHESIS_MODEL")
+                        .unwrap_or_else(|_| "openai/gpt-4o-mini".to_string()),
+                    fallback_provider: env::var("DESCRIPTION_SYNTHESIS_FALLBACK_PROVIDER")
+                        .ok()
+                        .and_then(|s| s.parse().ok()),
+                    fallback_model: env::var("DESCRIPTION_SYNTHESIS_FALLBACK_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty()),
                 },
             },
             // Legacy LLM Config (deprecated - for backward compatibility)

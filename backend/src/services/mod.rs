@@ -29,6 +29,8 @@ pub mod selective_enrichment_service;
 pub mod file_enrichment_service;
 pub mod summary_embedding_service;
 pub mod code_embedding_service;
+pub mod description_synthesis_service;
+pub mod project_token_service;
 
 pub use auth_service::*;
 pub use project_service::*;
@@ -60,3 +62,5 @@ pub use selective_enrichment_service::*;
 pub use file_enrichment_service::*;
 pub use summary_embedding_service::*;
 pub use code_embedding_service::*;
+pub use description_synthesis_service::*;
+pub use project_token_service::*;

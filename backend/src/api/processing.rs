@@ -189,8 +189,9 @@ pub async fn enrich_entities(
     let mut total_to_process = 0;
 
     for entity_type in &entity_types {
-        // Query entities from graph
-        let node_label = match entity_type {
+        // Map entity type to definition_type value
+        // Schema V2: Use DefinitionNode with definition_type property
+        let definition_type = match entity_type {
             EnrichmentEntityType::Class => "Class",
             EnrichmentEntityType::Method => "Method",
             EnrichmentEntityType::Module => "Module",
@@ -198,32 +199,52 @@ pub async fn enrich_entities(
         };
 
         // Build query to get entities with all required fields
-        let query = if request.only_unenriched {
-            format!(
-                r#"MATCH (n:{})
-                WHERE n.is_enriched IS NULL OR n.is_enriched = false
-                RETURN n.qualified_name as qname, n.name as name, n.file_path as file_path,
-                       n.language as language, n.source_code as source_code, n.docstring as docstring
-                LIMIT {}"#,
-                node_label,
-                request.max_entities.unwrap_or(1000)
-            )
+        // V2 pattern: Query DefinitionNode by definition_type property
+        let unenriched_filter = if request.only_unenriched {
+            " AND (n.is_enriched IS NULL OR n.is_enriched = false)"
         } else {
-            format!(
-                r#"MATCH (n:{})
-                RETURN n.qualified_name as qname, n.name as name, n.file_path as file_path,
-                       n.language as language, n.source_code as source_code, n.docstring as docstring
-                LIMIT {}"#,
-                node_label,
-                request.max_entities.unwrap_or(1000)
-            )
+            ""
         };
 
-        match falkordb_client.query_with_stats(&graph_name, &query) {
+        // First try V2 pattern
+        let v2_query = format!(
+            r#"MATCH (n:DefinitionNode {{definition_type: '{}'}})
+            WHERE (n.qualified_name IS NOT NULL){}
+            RETURN n.qualified_name as qname, n.name as name, n.file_path as file_path,
+                   n.language as language, n.source_code as source_code, n.docstring as docstring
+            LIMIT {}"#,
+            definition_type,
+            unenriched_filter,
+            request.max_entities.unwrap_or(1000)
+        );
+
+        // Try V2 query first, fall back to V1 if needed
+        let query_result = falkordb_client.query_with_stats(&graph_name, &v2_query);
+
+        // Process query result - if V2 fails or returns empty, fallback to V1
+        let result = match query_result {
+            Ok(r) if !r.data.is_empty() => Ok(r),  // V2 succeeded
+            _ => {
+                // V1 fallback: Query using legacy label
+                let v1_query = format!(
+                    r#"MATCH (n:{})
+                    WHERE (n.qualified_name IS NOT NULL){}
+                    RETURN n.qualified_name as qname, n.name as name, n.file_path as file_path,
+                           n.language as language, n.source_code as source_code, n.docstring as docstring
+                    LIMIT {}"#,
+                    definition_type,
+                    unenriched_filter,
+                    request.max_entities.unwrap_or(1000)
+                );
+                falkordb_client.query_with_stats(&graph_name, &v1_query)
+            }
+        };
+
+        match result {
             Ok(result) => {
-                // Parse results - skip header row (index 0)
+                // Parse results
                 // Result format: [qname, name, file_path, language, source_code, docstring]
-                let entities: Vec<CustomEnrichmentInput> = result.data.iter().skip(1).filter_map(|row| {
+                let entities: Vec<CustomEnrichmentInput> = result.data.iter().filter_map(|row| {
                     if row.len() < 3 {
                         return None;
                     }
@@ -256,7 +277,7 @@ pub async fn enrich_entities(
                 log::info!(
                     "Found {} {} entities to enrich",
                     entity_count,
-                    node_label
+                    definition_type
                 );
 
                 // Enrich one by one (service handles batching internally if needed)
@@ -309,7 +330,7 @@ pub async fn enrich_entities(
                 }
             }
             Err(e) => {
-                log::error!("Failed to query {} entities: {}", node_label, e);
+                log::error!("Failed to query {} entities: {}", definition_type, e);
                 total_errors += 1;
             }
         }

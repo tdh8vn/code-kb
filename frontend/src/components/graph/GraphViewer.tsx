@@ -1,7 +1,12 @@
 import { useRef, useEffect, useCallback, useState } from 'react'
 import ForceGraph2D from 'react-force-graph-2d'
 import type { ForceGraphData, ForceGraphNode, ForceGraphLink } from '@/types/graph'
-import { NODE_TYPE_COLORS, EDGE_TYPE_COLORS } from '@/types/graph'
+import {
+  EDGE_TYPE_COLORS,
+  getNodeColor,
+  getNodeSize,
+  getForceNodeDisplayType,
+} from '@/types/graph'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GraphRef = any
@@ -12,38 +17,6 @@ interface GraphViewerProps {
   onNodeHover?: (node: ForceGraphNode | null) => void
   selectedNodeId?: string | null
   onGraphReady?: (ref: GraphRef) => void
-}
-
-// Helper function to determine node size based on type
-function getNodeSize(nodeType: string): number {
-  switch (nodeType) {
-    case 'Project':
-      return 20
-    case 'Package':
-      return 15
-    case 'Folder':
-      return 12
-    case 'File':
-      return 10
-    case 'Module':
-      return 10
-    case 'Class':
-      return 8
-    case 'Interface':
-      return 8
-    case 'Enum':
-      return 6
-    case 'Function':
-      return 5
-    case 'Method':
-      return 4
-    case 'Constructor':
-      return 4
-    case 'DynamicNode':
-      return 6
-    default:
-      return 5
-  }
 }
 
 export function GraphViewer({
@@ -115,8 +88,10 @@ export function GraphViewer({
   // Custom node canvas rendering
   const nodeCanvasObject = useCallback((node: ForceGraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
     const isSelected = node.id === selectedNodeId
-    const size = getNodeSize(node.nodeType)
-    const color = NODE_TYPE_COLORS[node.nodeType] || '#64748b'
+    // Use definition type with fallback to node type for display
+    const displayType = getForceNodeDisplayType(node)
+    const size = getNodeSize(displayType)
+    const color = getNodeColor(displayType)
 
     // Draw node circle
     ctx.beginPath()
@@ -179,10 +154,14 @@ export function GraphViewer({
         width={dimensions.width}
         height={dimensions.height}
         nodeId="id"
-        nodeLabel={(node: ForceGraphNode) => `${node.name} (${node.nodeType})`}
+        nodeLabel={(node: ForceGraphNode) => {
+          const displayType = getForceNodeDisplayType(node)
+          return `${node.name} (${displayType})`
+        }}
         nodeCanvasObject={nodeCanvasObject}
         nodePointerAreaPaint={(node: ForceGraphNode, color, ctx) => {
-          const size = getNodeSize(node.nodeType)
+          const displayType = getForceNodeDisplayType(node)
+          const size = getNodeSize(displayType)
           ctx.beginPath()
           ctx.arc(node.x as number, node.y as number, size + 2, 0, 2 * Math.PI)
           ctx.fillStyle = color

@@ -53,7 +53,7 @@ use crate::models::node_classification::ClassificationResult;
 use crate::models::classification_template::ClassificationInput as ClassInput;
 use crate::models::classification_template::ClassificationMetadata;
 use crate::services::{EnrichmentTemplateService, LLMOutputValidator, EnrichmentRuleService, ClassificationService};
-use crate::ai::{LLMProvider, LLMConfig, generate_json, SummaryChunkService, extract_summary_sections_from_json};
+use crate::ai::{LLMProvider, LLMConfig, generate_json, SummaryChunkService, extract_summary_sections_from_json, ContextProviderRegistry, ContextProviderInput};
 
 // ============================================================================
 // CUSTOM ENRICHMENT TYPES
@@ -122,8 +122,6 @@ pub struct CustomEnrichmentResult {
     /// P9-040: All node classifications from Step 1 (e.g., ["Entity", "Auditable"])
     #[serde(default)]
     pub node_classifications: Vec<String>,
-    /// P9-040: Primary node classification (first in array, for backward compatibility)
-    pub node_classification: Option<String>,
     /// P9-040: Classification confidence (0.0 - 1.0)
     pub classification_confidence: Option<f32>,
     /// P9-040: How classification was determined ("rule" or "llm")
@@ -416,7 +414,6 @@ impl CustomEnrichmentService {
                         qualified_name: input.qualified_name,
                         entity_type: input.entity_type.to_string(),
                         node_classifications: node_classifications.clone(),
-                        node_classification: first_classification.clone(),
                         classification_confidence: classification_result.as_ref().map(|r| r.confidence),
                         classification_method: classification_result.as_ref().map(|r| r.detection_method.to_string()),
                         template_id: String::new(),
@@ -451,7 +448,6 @@ impl CustomEnrichmentService {
                 qualified_name: input.qualified_name,
                 entity_type: input.entity_type.to_string(),
                 node_classifications: node_classifications.clone(),
-                node_classification: first_classification.clone(),
                 classification_confidence: classification_result.as_ref().map(|r| r.confidence),
                 classification_method: classification_result.as_ref().map(|r| r.detection_method.to_string()),
                 template_id: String::new(),
@@ -524,29 +520,41 @@ impl CustomEnrichmentService {
                 template.template_name, template.id, template.template_version, matched_rule.rule_name
             ));
 
-            // Build entity context for Handlebars template
-            let entity_context = json!({
+            // Build entity context using extensible ContextProvider system
+            // This allows Module entities to get children_classes, children_summaries via graph queries
+            let context_registry = ContextProviderRegistry::new();
+
+            // Create provider input from enrichment input
+            let provider_input = ContextProviderInput {
+                project_id: project_id.to_string(),
+                entity_type: input.entity_type.to_string(),
+                name: input.name.clone(),
+                qualified_name: clean_qualified_name.clone(),
+                file_path: clean_file_path.clone(),
+                language: input.language.clone(),
+                source_code: Some(source_code.clone()),
+                docstring: input.context.clone(),
+                node_classifications: node_classifications.clone(),
+            };
+
+            // Base context with project-level and relationship data
+            // These are NOT entity-specific and queried separately
+            let base_context = json!({
                 "system_prompt": &system_prompt_content,
                 "features": &features,
-                "entity_name": &input.name,
-                "class_name": if class_name.is_empty() { input.name.clone() } else { class_name.clone() },
-                "method_name": &method_name,
-                "module_name": if module_name.is_empty() { input.name.clone() } else { module_name.clone() },
-                "entity_type": input.entity_type.to_string(),
-                "qualified_name": &clean_qualified_name,
-                "file_path": &clean_file_path,
-                "language": &input.language,
-                "source_code": &source_code,
-                "docstring": &input.context,
-                "node_classifications": &node_classifications,
                 // extends/implements are queried from INHERITS/IMPLEMENTS relationships in graph
                 // This is more accurate than using input.extends/input.implements which may be NULL
                 "extends": &extends_from_graph,
                 "implements": &implements_from_graph,
-                // NOTE: markers uses node_classifications since decorators are not yet extracted during parsing
-                // node_classifications contains classifications like "Entity", "Service", "Repository" from classification service
-                "markers": &node_classifications,
             });
+
+            // Build complete context by running all applicable providers
+            // Providers will add: entity_name, entity_type, source_code, children_classes, etc.
+            let entity_context = context_registry.build_context(
+                &provider_input,
+                &self.falkordb_client,
+                base_context,
+            ).await?;
 
             // Build LLM request
             let schema = self.template_service.generate_output_schema(&template);
@@ -664,7 +672,6 @@ impl CustomEnrichmentService {
             qualified_name: input.qualified_name,
             entity_type: input.entity_type.to_string(),
             node_classifications,
-            node_classification: first_classification,
             classification_confidence: classification_result.as_ref().map(|r| r.confidence),
             classification_method: classification_result.as_ref().map(|r| r.detection_method.to_string()),
             template_id: last_template_id,
@@ -704,20 +711,18 @@ impl CustomEnrichmentService {
         let escaped_classifications = escape_cypher_string(&classifications_json);
 
         // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
-        // Store as node_classifications (array) and node_classification (primary for backward compat)
-        let primary_classification = escape_cypher_string(classification.primary_classification());
+        // V2 Schema: Use DefinitionNode label with definition_type filter (not separate Class/Method labels)
+        // Store only node_classifications (array) - primary can be derived as first element
         let query = format!(
-            r#"MATCH (n:{} {{qualified_name: '{}'}})
+            r#"MATCH (n:DefinitionNode {{qualified_name: '{}', definition_type: '{}'}})
             SET n.node_classifications = '{}',
-                n.node_classification = '{}',
                 n.classification_confidence = {},
                 n.classification_method = '{}',
                 n.classified_at = {}
             RETURN n"#,
-            node_type.as_str(),
             escaped_qn,
+            node_type.as_str(),
             escaped_classifications,
-            primary_classification,
             classification.confidence,
             classification.detection_method,
             now
@@ -1101,7 +1106,6 @@ impl CustomEnrichmentService {
                                 qualified_name: qn,
                                 entity_type,
                                 node_classifications: Vec::new(),
-                                node_classification: None,
                                 classification_confidence: None,
                                 classification_method: None,
                                 template_id: String::new(),
@@ -1158,13 +1162,14 @@ impl CustomEnrichmentService {
         let graph_name = get_graph_name(project_id);
         let now = Utc::now().timestamp();
 
-        // Determine node type
-        // Note: Functions are handled similar to Methods in the enrichment schema
-        let node_type = match entity_type {
-            EnrichmentEntityType::Class => NodeType::Class,
-            EnrichmentEntityType::Method => NodeType::Method,
-            EnrichmentEntityType::Module => NodeType::Module,
-            EnrichmentEntityType::File => NodeType::File,
+        // Determine node label and definition_type for V2 schema
+        // For V2: Class, Method, Module use DefinitionNode label with definition_type filter
+        // File uses FileNode label (separate structural node)
+        let (node_label, definition_type_filter) = match entity_type {
+            EnrichmentEntityType::Class => ("DefinitionNode", Some("Class")),
+            EnrichmentEntityType::Method => ("DefinitionNode", Some("Method")),
+            EnrichmentEntityType::Module => ("DefinitionNode", Some("Module")),
+            EnrichmentEntityType::File => ("FileNode", None),
         };
 
         // Escape strings for Cypher
@@ -1205,8 +1210,13 @@ impl CustomEnrichmentService {
             }
         }
 
+        // V2 Schema: Use node_label with optional definition_type filter
+        let definition_type_clause = definition_type_filter
+            .map(|dt| format!(", definition_type: '{}'", dt))
+            .unwrap_or_default();
+
         let query = format!(
-            r#"MATCH (n:{} {{qualified_name: '{}'}})
+            r#"MATCH (n:{} {{qualified_name: '{}'{}}})
             SET n.custom_enrichment_data = '{}',
                 n.custom_enrichment_text = '{}',
                 n.enrichment_template_id = '{}',
@@ -1214,8 +1224,9 @@ impl CustomEnrichmentService {
                 n.enriched_at = {},
                 n.custom_enriched = true{}
             RETURN n"#,
-            node_type.as_str(),
+            node_label,
             escaped_qn,
+            definition_type_clause,
             escaped_data,
             escaped_text,
             escaped_template_id,
@@ -1264,19 +1275,19 @@ impl CustomEnrichmentService {
         let graph_name = get_graph_name(project_id);
         let now = Utc::now().timestamp();
 
-        // Determine node label for MATCH query
+        // Determine node label for MATCH query (V2 Schema)
         // For DynamicNodes (node_type_override is set), use "DynamicNode" as the label
-        // Otherwise, use the standard node type based on entity_type
-        let node_label = if node_type_override.is_some() {
-            "DynamicNode".to_string()
+        // For Class/Method/Module, use "DefinitionNode" with definition_type filter
+        // For File, use "FileNode"
+        let (node_label, definition_type_filter) = if node_type_override.is_some() {
+            ("DynamicNode".to_string(), None)
         } else {
-            let node_type = match entity_type {
-                EnrichmentEntityType::Class => NodeType::Class,
-                EnrichmentEntityType::Method => NodeType::Method,
-                EnrichmentEntityType::Module => NodeType::Module,
-                EnrichmentEntityType::File => NodeType::File,
-            };
-            node_type.as_str().to_string()
+            match entity_type {
+                EnrichmentEntityType::Class => ("DefinitionNode".to_string(), Some("Class")),
+                EnrichmentEntityType::Method => ("DefinitionNode".to_string(), Some("Method")),
+                EnrichmentEntityType::Module => ("DefinitionNode".to_string(), Some("Module")),
+                EnrichmentEntityType::File => ("FileNode".to_string(), None),
+            }
         };
 
         // Escape strings for Cypher
@@ -1318,8 +1329,13 @@ impl CustomEnrichmentService {
             }
         }
 
+        // V2 Schema: Add definition_type filter if present
+        let definition_type_clause = definition_type_filter
+            .map(|dt| format!(", definition_type: '{}'", dt))
+            .unwrap_or_default();
+
         let query = format!(
-            r#"MATCH (n:{} {{qualified_name: '{}'}})
+            r#"MATCH (n:{} {{qualified_name: '{}'{}}})
             SET n.custom_enrichment_data = '{}',
                 n.custom_enrichment_text = '{}',
                 n.enrichment_template_id = '{}',
@@ -1329,6 +1345,7 @@ impl CustomEnrichmentService {
             RETURN n"#,
             node_label,
             escaped_qn,
+            definition_type_clause,
             escaped_data,
             escaped_text,
             escaped_template_id,
@@ -1338,8 +1355,8 @@ impl CustomEnrichmentService {
         );
 
         log::debug!(
-            "Storing merged enrichment for {} with label={}, data_len={}",
-            qualified_name, node_label, escaped_data.len()
+            "Storing merged enrichment for {} with label={}{}, data_len={}",
+            qualified_name, node_label, definition_type_clause, escaped_data.len()
         );
 
         self.falkordb_client
@@ -1363,7 +1380,7 @@ impl CustomEnrichmentService {
     ///
     /// Reads all important enrichment fields from the graph, including:
     /// - Core: summary, business_purpose, feature_code, layer
-    /// - Classification: node_classification, node_classifications
+    /// - Classification: node_classifications
     /// - Quality: complexity_level, code_smells, security_concerns
     /// - Metadata: enriched_at, template info
     pub async fn get_custom_enrichment(
@@ -1387,7 +1404,6 @@ impl CustomEnrichmentService {
                    n.business_purpose as business_purpose,
                    n.feature_code as feature_code,
                    n.layer as layer,
-                   n.node_classification as node_classification,
                    n.node_classifications as node_classifications,
                    n.architectural_role as architectural_role,
                    n.complexity_level as complexity_level,
@@ -1433,21 +1449,20 @@ impl CustomEnrichmentService {
                 let template_version = row.get(3).cloned();
                 let enriched_at = row.get(4).and_then(|s| s.parse::<i64>().ok());
 
-                // Read additional fields (indices 5-18)
+                // Read additional fields (indices 5-17)
                 let summary = row.get(5).cloned();
                 let business_purpose = row.get(6).cloned();
                 let feature_code = row.get(7).cloned();
                 let layer = row.get(8).cloned();
-                let node_classification = row.get(9).cloned();
-                let node_classifications = row.get(10).cloned();
-                let architectural_role = row.get(11).cloned();
-                let complexity_level = row.get(12).cloned();
-                let classification_confidence = row.get(13).and_then(|s| s.parse::<f64>().ok());
-                let classification_method = row.get(14).cloned();
-                let business_domain = row.get(15).cloned();
-                let design_patterns = row.get(16).cloned();
-                let code_smells = row.get(17).cloned();
-                let security_concerns = row.get(18).cloned();
+                let node_classifications = row.get(9).cloned();
+                let architectural_role = row.get(10).cloned();
+                let complexity_level = row.get(11).cloned();
+                let classification_confidence = row.get(12).and_then(|s| s.parse::<f64>().ok());
+                let classification_method = row.get(13).cloned();
+                let business_domain = row.get(14).cloned();
+                let design_patterns = row.get(15).cloned();
+                let code_smells = row.get(16).cloned();
+                let security_concerns = row.get(17).cloned();
 
                 if data.is_some() || text.is_some() || summary.is_some() {
                     return Ok(Some(EnrichmentProperties {
@@ -1460,7 +1475,6 @@ impl CustomEnrichmentService {
                         business_purpose: filter_empty(business_purpose),
                         feature_code: filter_empty(feature_code),
                         layer: filter_empty(layer),
-                        node_classification: filter_empty(node_classification),
                         node_classifications: parse_string_array(node_classifications),
                         architectural_role: filter_empty(architectural_role),
                         complexity_level: filter_empty(complexity_level),
@@ -1483,7 +1497,7 @@ impl CustomEnrichmentService {
     ///
     /// Removes all enrichment fields including:
     /// - Core: summary, business_purpose, feature_code, layer
-    /// - Classification: node_classification, node_classifications
+    /// - Classification: node_classifications
     /// - Quality: complexity_level, code_smells, security_concerns
     /// - Metadata: enriched_at, template info
     pub async fn clear_custom_enrichment(
@@ -1508,7 +1522,6 @@ impl CustomEnrichmentService {
                    n.business_purpose,
                    n.feature_code,
                    n.layer,
-                   n.node_classification,
                    n.node_classifications,
                    n.architectural_role,
                    n.complexity_level,
@@ -1944,7 +1957,6 @@ mod tests {
             qualified_name: "test.Class".to_string(),
             entity_type: "Class".to_string(),
             node_classifications: vec!["Service".to_string()],
-            node_classification: Some("Service".to_string()),
             classification_confidence: Some(0.95),
             classification_method: Some("rule".to_string()),
             template_id: "template_1".to_string(),
@@ -1963,7 +1975,7 @@ mod tests {
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains("business_purpose"));
         assert!(json.contains("Test purpose"));
-        assert!(json.contains("node_classification"));
+        assert!(json.contains("node_classifications"));
         assert!(json.contains("Service"));
     }
 
@@ -1992,7 +2004,6 @@ mod tests {
             qualified_name: "com.example.HomeController".to_string(),
             entity_type: "Class".to_string(),
             node_classifications: vec!["Controller".to_string()],
-            node_classification: Some("Controller".to_string()),
             classification_confidence: Some(0.90),
             classification_method: Some("rule".to_string()),
             template_id: "controller_template".to_string(),
@@ -2024,7 +2035,7 @@ mod tests {
         assert_eq!(result.edges_created.len(), 2);
         assert_eq!(result.edges_created[0].edge_type, "RENDERS");
         assert_eq!(result.edges_created[1].target_qualified_name, "views/dashboard.jsp::View");
-        assert_eq!(result.node_classification, Some("Controller".to_string()));
+        assert_eq!(result.node_classifications, vec!["Controller".to_string()]);
     }
 
     // =========================================================================

@@ -1,4 +1,4 @@
-import { NODE_TYPE_COLORS, EDGE_TYPE_COLORS } from '@/types/graph'
+import { EDGE_TYPE_COLORS, getNodeColor } from '@/types/graph'
 
 interface GraphLegendProps {
   showEdgeTypes?: boolean
@@ -6,17 +6,25 @@ interface GraphLegendProps {
   nodeTypes?: string[]
 }
 
-// Default node types (fallback if not provided)
+// Default node types (fallback if not provided) - includes common definition types
 const DEFAULT_NODE_TYPES = [
-  'Function',
-  'Class',
-  'Method',
-  'Module',
+  // Structural nodes
   'File',
+  'Module',
   'Package',
+  // Class-like types
+  'Class',
   'Interface',
   'Enum',
+  'Struct',
+  'Trait',
+  // Function-like types
+  'Function',
+  'Method',
   'Constructor',
+  // Other common types
+  'Field',
+  'Property',
 ]
 
 const DISPLAY_EDGE_TYPES = [
@@ -44,7 +52,7 @@ export function GraphLegend({ showEdgeTypes = false, nodeTypes }: GraphLegendPro
           <div key={nodeType} className="flex items-center gap-1.5">
             <span
               className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-              style={{ backgroundColor: NODE_TYPE_COLORS[nodeType] || '#64748b' }}
+              style={{ backgroundColor: getNodeColor(nodeType) }}
             />
             <span className="text-gray-600 truncate">{nodeType}</span>
           </div>

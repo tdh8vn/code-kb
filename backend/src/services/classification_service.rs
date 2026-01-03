@@ -604,14 +604,35 @@ impl ClassificationService {
             template.template_name, template.id, template.classification_values
         ));
 
-        // NOTE: Detection rules disabled - always use LLM for language-agnostic classification
-        // Detection rules were too overfit to specific languages (e.g., Java annotations)
-        // The detection_rules field is kept in the template for potential future use
-        //
-        // Previously: Step 1 tried detection rules first, Step 2 fell back to LLM
-        // Now: Always use LLM classification for consistent cross-language behavior
+        // Step 1: Try detection rules first (fast, deterministic)
+        // Detection rules use name_pattern, path_pattern, markers, etc. for matching
+        if let Some(ref detection_rules) = template.detection_rules {
+            if !detection_rules.is_empty() {
+                log_debug(project_id, "CLASSIFY", &format!(
+                    "Trying {} detection rules for {}",
+                    detection_rules.len(), input.qualified_name
+                ));
 
-        // Use LLM classification
+                if let Some(result) = self.apply_detection_rules(detection_rules, input) {
+                    log_info(project_id, "CLASSIFY", &format!(
+                        "Detection rule matched for {}: {:?} (rule: {:?})",
+                        input.qualified_name, result.node_classifications, result.matched_rule
+                    ));
+                    log_step_end(project_id, "CLASSIFY", &format!(
+                        "Classification for {} → {:?} (via detection rule)",
+                        input.qualified_name, result.node_classifications
+                    ), true);
+                    return Ok(result);
+                }
+
+                log_debug(project_id, "CLASSIFY", &format!(
+                    "No detection rule matched for {}, falling back to LLM",
+                    input.qualified_name
+                ));
+            }
+        }
+
+        // Step 2: Fall back to LLM classification
         if let Some(ref llm_provider) = self.llm_provider {
             // Get project context for better classification
             let project_context = self.get_project_context(project_id).await?;
@@ -929,6 +950,21 @@ If you cannot determine the classification with confidence, use ["Unknown"].
     /// Check if a detection rule's conditions match the input.
     fn matches_detection_rule(&self, conditions: &DetectionConditions, input: &ClassificationInput) -> bool {
         // All specified conditions must match (AND logic)
+        // IMPORTANT: If no conditions are specified, the rule should NOT match anything
+        // (a rule must have at least one criterion to be meaningful)
+
+        let has_any_condition = conditions.markers.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.name_patterns.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.extends_classes.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.implements_interfaces.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.path_patterns.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.parameter_count.is_some()
+            || conditions.max_lines.is_some();
+
+        if !has_any_condition {
+            // Empty conditions = no match (rule is not meaningful)
+            return false;
+        }
 
         // Check markers
         if let Some(ref required_markers) = conditions.markers {
@@ -1185,6 +1221,19 @@ mod tests {
     /// Standalone function for testing detection rule matching without requiring service instance.
     /// This duplicates the logic from ClassificationService::matches_detection_rule for testing purposes.
     fn matches_detection_rule_test(conditions: &DetectionConditions, input: &ClassificationInput) -> bool {
+        // If no conditions are specified, the rule should NOT match anything
+        let has_any_condition = conditions.markers.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.name_patterns.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.extends_classes.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.implements_interfaces.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.path_patterns.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
+            || conditions.parameter_count.is_some()
+            || conditions.max_lines.is_some();
+
+        if !has_any_condition {
+            return false;
+        }
+
         // Check markers
         if let Some(ref required_markers) = conditions.markers {
             if !required_markers.is_empty() {

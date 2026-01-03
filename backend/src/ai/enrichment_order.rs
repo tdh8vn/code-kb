@@ -210,9 +210,10 @@ impl EnrichmentOrderService {
 
     async fn query_methods(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = r#"MATCH (m:Method)
+        // Schema V2: Using DefinitionNode with definition_type property
+        let query = r#"MATCH (m:DefinitionNode {definition_type: 'Method'})
             WHERE m.enriched IS NULL OR m.enriched = false
-            OPTIONAL MATCH (c:Class)-[:DEFINES_METHOD]->(m)
+            OPTIONAL MATCH (c:DefinitionNode {definition_type: 'Class'})-[:DEFINES_METHOD]->(m)
             RETURN m.qualified_name, m.name, m.file_path, m.language,
                    COALESCE(m.source_code, ''), m.docstring, c.qualified_name
             ORDER BY m.qualified_name"#;
@@ -222,7 +223,8 @@ impl EnrichmentOrderService {
 
     async fn query_functions(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = r#"MATCH (f:Function)
+        // Schema V2: Using DefinitionNode with definition_type property
+        let query = r#"MATCH (f:DefinitionNode {definition_type: 'Function'})
             WHERE f.enriched IS NULL OR f.enriched = false
             RETURN f.qualified_name, f.name, f.file_path, f.language,
                    COALESCE(f.source_code, ''), f.docstring, null
@@ -233,7 +235,8 @@ impl EnrichmentOrderService {
 
     async fn query_classes(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = r#"MATCH (c:Class)
+        // Schema V2: Using DefinitionNode with definition_type property
+        let query = r#"MATCH (c:DefinitionNode {definition_type: 'Class'})
             WHERE c.enriched IS NULL OR c.enriched = false
             RETURN c.qualified_name, c.name, c.file_path, c.language,
                    COALESCE(c.source_code, ''), c.docstring, null
@@ -244,7 +247,8 @@ impl EnrichmentOrderService {
 
     async fn query_modules(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = r#"MATCH (m:Module)
+        // Schema V2: Using DefinitionNode with definition_type property
+        let query = r#"MATCH (m:DefinitionNode {definition_type: 'Module'})
             WHERE m.enriched IS NULL OR m.enriched = false
             RETURN m.qualified_name, m.name, m.file_path, m.language,
                    COALESCE(m.source_code, ''), m.docstring, null
@@ -255,6 +259,7 @@ impl EnrichmentOrderService {
 
     async fn query_dynamic_nodes(&self, _project_id: &str, graph_name: &str) -> Result<Vec<EnrichmentEntity>, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: DynamicNode keeps its own label (not part of DefinitionNode)
         let query = r#"MATCH (d:DynamicNode)
             WHERE d.enriched IS NULL OR d.enriched = false
             RETURN d.qualified_name, d.name, d.file_path, 'unknown',
@@ -302,12 +307,22 @@ impl EnrichmentOrderService {
 
     async fn count_entities(&self, _project_id: &str, graph_name: &str, node_type: &str) -> Result<usize, AppError> {
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
-        let query = format!(
-            r#"MATCH (n:{})
-            WHERE n.enriched IS NULL OR n.enriched = false
-            RETURN count(n)"#,
-            node_type
-        );
+        // Schema V2: Use DefinitionNode with definition_type property, except for DynamicNode
+        let query = if node_type == "DynamicNode" {
+            // DynamicNode keeps its own label (not part of DefinitionNode)
+            format!(
+                r#"MATCH (n:DynamicNode)
+                WHERE n.enriched IS NULL OR n.enriched = false
+                RETURN count(n)"#
+            )
+        } else {
+            format!(
+                r#"MATCH (n:DefinitionNode {{definition_type: '{}'}})
+                WHERE n.enriched IS NULL OR n.enriched = false
+                RETURN count(n)"#,
+                node_type
+            )
+        };
 
         if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &query) {
             if let Some(row) = result.data.get(1) { // Skip header

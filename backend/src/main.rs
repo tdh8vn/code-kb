@@ -8,6 +8,9 @@ mod db;
 mod utils;
 mod config;
 mod error;
+mod graph_schema_v2;
+mod parser_adapter;
+mod mcp;
 
 use std::sync::Arc;
 
@@ -15,8 +18,9 @@ use actix_web::{web, App, HttpServer, middleware};
 use actix_cors::Cors;
 use dotenv::dotenv;
 
-use crate::api::middleware::JwtAuth;
+use crate::api::middleware::{JwtAuth, DeprecationHeaders, ProjectTokenAuth};
 use crate::api::classification_templates;
+use crate::api::mcp::configure_mcp_routes;
 use crate::config::Config;
 use crate::db::{mysql, redis, falkordb};
 use crate::services::{
@@ -26,9 +30,10 @@ use crate::services::{
     FeatureService, AgentConfigService, EnrichmentRuleService,
     DynamicNodeTypeService, EnrichmentPlanService, ClassificationService,
     ExportService, SelectiveEnrichmentService, SummaryEmbeddingService,
-    CodeEmbeddingService,
+    CodeEmbeddingService, DescriptionSynthesisService, ProjectTokenService,
 };
 use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider, VoyageClient};
+use crate::mcp::{SearchService as McpSearchService, RelatedNodesService};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -86,6 +91,9 @@ async fn main() -> std::io::Result<()> {
 
     // Create ProjectService
     let project_service = ProjectService::new(mysql_pool.clone());
+
+    // Create ProjectTokenService (for MCP API authentication)
+    let project_token_service = ProjectTokenService::new(mysql_pool.clone());
 
     // Create StorageService
     let storage_service = StorageService::new(
@@ -181,6 +189,17 @@ async fn main() -> std::io::Result<()> {
         )
     });
 
+    // Create DescriptionSynthesisService (if LLM is available)
+    // Used after enrichment to synthesize optimized descriptions for semantic search
+    let description_synthesis_service = llm_provider.clone().map(|llm| {
+        DescriptionSynthesisService::with_task_models(
+            mysql_pool.clone(),
+            falkordb_client.clone(),
+            llm,
+            config.task_models.clone(),
+        )
+    });
+
     // Upgrade SelectiveEnrichmentService with LLM if available
     let selective_enrichment_service = if let Some(ref llm) = llm_provider {
         SelectiveEnrichmentService::with_llm(
@@ -221,6 +240,31 @@ async fn main() -> std::io::Result<()> {
         (None, None)
     };
 
+    // Create MCP services (if LLM and Voyage are available)
+    let (mcp_search_service, mcp_related_service) = if let (Some(ref llm), Ok(voyage_key)) = (
+        llm_provider.clone(),
+        std::env::var("VOYAGE_API_KEY"),
+    ) {
+        if !voyage_key.is_empty() {
+            log::info!("🔍 Initializing MCP search services...");
+            let search_service = McpSearchService::new(
+                falkordb_client.clone(),
+                llm.clone(),
+                voyage_key,
+            ).with_storage(Arc::new(storage_service.clone()));
+
+            let related_service = RelatedNodesService::new(falkordb_client.clone());
+
+            (Some(Arc::new(search_service)), Some(Arc::new(related_service)))
+        } else {
+            log::warn!("⚠️ VOYAGE_API_KEY is empty. MCP search services will be disabled.");
+            (None, None)
+        }
+    } else {
+        log::warn!("⚠️ LLM or VOYAGE_API_KEY not available. MCP search services will be disabled.");
+        (None, None)
+    };
+
     log::info!("✅ All services initialized successfully");
 
     // Clone custom_enrichment_service for use in processing endpoints
@@ -235,6 +279,7 @@ async fn main() -> std::io::Result<()> {
         project_service.clone(),
         falkordb_client.clone(),
         custom_enrichment_service,
+        description_synthesis_service,
         Some(dynamic_node_type_service.clone()),
         llm_provider.clone(),
         Some(enrichment_rule_service.clone()),
@@ -289,6 +334,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(summary_embedding_service.clone()))
             .app_data(web::Data::new(code_embedding_service.clone()))
             .app_data(web::Data::new(llm_provider.clone()))
+            .app_data(web::Data::new(project_token_service.clone()))
+            .app_data(web::Data::new(mcp_search_service.clone()))
+            .app_data(web::Data::new(mcp_related_service.clone()))
             .route("/", web::get().to(|| async { "Code Graph RAG API v0.1.0" }))
             .route("/health", web::get().to(|| async { "OK" }))
             // API routes
@@ -298,10 +346,20 @@ async fn main() -> std::io::Result<()> {
                     .configure(api::auth::configure_auth_public)
                     // Public enrichment template defaults (no JWT required)
                     .configure(api::enrichment_templates::configure_enrichment_templates)
+                    // MCP routes (Project Token auth, not JWT)
+                    // IMPORTANT: Must be registered BEFORE JWT scope to avoid being caught by it
+                    // These endpoints are for AI agents like Claude Code
+                    .service(
+                        web::scope("/mcp")
+                            .wrap(ProjectTokenAuth::new(project_token_service.clone()))
+                            .configure(configure_mcp_routes)
+                    )
                     // Protected routes with JWT auth
                     .service(
                         web::scope("")
                             .wrap(JwtAuth::new(config.jwt.secret.clone()))
+                            // Schema V2 deprecation headers for node_type → definition_type migration
+                            .wrap(DeprecationHeaders)
                             // Protected auth routes (me, logout)
                             .configure(api::auth::configure_auth_protected)
                             // Project routes (includes all /projects/{id}/* routes)

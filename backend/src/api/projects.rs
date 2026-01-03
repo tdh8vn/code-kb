@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::models::{CreateProjectRequest, ProjectResponse, ProjectStatus, UpdateProjectRequest};
-use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService, EnrichmentPlanService};
+use crate::models::{CreateProjectTokenRequest, ProjectTokenListResponse, ProjectTokenResponse};
+use crate::services::{ListProjectsQuery, ProjectListResponse, ProjectService, EnrichmentPlanService, ProjectTokenService};
 use crate::models::enrichment_plan::EnrichmentPlanResponse;
 
 /// Query parameters for listing projects (from URL query string).
@@ -249,6 +250,95 @@ pub async fn get_enrichment_plan(
     }))
 }
 
+// ============================================================================
+// PROJECT TOKEN MANAGEMENT
+// ============================================================================
+
+/// Path parameters for token operations
+#[derive(Debug, Deserialize)]
+pub struct TokenPath {
+    /// Project ID
+    #[serde(rename = "id")]
+    pub project_id: String,
+    /// Token ID
+    pub token_id: String,
+}
+
+/// POST /api/projects/{id}/tokens
+///
+/// Create a new project token for MCP API access.
+///
+/// Request body:
+/// ```json
+/// {
+///     "name": "Claude Code Token",
+///     "expires_at": "2025-12-31T23:59:59Z"  // optional
+/// }
+/// ```
+///
+/// Response: 201 Created with token (only shown once!)
+pub async fn create_project_token(
+    project_service: web::Data<ProjectService>,
+    token_service: web::Data<ProjectTokenService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+    request: web::Json<CreateProjectTokenRequest>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    // Verify project exists and user owns it
+    let _ = project_service.get_project(&user_id, &project_id).await?;
+
+    let response = token_service
+        .create_token(&project_id, &user_id, request.into_inner())
+        .await?;
+
+    Ok(HttpResponse::Created().json(response))
+}
+
+/// GET /api/projects/{id}/tokens
+///
+/// List all tokens for a project.
+pub async fn list_project_tokens(
+    project_service: web::Data<ProjectService>,
+    token_service: web::Data<ProjectTokenService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<String>,
+) -> Result<impl Responder, AppError> {
+    let project_id = path.into_inner();
+
+    // Verify project exists and user owns it
+    let _ = project_service.get_project(&user_id, &project_id).await?;
+
+    let tokens = token_service.list_tokens(&project_id, &user_id).await?;
+
+    Ok(HttpResponse::Ok().json(tokens))
+}
+
+/// DELETE /api/projects/{id}/tokens/{token_id}
+///
+/// Revoke a project token.
+pub async fn revoke_project_token(
+    project_service: web::Data<ProjectService>,
+    token_service: web::Data<ProjectTokenService>,
+    user_id: web::ReqData<String>,
+    path: web::Path<TokenPath>,
+) -> Result<impl Responder, AppError> {
+    let project_id = &path.project_id;
+    let token_id = &path.token_id;
+
+    // Verify project exists and user owns it
+    let _ = project_service.get_project(&user_id, project_id).await?;
+
+    token_service.revoke_token(project_id, token_id, &user_id).await?;
+
+    Ok(HttpResponse::NoContent().finish())
+}
+
+// ============================================================================
+// ROUTE CONFIGURATION
+// ============================================================================
+
 /// Configure project routes.
 ///
 /// Registers the following routes under /projects:
@@ -278,7 +368,7 @@ pub async fn get_enrichment_plan(
 pub fn configure_projects(cfg: &mut web::ServiceConfig) {
     use crate::api::upload::{upload_source, clone_git, list_files, delete_files, get_storage_stats};
     use crate::api::indexing::{start_indexing, get_indexing_status, get_indexing_job, cancel_indexing, get_cost_estimate, get_index_plan};
-    use crate::api::graph::{get_nodes, get_node, get_edges, get_full_graph, get_call_graph, get_stats, execute_query};
+    use crate::api::graph::{get_nodes, get_node, get_edges, get_full_graph, get_call_graph, get_stats, get_node_types, get_graph_classifications, execute_query};
     use crate::api::features::{
         list_features, get_feature, create_feature, update_feature, delete_feature,
         assign_entity_to_feature, remove_entity_from_feature,
@@ -352,6 +442,8 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             .route("/{id}/graph/full", web::get().to(get_full_graph))
             .route("/{id}/graph/call-graph/{qname:.*}", web::get().to(get_call_graph))
             .route("/{id}/graph/stats", web::get().to(get_stats))
+            .route("/{id}/graph/node-types", web::get().to(get_node_types))
+            .route("/{id}/graph/classifications", web::get().to(get_graph_classifications))
             .route("/{id}/graph/query", web::post().to(execute_query))
             // Feature routes (P9-008) - must be in same scope to avoid conflict
             .route("/{id}/features", web::get().to(list_features))
@@ -437,7 +529,11 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             // Code embedding routes
             .route("/{id}/embedding/code/start", web::post().to(start_code_embedding))
             .route("/{id}/embedding/code/stats", web::get().to(get_code_embedding_stats))
-            .route("/{id}/embedding/code/entity/{qualified_name:.*}", web::post().to(embed_code_entity)),
+            .route("/{id}/embedding/code/entity/{qualified_name:.*}", web::post().to(embed_code_entity))
+            // Project token routes (MCP authentication)
+            .route("/{id}/tokens", web::post().to(create_project_token))
+            .route("/{id}/tokens", web::get().to(list_project_tokens))
+            .route("/{id}/tokens/{token_id}", web::delete().to(revoke_project_token)),
     );
 }
 

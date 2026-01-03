@@ -299,9 +299,8 @@ pub async fn get_selective_job(
         return Err(AppError::NotFound("Job not found".to_string()));
     }
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({
-        "job": job
-    })))
+    // Return job directly without wrapper for easier client access
+    Ok(HttpResponse::Ok().json(job))
 }
 
 // ============================================================================

@@ -25,6 +25,7 @@ import { Button, Input } from '@/components/ui'
 import { SelectiveJobProgressModal } from './SelectiveJobProgress'
 import { classificationTemplatesApi } from '@/services/api/classification-templates'
 import { enrichmentRulesApi } from '@/services/api/enrichment-rules'
+import { graphApi } from '@/services/api/graph'
 import {
   useRunClassificationTemplate,
   useRunEnrichmentRule,
@@ -56,6 +57,9 @@ export function SelectiveEnrichmentPanel({
   const [selectedRuleId, setSelectedRuleId] = useState<string>('')
   const [isLoadingOptions, setIsLoadingOptions] = useState(true)
 
+  // P9-041: Graph-based definition types for filtering suggestions
+  const [graphDefinitionTypes, setGraphDefinitionTypes] = useState<string[]>([])
+
   // Filter options
   const [filter, setFilter] = useState<EntityFilter>({})
   const [nodeTypesInput, setNodeTypesInput] = useState('')
@@ -78,17 +82,24 @@ export function SelectiveEnrichmentPanel({
   const runAllMutation = useRunAllEnrichment()
   const previewMutation = usePreviewEnrichment()
 
-  // Load templates and rules
+  // Load templates, rules, and graph-based definition types
   useEffect(() => {
     async function loadOptions() {
       setIsLoadingOptions(true)
       try {
-        const [templatesData, rulesData] = await Promise.all([
+        const [templatesData, rulesData, statsData] = await Promise.all([
           classificationTemplatesApi.list(projectId),
           enrichmentRulesApi.list(projectId),
+          graphApi.getStats(projectId),
         ])
         setTemplates(templatesData)
         setRules(rulesData)
+
+        // P9-041: Extract definition_types from graph stats
+        const defTypes = statsData.nodes_by_type
+          .map(n => n.definition_type ?? n.node_type)
+          .filter((t): t is string => Boolean(t))
+        setGraphDefinitionTypes([...new Set(defTypes)].sort())
 
         // Select first template by default
         if (templatesData.length > 0 && !selectedTemplateId) {
@@ -327,6 +338,12 @@ export function SelectiveEnrichmentPanel({
               placeholder="e.g., Class, Method"
               className="text-sm"
             />
+            {graphDefinitionTypes.length > 0 && (
+              <p className="text-xs text-gray-400 mt-1">
+                Available: {graphDefinitionTypes.slice(0, 5).join(', ')}
+                {graphDefinitionTypes.length > 5 && ` (+${graphDefinitionTypes.length - 5} more)`}
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-xs text-gray-500 mb-1">

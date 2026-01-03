@@ -499,8 +499,9 @@ impl FeatureService {
 
         // Get total entities (Class, Method, Module)
         // Note: tenant_id filter removed from entity queries - graph-per-tenant isolation via graph_name
-        let total_query = r#"MATCH (e)
-            WHERE (e:Class OR e:Method OR e:Module)
+        // Schema V2: Using DefinitionNode with definition_type property
+        let total_query = r#"MATCH (e:DefinitionNode)
+            WHERE e.definition_type IN ['Class', 'Method', 'Module']
             RETURN count(e) as total"#;
 
         let total_result = self.falkordb_client
@@ -524,17 +525,18 @@ impl FeatureService {
 
         // Get per-feature statistics
         // Note: tenant_id filter removed from entity WHERE clause - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property for counts
         let feature_stats_query = format!(
             r#"MATCH (f:{} {{tenant_id: '{}'}})
-            OPTIONAL MATCH (e)-[r:{}]->(f)
+            OPTIONAL MATCH (e:DefinitionNode)-[r:{}]->(f)
             WITH f, e, r
             RETURN
                 f.code as code,
                 f.name as name,
                 count(DISTINCT e) as entity_count,
-                sum(CASE WHEN e:Class THEN 1 ELSE 0 END) as class_count,
-                sum(CASE WHEN e:Method THEN 1 ELSE 0 END) as method_count,
-                sum(CASE WHEN e:Module THEN 1 ELSE 0 END) as module_count,
+                sum(CASE WHEN e.definition_type = 'Class' THEN 1 ELSE 0 END) as class_count,
+                sum(CASE WHEN e.definition_type = 'Method' THEN 1 ELSE 0 END) as method_count,
+                sum(CASE WHEN e.definition_type = 'Module' THEN 1 ELSE 0 END) as module_count,
                 avg(r.confidence) as avg_confidence,
                 sum(CASE WHEN r.assignment_method = 'manual' THEN 1 ELSE 0 END) as manual_count,
                 sum(CASE WHEN r.assignment_method = 'pattern' THEN 1 ELSE 0 END) as pattern_count,
@@ -595,16 +597,17 @@ impl FeatureService {
         let graph_name = get_graph_name(project_id);
         let limit_clause = limit.map(|l| format!(" LIMIT {}", l)).unwrap_or_default();
 
+        // Schema V2: Using DefinitionNode with definition_type property
         let type_filter = match entity_type {
-            Some("Class") => "e:Class",
-            Some("Method") => "e:Method",
-            Some("Module") => "e:Module",
-            _ => "(e:Class OR e:Method OR e:Module)",
+            Some("Class") => "e.definition_type = 'Class'",
+            Some("Method") => "e.definition_type = 'Method'",
+            Some("Module") => "e.definition_type = 'Module'",
+            _ => "e.definition_type IN ['Class', 'Method', 'Module']",
         };
 
         // Note: tenant_id filter removed from entity queries - graph-per-tenant isolation via graph_name
         let query = format!(
-            r#"MATCH (e)
+            r#"MATCH (e:DefinitionNode)
             WHERE {} AND NOT (e)-[:{}]->(:Feature)
             RETURN e.qualified_name as qn
             ORDER BY e.file_path{}"#,

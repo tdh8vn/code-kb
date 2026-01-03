@@ -35,7 +35,12 @@ export const enrichmentRulesApi = {
     const params = new URLSearchParams()
     if (query?.rule_type) params.append('rule_type', query.rule_type)
     if (query?.is_active !== undefined) params.append('is_active', String(query.is_active))
-    if (query?.node_type) params.append('node_type', query.node_type)
+    // V2: Prefer definition_type over node_type
+    if (query?.definition_type) {
+      params.append('definition_type', query.definition_type)
+    } else if (query?.node_type) {
+      params.append('node_type', query.node_type)
+    }
     // P9-040: Add node_classifications filter (comma-separated)
     if (query?.node_classifications && query.node_classifications.length > 0) {
       params.append('node_classifications', query.node_classifications.join(','))
@@ -129,7 +134,8 @@ export const enrichmentRulesApi = {
     projectId: string,
     data: {
       path_pattern?: string
-      node_type?: string
+      node_type?: string // @deprecated Use definition_type
+      definition_type?: string // V2: semantic type filter
       node_classifications?: string[] // P9-040: Changed to array
       limit?: number
     }
@@ -138,14 +144,20 @@ export const enrichmentRulesApi = {
     sample_paths: string[]
     sample_entities: Array<{
       qualified_name: string
-      node_type: string
+      node_type: string // @deprecated Use definition_type
+      definition_type?: string // V2: semantic type
       node_classifications?: string[] // P9-040: Changed to array
       file_path: string
     }>
   }> {
+    // V2: Prefer definition_type over node_type
+    const requestData = {
+      ...data,
+      definition_type: data.definition_type ?? data.node_type,
+    }
     const response = await apiClient.post(
       `/projects/${projectId}/enrichment-rules/preview`,
-      data
+      requestData
     )
     return response.data
   },
@@ -165,7 +177,8 @@ export const enrichmentRulesApi = {
       description: string
       rule_type: string
       path_pattern?: string
-      node_type?: string
+      node_type?: string // @deprecated Use definition_type
+      definition_type?: string // V2: semantic type
       node_classifications?: string[] // P9-040: Changed to array
       action_type: string
       reasoning: string
@@ -175,7 +188,7 @@ export const enrichmentRulesApi = {
     project_summary: {
       total_files: number
       files_by_extension: Record<string, number>
-      node_types: string[]
+      node_types: string[] // Legacy: consider renaming to definition_types
       common_directories: string[]
     }
   }> {

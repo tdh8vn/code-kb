@@ -1,7 +1,10 @@
 import { apiClient } from '@/lib/api'
 import type {
   GraphData,
+  GraphNode,
   GraphStats,
+  GraphClassificationsResponse,
+  GraphNodeTypesResponse,
   NodesQuery,
   EdgesQuery,
   CallGraphQuery,
@@ -9,11 +12,38 @@ import type {
   CypherQueryResponse,
 } from '@/types/graph'
 
+/**
+ * Normalize a node to ensure definition_type is populated.
+ * Uses definition_type if present, otherwise falls back to node_type.
+ */
+function normalizeNode(node: GraphNode): GraphNode {
+  return {
+    ...node,
+    // Ensure definition_type is set (for backward compatibility with old data)
+    definition_type: node.definition_type ?? node.node_type,
+  }
+}
+
+/**
+ * Normalize all nodes in a GraphData response.
+ */
+function normalizeGraphData(data: GraphData): GraphData {
+  return {
+    ...data,
+    nodes: data.nodes.map(normalizeNode),
+  }
+}
+
 export const graphApi = {
   // Get nodes from the graph
   getNodes: async (projectId: string, query?: NodesQuery): Promise<GraphData> => {
     const params = new URLSearchParams()
-    if (query?.node_type) params.append('node_type', query.node_type)
+    // V2: Prefer definition_type over node_type
+    if (query?.definition_type) {
+      params.append('definition_type', query.definition_type)
+    } else if (query?.node_type) {
+      params.append('node_type', query.node_type)
+    }
     if (query?.limit) params.append('limit', query.limit.toString())
     if (query?.offset) params.append('offset', query.offset.toString())
     if (query?.search) params.append('search', query.search)
@@ -22,14 +52,14 @@ export const graphApi = {
     const url = `/projects/${projectId}/graph/nodes${queryString ? `?${queryString}` : ''}`
 
     const response = await apiClient.get<GraphData>(url)
-    return response.data
+    return normalizeGraphData(response.data)
   },
 
   // Get a single node with its relationships
   getNode: async (projectId: string, qualifiedName: string): Promise<GraphData> => {
     const encodedQN = encodeURIComponent(qualifiedName)
     const response = await apiClient.get<GraphData>(`/projects/${projectId}/graph/node/${encodedQN}`)
-    return response.data
+    return normalizeGraphData(response.data)
   },
 
   // Get edges from the graph
@@ -43,7 +73,7 @@ export const graphApi = {
     const url = `/projects/${projectId}/graph/edges${queryString ? `?${queryString}` : ''}`
 
     const response = await apiClient.get<GraphData>(url)
-    return response.data
+    return normalizeGraphData(response.data)
   },
 
   // Get call graph for a specific function/method
@@ -61,7 +91,7 @@ export const graphApi = {
     const url = `/projects/${projectId}/graph/call-graph/${encodedQN}${queryString ? `?${queryString}` : ''}`
 
     const response = await apiClient.get<GraphData>(url)
-    return response.data
+    return normalizeGraphData(response.data)
   },
 
   // Get graph statistics
@@ -70,10 +100,27 @@ export const graphApi = {
     return response.data
   },
 
+  // Get graph classifications (actual node_classifications from graph data)
+  getGraphClassifications: async (projectId: string): Promise<GraphClassificationsResponse> => {
+    const response = await apiClient.get<GraphClassificationsResponse>(
+      `/projects/${projectId}/graph/classifications`
+    )
+    return response.data
+  },
+
+  // Get node types from graph (definition_types and node_classifications)
+  // Used by EnrichmentRuleEditor to populate node type dropdown (no hardcoded values)
+  getNodeTypes: async (projectId: string): Promise<GraphNodeTypesResponse> => {
+    const response = await apiClient.get<GraphNodeTypesResponse>(
+      `/projects/${projectId}/graph/node-types`
+    )
+    return response.data
+  },
+
   // Get ALL nodes and edges (no pagination)
   getFullGraph: async (projectId: string): Promise<GraphData> => {
     const response = await apiClient.get<GraphData>(`/projects/${projectId}/graph/full`)
-    return response.data
+    return normalizeGraphData(response.data)
   },
 
   // Execute custom Cypher query (read-only)

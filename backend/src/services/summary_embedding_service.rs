@@ -5,11 +5,16 @@
 //!
 //! # Features
 //! - Batch embedding generation for SummaryChunks
-//! - Parent node summary embedding
+//! - Parent node description embedding (uses synthesized description for optimal search)
+//! - Fallback to summary if description not available
 //! - Progress tracking and statistics
 //! - Efficient batching (128 texts per API call)
 //! - Comprehensive logging for debugging and monitoring
 //! - Project-specific file logging (similar to enrichment)
+//!
+//! # Description vs Summary
+//! - `description`: Synthesized by DescriptionSynthesisService via LLM, optimized for semantic search
+//! - `summary`: Raw enrichment output, used as fallback if description not available
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -93,7 +98,8 @@ struct ChunkInfo {
 struct ParentInfo {
     qualified_name: String,
     node_type: String,
-    summary: String,
+    /// Synthesized description (preferred) or fallback to summary
+    description: String,
     keywords: String,
     business_domain: String,
 }
@@ -147,13 +153,13 @@ impl SummaryEmbeddingService {
             (0, 0)
         };
 
-        // Count all enriched parent nodes with summaries
-        // Any node with enriched/custom_enriched flag and summary field should be embedded
-        // No need to filter by label - the enrichment flags are the source of truth
+        // Count all enriched parent nodes with description or summary
+        // Priority: description (synthesized, optimized for search) > summary (raw enrichment)
+        // A node is embeddable if it has either description OR summary
         let parent_query = format!(
             r#"MATCH (n)
             WHERE (n.enriched = true OR n.custom_enriched = true)
-            AND n.summary IS NOT NULL
+            AND (n.description IS NOT NULL OR n.summary IS NOT NULL)
             RETURN
                 count(n) as total,
                 sum(CASE WHEN n.summary_embedding IS NOT NULL THEN 1 ELSE 0 END) as embedded"#
@@ -679,15 +685,15 @@ impl SummaryEmbeddingService {
         log_step_start(project_id, component, "Analyze parent data");
         info!("[STEP 2/4] Analyzing parent data...");
         let mut total_chars = 0usize;
-        let mut total_summary_chars = 0usize;
+        let mut total_description_chars = 0usize;
         let mut node_type_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        let mut min_summary_len = usize::MAX;
-        let mut max_summary_len = 0usize;
+        let mut min_description_len = usize::MAX;
+        let mut max_description_len = 0usize;
 
         for p in &parents {
-            total_summary_chars += p.summary.len();
-            min_summary_len = min_summary_len.min(p.summary.len());
-            max_summary_len = max_summary_len.max(p.summary.len());
+            total_description_chars += p.description.len();
+            min_description_len = min_description_len.min(p.description.len());
+            max_description_len = max_description_len.max(p.description.len());
             *node_type_counts.entry(p.node_type.clone()).or_insert(0) += 1;
         }
 
@@ -697,12 +703,12 @@ impl SummaryEmbeddingService {
             log_info(project_id, component, &format!("  - {}: {} nodes", node_type, count));
             info!("      - {}: {} nodes", node_type, count);
         }
-        log_info(project_id, component, &format!("Summary length: Min={} Max={} Total={} chars",
-            min_summary_len, max_summary_len, total_summary_chars));
-        info!("  ✓ Summary length stats:");
-        info!("      - Min: {} chars (~{} tokens)", min_summary_len, min_summary_len as f32 / CHARS_PER_TOKEN_ESTIMATE);
-        info!("      - Max: {} chars (~{} tokens)", max_summary_len, max_summary_len as f32 / CHARS_PER_TOKEN_ESTIMATE);
-        info!("      - Total: {} chars (~{} tokens)", total_summary_chars, total_summary_chars as f32 / CHARS_PER_TOKEN_ESTIMATE);
+        log_info(project_id, component, &format!("Description length: Min={} Max={} Total={} chars",
+            min_description_len, max_description_len, total_description_chars));
+        info!("  ✓ Description length stats:");
+        info!("      - Min: {} chars (~{} tokens)", min_description_len, min_description_len as f32 / CHARS_PER_TOKEN_ESTIMATE);
+        info!("      - Max: {} chars (~{} tokens)", max_description_len, max_description_len as f32 / CHARS_PER_TOKEN_ESTIMATE);
+        info!("      - Total: {} chars (~{} tokens)", total_description_chars, total_description_chars as f32 / CHARS_PER_TOKEN_ESTIMATE);
         log_step_end(project_id, component, "Analyze parent data", true);
 
         // Step 3: Process batches
@@ -729,7 +735,7 @@ impl SummaryEmbeddingService {
             for (idx, p) in batch.iter().enumerate() {
                 let keywords = parse_keywords(&p.keywords);
                 let embedding_text = build_parent_embedding_text(
-                    &p.summary,
+                    &p.description,
                     &keywords,
                     &p.business_domain,
                 );
@@ -739,9 +745,9 @@ impl SummaryEmbeddingService {
                 let preview = &embedding_text[..preview_len].replace('\n', "\\n");
                 log_data(project_id, component,
                     &format!("Parent[{}] {}", idx, p.qualified_name),
-                    &format!("type={}, summary_len={}, keywords={}, domain={}, embedding_text_len={}, preview={}...",
+                    &format!("type={}, description_len={}, keywords={}, domain={}, embedding_text_len={}, preview={}...",
                         p.node_type,
-                        p.summary.len(),
+                        p.description.len(),
                         keywords.len(),
                         p.business_domain,
                         embedding_text.len(),
@@ -1116,9 +1122,13 @@ impl SummaryEmbeddingService {
     /// # Arguments
     /// * `graph_name` - Name of the graph
     /// * `force` - If true, get all parents; if false, only get parents without embeddings
+    ///
+    /// # Description Priority
+    /// Uses COALESCE to prefer `description` (synthesized, optimized for search)
+    /// over `summary` (raw enrichment output) as fallback.
     async fn get_parents_for_embedding(&self, graph_name: &str, force: bool) -> Result<Vec<ParentInfo>, AppError> {
-        // Query all enriched parents
-        // Any node with enriched/custom_enriched flag and summary should be embedded
+        // Query all enriched parents with description OR summary
+        // Priority: description (synthesized by DescriptionSynthesisService) > summary (raw)
         // When force=true, get all parents; when force=false, only get parents without embeddings
         let embedding_filter = if force {
             ""
@@ -1126,14 +1136,15 @@ impl SummaryEmbeddingService {
             "AND n.summary_embedding IS NULL"
         };
 
+        // Use COALESCE to prefer description over summary
         let query = format!(
             r#"MATCH (n)
             WHERE (n.enriched = true OR n.custom_enriched = true)
-            AND n.summary IS NOT NULL
+            AND (n.description IS NOT NULL OR n.summary IS NOT NULL)
             {}
             RETURN n.qualified_name,
                    labels(n)[0] as node_type,
-                   n.summary,
+                   COALESCE(n.description, n.summary) as description,
                    n.keywords,
                    n.business_domain"#,
             embedding_filter
@@ -1149,7 +1160,7 @@ impl SummaryEmbeddingService {
                 parents.push(ParentInfo {
                     qualified_name: row[0].clone(),
                     node_type: row[1].clone(),
-                    summary: row[2].clone(),
+                    description: row[2].clone(),
                     keywords: row.get(3).cloned().unwrap_or_default(),
                     business_domain: row.get(4).cloned().unwrap_or_default(),
                 });
@@ -1262,6 +1273,8 @@ impl SummaryEmbeddingService {
     }
 
     /// Embed a single parent by qualified name
+    ///
+    /// Uses synthesized `description` if available, otherwise falls back to `summary`.
     pub async fn embed_single_parent(
         &self,
         project_id: &str,
@@ -1269,12 +1282,13 @@ impl SummaryEmbeddingService {
     ) -> Result<(), AppError> {
         let graph_name = get_graph_name(project_id);
 
-        // Get parent data
-        // Check for both enriched=true (V2 enrichment) and custom_enriched=true (custom templates)
+        // Get parent data with description priority
+        // Priority: description (synthesized, optimized for search) > summary (raw enrichment)
         let query = format!(
             r#"MATCH (n {{qualified_name: '{}'}})
-            WHERE (n.enriched = true OR n.custom_enriched = true) AND n.summary IS NOT NULL
-            RETURN n.summary, n.keywords, n.business_domain"#,
+            WHERE (n.enriched = true OR n.custom_enriched = true)
+            AND (n.description IS NOT NULL OR n.summary IS NOT NULL)
+            RETURN COALESCE(n.description, n.summary) as description, n.keywords, n.business_domain"#,
             escape_cypher_string(qualified_name)
         );
 
@@ -1285,13 +1299,13 @@ impl SummaryEmbeddingService {
         let row = result.data.iter().skip(1).next()
             .ok_or_else(|| AppError::NotFound(format!("Parent {} not found or not enriched", qualified_name)))?;
 
-        let summary = row.get(0).cloned().unwrap_or_default();
+        let description = row.get(0).cloned().unwrap_or_default();
         let keywords_json = row.get(1).cloned().unwrap_or_default();
         let business_domain = row.get(2).cloned().unwrap_or_default();
 
-        // Build embedding text
+        // Build embedding text using description (or summary fallback)
         let keywords = parse_keywords(&keywords_json);
-        let text = build_parent_embedding_text(&summary, &keywords, &business_domain);
+        let text = build_parent_embedding_text(&description, &keywords, &business_domain);
 
         // Generate embedding
         let embedding = self.voyage_client

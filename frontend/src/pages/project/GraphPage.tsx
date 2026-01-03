@@ -5,7 +5,7 @@ import { GraphViewer, NodePanel, GraphControls, GraphLegend } from '@/components
 import { Button, Skeleton } from '@/components/ui'
 import { graphApi } from '@/services/api/graph'
 import { dynamicNodeTypesApi } from '@/services/api/dynamic-node-types'
-import { toForceGraphData } from '@/types/graph'
+import { toForceGraphData, getDisplayType } from '@/types/graph'
 import type {
   GraphData,
   GraphStats,
@@ -16,17 +16,29 @@ import type {
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, AlertCircle, BarChart3, RefreshCw, ExternalLink } from 'lucide-react'
 
-// System node types (always available)
+// System node types (always available) - includes common definition types
 const SYSTEM_NODE_TYPES = [
-  'Function',
-  'Class',
-  'Method',
-  'Module',
+  // Structural nodes
   'File',
+  'Module',
   'Package',
+  // Class-like types
+  'Class',
   'Interface',
   'Enum',
+  'Struct',
+  'Trait',
+  'Type',
+  // Function-like types
+  'Function',
+  'Method',
+  'AsyncFunction',
+  'AsyncMethod',
   'Constructor',
+  'Lambda',
+  // Member types
+  'Field',
+  'Property',
 ]
 
 export function GraphPage() {
@@ -48,26 +60,7 @@ export function GraphPage() {
     enabled: !!projectId,
   })
 
-  // Combined node types: system + dynamic
-  const allNodeTypes = useMemo(() => {
-    const combined = [...SYSTEM_NODE_TYPES]
-    dynamicTypes.forEach(dt => {
-      if (dt.target_node_type && !combined.includes(dt.target_node_type)) {
-        combined.push(dt.target_node_type)
-      }
-    })
-    return combined
-  }, [dynamicTypes])
-
-  // Selected node types (default to all)
-  const [selectedNodeTypes, setSelectedNodeTypes] = useState<string[]>(SYSTEM_NODE_TYPES)
-
-  // Update selected types when allNodeTypes changes
-  useEffect(() => {
-    setSelectedNodeTypes(allNodeTypes)
-  }, [allNodeTypes])
-
-  // Fetch graph stats
+  // Fetch graph stats (needed for graphDefinitionTypes)
   const {
     data: stats,
     isLoading: statsLoading,
@@ -77,6 +70,38 @@ export function GraphPage() {
     queryFn: () => graphApi.getStats(projectId!),
     enabled: !!projectId,
   })
+
+  // P9-041: Combined node types: system + dynamic + graph-based
+  // Extract definition_types from graph stats (actual values in graph)
+  const graphDefinitionTypes = useMemo(() => {
+    if (!stats) return []
+    return stats.nodes_by_type
+      .map(n => n.definition_type ?? n.node_type)
+      .filter((t): t is string => Boolean(t))
+  }, [stats])
+
+  const allNodeTypes = useMemo(() => {
+    const combined = new Set(SYSTEM_NODE_TYPES)
+    // Add dynamic node types from dynamic_node_types table
+    dynamicTypes.forEach(dt => {
+      if (dt.target_node_type) {
+        combined.add(dt.target_node_type)
+      }
+    })
+    // Add actual definition_types from graph stats
+    graphDefinitionTypes.forEach(gt => {
+      combined.add(gt)
+    })
+    return [...combined].sort()
+  }, [dynamicTypes, graphDefinitionTypes])
+
+  // Selected node types (default to all)
+  const [selectedNodeTypes, setSelectedNodeTypes] = useState<string[]>(SYSTEM_NODE_TYPES)
+
+  // Update selected types when allNodeTypes changes
+  useEffect(() => {
+    setSelectedNodeTypes(allNodeTypes)
+  }, [allNodeTypes])
 
   // Fetch FULL graph data (all nodes and edges)
   const {
@@ -95,8 +120,9 @@ export function GraphPage() {
     if (!fullGraphData) return
 
     // Filter nodes by selected types and search query
+    // V2: Use getDisplayType to prefer definition_type over node_type
     let filteredNodes = fullGraphData.nodes.filter((node) =>
-      selectedNodeTypes.includes(node.node_type)
+      selectedNodeTypes.includes(getDisplayType(node))
     )
 
     // Apply search filter

@@ -26,6 +26,7 @@ import {
   Tag,
   FileSpreadsheet,
   Database,
+  Bot,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useState } from 'react'
@@ -471,6 +472,45 @@ export function ProjectDetailPage() {
                 <ExportAnalysisButton projectId={id} />
               </div>
             )}
+            {!['enriched'].includes(project.status) && (
+              <div className="mt-3 text-center">
+                <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">Complete enrichment first</span>
+              </div>
+            )}
+          </WorkflowSection>
+
+          {/* Step 6: AI Integration */}
+          <WorkflowSection
+            step={6}
+            title="AI Integration"
+            description="Connect AI coding assistants to your knowledge graph via MCP"
+            isComplete={false}
+            isActive={project.status === 'enriched'}
+            isDisabled={!['enriched'].includes(project.status)}
+          >
+            {/* Info box */}
+            <div className="mb-4 p-3 bg-indigo-50 border border-indigo-200 rounded-lg">
+              <div className="flex items-center gap-2 mb-2">
+                <Bot className="h-4 w-4 text-indigo-600" />
+                <span className="text-sm font-medium text-indigo-900">Model Context Protocol (MCP)</span>
+              </div>
+              <p className="text-xs text-indigo-700">
+                Enable AI tools like Claude Code, Cursor, Continue, and Cline to search your codebase
+                using semantic search and graph relationships.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3">
+              <ActionCard
+                icon={Bot}
+                label="MCP Settings"
+                description="Manage tokens and configure AI tool integration"
+                onClick={() => navigate(`/projects/${id}/mcp`)}
+                isDisabled={!['enriched'].includes(project.status)}
+                color="blue"
+                fullWidth
+              />
+            </div>
             {!['enriched'].includes(project.status) && (
               <div className="mt-3 text-center">
                 <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">Complete enrichment first</span>

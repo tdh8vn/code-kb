@@ -318,10 +318,7 @@ pub struct EnrichmentProperties {
     /// Feature code this entity belongs to (e.g., "AUTH", "PAYMENT")
     pub feature_code: Option<String>,
 
-    /// Primary node classification (e.g., "Controller", "Service", "Repository")
-    pub node_classification: Option<String>,
-
-    /// All classifications assigned to this node
+    /// All classifications assigned to this node (e.g., ["Controller", "Service"])
     pub node_classifications: Option<Vec<String>>,
 
     /// Architectural layer (e.g., "Presentation", "Service", "Repository", "Domain")
@@ -957,10 +954,7 @@ pub struct DynamicNodeProperties {
     /// Architectural layer (e.g., "Presentation", "Configuration")
     pub layer: Option<String>,
 
-    /// Node classification (e.g., "View", "Config", "Template")
-    pub node_classification: Option<String>,
-
-    /// All classifications assigned to this node
+    /// All classifications assigned to this node (e.g., ["View", "Config"])
     pub node_classifications: Option<Vec<String>>,
 
     /// Whether entity has been enriched
@@ -1457,7 +1451,6 @@ mod tests {
             purpose: None,
             feature_code: None,
             layer: None,
-            node_classification: None,
             node_classifications: None,
             custom_enriched: None,
             enriched_at: None,

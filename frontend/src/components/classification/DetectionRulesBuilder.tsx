@@ -138,12 +138,21 @@ function DetectionRuleCard({
   onRemove,
 }: DetectionRuleCardProps) {
   const conditionCount = countConditions(rule.conditions)
+  const hasEmptyConditions = conditionCount === 0
 
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+    <div className={`border rounded-lg overflow-hidden ${
+      hasEmptyConditions
+        ? 'border-amber-400 dark:border-amber-600'
+        : 'border-gray-200 dark:border-gray-700'
+    }`}>
       {/* Header */}
       <div
-        className="flex items-center justify-between px-4 py-3 bg-gray-50 dark:bg-gray-800 cursor-pointer"
+        className={`flex items-center justify-between px-4 py-3 cursor-pointer ${
+          hasEmptyConditions
+            ? 'bg-amber-50 dark:bg-amber-900/20'
+            : 'bg-gray-50 dark:bg-gray-800'
+        }`}
         onClick={onToggle}
       >
         <div className="flex items-center gap-3">
@@ -158,9 +167,15 @@ function DetectionRuleCard({
           <span className="px-2 py-0.5 text-xs bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300 rounded">
             {rule.classification || 'Not set'}
           </span>
-          <span className="text-sm text-gray-500">
-            ({conditionCount} condition{conditionCount !== 1 ? 's' : ''})
-          </span>
+          {hasEmptyConditions ? (
+            <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300">
+              ⚠️ No conditions (will not match)
+            </span>
+          ) : (
+            <span className="text-sm text-gray-500">
+              ({conditionCount} condition{conditionCount !== 1 ? 's' : ''})
+            </span>
+          )}
           <span className={`text-xs px-2 py-0.5 rounded ${getConfidenceClass(rule.confidence)}`}>
             {Math.round(rule.confidence * 100)}% confidence
           </span>
@@ -232,11 +247,24 @@ interface ConditionsEditorProps {
 }
 
 function ConditionsEditor({ conditions, onChange }: ConditionsEditorProps) {
+  const conditionCount = countConditions(conditions)
+
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-500 dark:text-gray-400">
-        A node matches if ANY of the following conditions are met (OR logic):
-      </p>
+      {conditionCount === 0 ? (
+        <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md">
+          <p className="text-sm text-amber-800 dark:text-amber-200 font-medium">
+            ⚠️ This rule has no conditions
+          </p>
+          <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
+            Rules without conditions will NOT match any nodes. Add at least one condition below (marker, name pattern, etc.) for this rule to work.
+          </p>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          A node matches if ANY of the following conditions are met (OR logic):
+        </p>
+      )}
 
       {/* Markers */}
       <ConditionField

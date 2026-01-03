@@ -10,7 +10,8 @@ export interface EnrichmentRule {
   description: string | null
   rule_type: RuleType
   path_pattern: string | null
-  node_type: string | null
+  node_type: string | null // @deprecated Use definition_type
+  definition_type?: string | null // V2: semantic type for code definitions
   /** P9-040: Node classifications to match (e.g., ["Entity", "DTO", "APIHandler"]) */
   node_classifications?: string[] | null
   /** Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive */
@@ -33,7 +34,8 @@ export interface CreateEnrichmentRuleRequest {
   description?: string | null
   rule_type?: RuleType
   path_pattern?: string | null
-  node_type?: string | null
+  node_type?: string | null // @deprecated Use definition_type
+  definition_type?: string | null // V2: semantic type for code definitions
   /** P9-040: Node classifications to match (e.g., ["Entity", "DTO", "APIHandler"]) */
   node_classifications?: string[] | null
   /** Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive */
@@ -53,7 +55,8 @@ export interface UpdateEnrichmentRuleRequest {
   description?: string | null
   rule_type?: RuleType
   path_pattern?: string | null
-  node_type?: string | null
+  node_type?: string | null // @deprecated Use definition_type
+  definition_type?: string | null // V2: semantic type for code definitions
   /** P9-040: Node classifications to match (e.g., ["Entity", "DTO", "APIHandler"]) */
   node_classifications?: string[] | null
   /** Regex pattern for entity name (e.g., ".*Controller$") - case-sensitive */
@@ -71,7 +74,8 @@ export interface UpdateEnrichmentRuleRequest {
 export interface ListRulesQuery {
   rule_type?: RuleType
   is_active?: boolean
-  node_type?: string
+  node_type?: string // @deprecated Use definition_type
+  definition_type?: string // V2: filter by semantic type
   /** P9-040: Filter by node classifications */
   node_classifications?: string[]
 }
@@ -84,7 +88,15 @@ export interface RuleMatchResult {
 
 export interface MatchTestRequest {
   file_path: string
-  node_type: string
+  node_type?: string // @deprecated Use definition_type
+  definition_type?: string // V2: semantic type for code definitions
+}
+
+/**
+ * Get the effective type from an EnrichmentRule (prefers definition_type over node_type)
+ */
+export function getRuleDefinitionType(rule: EnrichmentRule): string | null {
+  return rule.definition_type ?? rule.node_type
 }
 
 // Helper functions

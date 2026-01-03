@@ -198,28 +198,22 @@ impl PromptGenerator {
             .map_err(|e| AppError::InternalError(format!("Failed to count packages: {}", e)))?;
         let package_count = parse_count(&package_result.data);
 
-        // Count classes
-        let class_query = format!(
-            "MATCH (c:{}) RETURN count(c) as count",
-            NodeType::Class.as_str()
-        );
+        // Count classes (Schema V2: DefinitionNode with definition_type)
+        let class_query = "MATCH (c:DefinitionNode {definition_type: 'Class'}) RETURN count(c) as count";
         let class_result = self.falkordb_client
-            .query_with_stats(&graph_name, &class_query)
+            .query_with_stats(&graph_name, class_query)
             .map_err(|e| AppError::InternalError(format!("Failed to count classes: {}", e)))?;
         let class_count = parse_count(&class_result.data);
 
-        // Count functions
-        let func_query = "MATCH (f) WHERE f:Function OR f:Method RETURN count(f) as count";
+        // Count functions (Schema V2: DefinitionNode with definition_type in ['Function', 'Method'])
+        let func_query = "MATCH (f:DefinitionNode) WHERE f.definition_type IN ['Function', 'Method'] RETURN count(f) as count";
         let func_result = self.falkordb_client
             .query_with_stats(&graph_name, func_query)
             .map_err(|e| AppError::InternalError(format!("Failed to count functions: {}", e)))?;
         let function_count = parse_count(&func_result.data);
 
-        // Count modules
-        let module_query = format!(
-            "MATCH (m:{}) RETURN count(m) as count",
-            NodeType::Module.as_str()
-        );
+        // Count modules (Schema V2: DefinitionNode with definition_type)
+        let module_query = "MATCH (m:DefinitionNode {definition_type: 'Module'}) RETURN count(m) as count";
         let module_result = self.falkordb_client
             .query_with_stats(&graph_name, &module_query)
             .map_err(|e| AppError::InternalError(format!("Failed to count modules: {}", e)))?;
@@ -266,10 +260,10 @@ impl PromptGenerator {
     async fn get_sample_classes(&self, project_id: &str, limit: i64) -> Result<Vec<String>, AppError> {
         let graph_name = get_graph_name(project_id);
         // Note: tenant_id filter removed - graph-per-tenant isolation via graph_name
+        // Schema V2: Using DefinitionNode with definition_type property
 
         let query = format!(
-            "MATCH (c:{}) RETURN c.qualified_name as qn LIMIT {}",
-            NodeType::Class.as_str(),
+            "MATCH (c:DefinitionNode {{definition_type: 'Class'}}) RETURN c.qualified_name as qn LIMIT {}",
             limit
         );
 

@@ -40,6 +40,7 @@ pub mod embedding_text_builder;
 pub mod chunk_splitter;
 pub mod ast_code_chunker;
 pub mod code_chunk_service;
+pub mod context_provider;
 
 pub use llm_provider::*;
 pub use gemini_client::*;
@@ -64,3 +65,4 @@ pub use embedding_text_builder::*;
 pub use chunk_splitter::*;
 pub use ast_code_chunker::*;
 pub use code_chunk_service::*;
+pub use context_provider::*;

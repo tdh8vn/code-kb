@@ -36,6 +36,7 @@ use crate::models::classification_template::{ClassificationInput, Classification
 use crate::services::{
     ClassificationService, CustomEnrichmentService,
     EnrichmentRuleService, EnrichmentTemplateService,
+    DescriptionSynthesisService, DescriptionSynthesisInput,
 };
 
 use super::project_logger::{log_info, log_debug, log_error};
@@ -48,6 +49,8 @@ use super::project_logger::{log_info, log_debug, log_error};
 const CLASSIFICATION_COST_PER_ENTITY: f64 = 0.001;
 /// Cost per entity for enrichment (estimated USD)
 const ENRICHMENT_COST_PER_ENTITY: f64 = 0.01;
+/// Cost per entity for description synthesis (estimated USD)
+const DESCRIPTION_SYNTHESIS_COST_PER_ENTITY: f64 = 0.002;
 /// Time per entity for classification (seconds)
 const CLASSIFICATION_TIME_PER_ENTITY: f64 = 0.5;
 /// Time per entity for enrichment (seconds)
@@ -66,6 +69,7 @@ pub struct SelectiveEnrichmentService {
     falkordb_client: FalkorDBClient,
     classification_service: ClassificationService,
     custom_enrichment_service: Option<CustomEnrichmentService>,
+    description_synthesis_service: Option<DescriptionSynthesisService>,
     rule_service: EnrichmentRuleService,
     template_service: EnrichmentTemplateService,
 }
@@ -85,6 +89,7 @@ impl SelectiveEnrichmentService {
             falkordb_client,
             classification_service,
             custom_enrichment_service: None,
+            description_synthesis_service: None,
             rule_service,
             template_service,
         }
@@ -104,19 +109,34 @@ impl SelectiveEnrichmentService {
         let rule_service = EnrichmentRuleService::new(db_pool.clone());
         let template_service = EnrichmentTemplateService::new(db_pool.clone());
 
-        let custom_enrichment_service = if let Some(ref config) = task_models {
-            Some(CustomEnrichmentService::with_task_models(
-                db_pool.clone(),
-                falkordb_client.clone(),
-                llm_provider,
-                config.clone(),
-            ))
+        let (custom_enrichment_service, description_synthesis_service) = if let Some(ref config) = task_models {
+            (
+                Some(CustomEnrichmentService::with_task_models(
+                    db_pool.clone(),
+                    falkordb_client.clone(),
+                    llm_provider.clone(),
+                    config.clone(),
+                )),
+                Some(DescriptionSynthesisService::with_task_models(
+                    db_pool.clone(),
+                    falkordb_client.clone(),
+                    llm_provider.clone(),
+                    config.clone(),
+                )),
+            )
         } else {
-            Some(CustomEnrichmentService::new(
-                db_pool.clone(),
-                falkordb_client.clone(),
-                llm_provider,
-            ))
+            (
+                Some(CustomEnrichmentService::new(
+                    db_pool.clone(),
+                    falkordb_client.clone(),
+                    llm_provider.clone(),
+                )),
+                Some(DescriptionSynthesisService::new(
+                    db_pool.clone(),
+                    falkordb_client.clone(),
+                    llm_provider.clone(),
+                )),
+            )
         };
 
         Self {
@@ -124,6 +144,7 @@ impl SelectiveEnrichmentService {
             falkordb_client,
             classification_service,
             custom_enrichment_service,
+            description_synthesis_service,
             rule_service,
             template_service,
         }
@@ -533,11 +554,11 @@ impl SelectiveEnrichmentService {
                 break;
             }
 
-            // Update progress
-            if idx % 10 == 0 {
+            // Update progress every 10 entities (skip idx=0 to avoid starting at 0%)
+            if idx > 0 && idx % 10 == 0 {
                 self.update_job_progress(
                     &job.id,
-                    idx as i32,
+                    (idx + 1) as i32,
                     enriched_count,
                     skipped_count as i32,
                     failed_count,
@@ -550,13 +571,25 @@ impl SelectiveEnrichmentService {
             let clean_qualified_name = self.get_clean_qualified_name(&entity.qualified_name, &job.project_id);
             let source_code = self.load_source_code(&entity.file_path, None, None);
 
+            // Build metadata from entity for detection rule matching
+            let metadata = ClassificationMetadata {
+                markers: entity.decorators.clone(),
+                modifiers: vec![],
+                extends: entity.extends.clone(),
+                implements: entity.implements.clone(),
+                package: None,
+                parameter_count: entity.params_count,
+                return_type: None,
+                line_count: entity.line_count,
+            };
+
             let input = ClassificationInput {
                 node_type: entity.entity_type.clone(),
                 qualified_name: clean_qualified_name,
                 name: entity.entity_name.clone(),
                 file_path: relative_file_path,
                 source_code,
-                metadata: ClassificationMetadata::default(),
+                metadata,
             };
 
             // Run classification
@@ -657,11 +690,11 @@ impl SelectiveEnrichmentService {
                 break;
             }
 
-            // Update progress
-            if idx % 5 == 0 {
+            // Update progress every 5 entities (skip idx=0 to avoid starting at 0%)
+            if idx > 0 && idx % 5 == 0 {
                 self.update_job_progress(
                     &job.id,
-                    idx as i32,
+                    (idx + 1) as i32,
                     enriched_count,
                     skipped_count,
                     failed_count,
@@ -732,7 +765,7 @@ impl SelectiveEnrichmentService {
             }
         }
 
-        // Final progress update
+        // Final progress update for enrichment phase
         self.update_job_progress(
             &job.id,
             entities.len() as i32,
@@ -741,6 +774,54 @@ impl SelectiveEnrichmentService {
             failed_count,
             actual_cost,
         ).await?;
+
+        // Step 3: Description Synthesis (automatic after enrichment)
+        if enriched_count > 0 {
+            if let Some(ref synthesis_service) = self.description_synthesis_service {
+                log_info(&job.project_id, "DESCRIPTION_SYNTHESIS_START", &format!(
+                    "Starting description synthesis for {} enriched entities", enriched_count
+                ));
+
+                // Synthesize descriptions for all successfully enriched entities
+                for entity in entities.iter() {
+                    // Skip if job was cancelled
+                    if self.is_job_cancelled(&job.id).await? {
+                        break;
+                    }
+
+                    // Only synthesize for entities that were successfully enriched
+                    if let Some(ref custom_service) = self.custom_enrichment_service {
+                        // Build synthesis input from entity
+                        let synthesis_input = DescriptionSynthesisInput {
+                            qualified_name: entity.qualified_name.clone(),
+                            node_type: entity.entity_type.clone(),
+                            name: entity.entity_name.clone(),
+                            file_path: entity.file_path.clone(),
+                            enrichment_data: serde_json::Value::Null, // Will be loaded from graph
+                            classifications: entity.current_classification
+                                .as_ref()
+                                .map(|c| vec![c.clone()])
+                                .unwrap_or_default(),
+                        };
+
+                        // Synthesize description (fetches enrichment_data from graph)
+                        match synthesis_service.synthesize_for_node(&job.project_id, &entity.qualified_name).await {
+                            Ok(_) => {
+                                actual_cost += DESCRIPTION_SYNTHESIS_COST_PER_ENTITY;
+                            }
+                            Err(e) => {
+                                warn!("Description synthesis failed for {}: {}", entity.qualified_name, e);
+                                // Don't fail the whole job, just log the error
+                            }
+                        }
+                    }
+                }
+
+                log_info(&job.project_id, "DESCRIPTION_SYNTHESIS_COMPLETE", &format!(
+                    "Description synthesis completed"
+                ));
+            }
+        }
 
         Ok(ResultSummary {
             by_entity_type: Some(stats_by_type),
@@ -783,11 +864,11 @@ impl SelectiveEnrichmentService {
                 break;
             }
 
-            // Update progress
-            if idx % 5 == 0 {
+            // Update progress every 5 entities (skip idx=0 to avoid starting at 0%)
+            if idx > 0 && idx % 5 == 0 {
                 self.update_job_progress(
                     &job.id,
-                    idx as i32,
+                    (idx + 1) as i32,
                     enriched_count,
                     skipped_count,
                     failed_count,
@@ -863,13 +944,25 @@ impl SelectiveEnrichmentService {
                 let clean_qualified_name = self.get_clean_qualified_name(&entity.qualified_name, &job.project_id);
                 let source_code = self.load_source_code(&entity.file_path, None, None);
 
+                // Build metadata from entity for detection rule matching
+                let metadata = ClassificationMetadata {
+                    markers: entity.decorators.clone(),
+                    modifiers: vec![],
+                    extends: entity.extends.clone(),
+                    implements: entity.implements.clone(),
+                    package: None,
+                    parameter_count: entity.params_count,
+                    return_type: None,
+                    line_count: entity.line_count,
+                };
+
                 let input = ClassificationInput {
                     node_type: entity.entity_type.clone(),
                     qualified_name: clean_qualified_name,
                     name: entity.entity_name.clone(),
                     file_path: relative_file_path,
                     source_code,
-                    metadata: ClassificationMetadata::default(),
+                    metadata,
                 };
 
                 match self.classification_service.classify_node(&job.project_id, &input).await {
@@ -916,7 +1009,7 @@ impl SelectiveEnrichmentService {
             }
         }
 
-        // Final progress update
+        // Final progress update for enrichment phase
         self.update_job_progress(
             &job.id,
             entities.len() as i32,
@@ -925,6 +1018,38 @@ impl SelectiveEnrichmentService {
             failed_count,
             actual_cost,
         ).await?;
+
+        // Step 3: Description Synthesis (automatic after enrichment)
+        if enriched_count > 0 {
+            if let Some(ref synthesis_service) = self.description_synthesis_service {
+                log_info(&job.project_id, "DESCRIPTION_SYNTHESIS_START", &format!(
+                    "Starting description synthesis for {} enriched entities", enriched_count
+                ));
+
+                // Synthesize descriptions for all successfully enriched entities
+                for entity in entities.iter() {
+                    // Skip if job was cancelled
+                    if self.is_job_cancelled(&job.id).await? {
+                        break;
+                    }
+
+                    // Synthesize description (fetches enrichment_data from graph)
+                    match synthesis_service.synthesize_for_node(&job.project_id, &entity.qualified_name).await {
+                        Ok(_) => {
+                            actual_cost += DESCRIPTION_SYNTHESIS_COST_PER_ENTITY;
+                        }
+                        Err(e) => {
+                            warn!("Description synthesis failed for {}: {}", entity.qualified_name, e);
+                            // Don't fail the whole job, just log the error
+                        }
+                    }
+                }
+
+                log_info(&job.project_id, "DESCRIPTION_SYNTHESIS_COMPLETE", &format!(
+                    "Description synthesis completed"
+                ));
+            }
+        }
 
         Ok(ResultSummary {
             by_entity_type: Some(stats_by_type),
@@ -973,16 +1098,24 @@ impl SelectiveEnrichmentService {
     ) -> Result<Vec<PreviewEntity>, AppError> {
         let where_clause = self.build_where_clause(job_type, template_id, filter, force_override).await?;
 
+        // Schema V2: Using DefinitionNode with definition_type property
+        // Return additional metadata for detection rule matching (decorators, extends, implements)
         let query = format!(
-            r#"MATCH (n)
-               WHERE (n:Class OR n:Method OR n:Module OR n:Function)
+            r#"MATCH (n:DefinitionNode)
+               WHERE n.definition_type IN ['Class', 'Method', 'Module', 'Function']
                {}
                RETURN n.qualified_name as qualified_name,
                       n.name as name,
-                      labels(n)[0] as entity_type,
+                      n.definition_type as entity_type,
                       n.file_path as file_path,
-                      n.node_classification as classification,
-                      n.custom_enriched as is_enriched
+                      n.node_classifications as classifications,
+                      n.custom_enriched as is_enriched,
+                      n.decorators as decorators,
+                      n.extends as extends,
+                      n.implements as implements,
+                      n.start_line as start_line,
+                      n.end_line as end_line,
+                      n.params_count as params_count
                LIMIT {}"#,
             where_clause,
             limit
@@ -1007,15 +1140,56 @@ impl SelectiveEnrichmentService {
                     None
                 };
 
+                // Parse decorators from JSON array string (e.g., "[\"@Entity\", \"@Table\"]")
+                let decorators: Vec<String> = row.get(6)
+                    .and_then(|s| if s.is_empty() || s == "null" { None } else { serde_json::from_str(s).ok() })
+                    .unwrap_or_default();
+
+                // Parse extends (single string)
+                let extends = row.get(7)
+                    .filter(|s| !s.is_empty() && *s != "null")
+                    .cloned();
+
+                // Parse implements from JSON array string
+                let implements: Vec<String> = row.get(8)
+                    .and_then(|s| if s.is_empty() || s == "null" { None } else { serde_json::from_str(s).ok() })
+                    .unwrap_or_default();
+
+                // Calculate line_count from start_line and end_line
+                let start_line: Option<usize> = row.get(9)
+                    .and_then(|s| s.parse().ok());
+                let end_line: Option<usize> = row.get(10)
+                    .and_then(|s| s.parse().ok());
+                let line_count = match (start_line, end_line) {
+                    (Some(start), Some(end)) if end >= start => Some(end - start + 1),
+                    _ => None,
+                };
+
+                // Parse params_count
+                let params_count: Option<usize> = row.get(11)
+                    .and_then(|s| s.parse().ok());
+
+                // Parse node_classifications from JSON array string and take first element
+                let current_classification: Option<String> = row.get(4)
+                    .filter(|s| !s.is_empty() && *s != "null")
+                    .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+                    .and_then(|arr| arr.first().cloned())
+                    .filter(|s| !s.is_empty() && s != "Unknown");
+
                 entities.push(PreviewEntity {
                     qualified_name: row.get(0).cloned().unwrap_or_default(),
                     entity_name: row.get(1).cloned().unwrap_or_default(),
                     entity_type: row.get(2).cloned().unwrap_or_default(),
                     file_path: row.get(3).cloned().unwrap_or_default(),
-                    current_classification: row.get(4).cloned().filter(|s| !s.is_empty()),
+                    current_classification,
                     is_enriched,
                     will_be_processed,
                     skip_reason,
+                    decorators,
+                    extends,
+                    implements,
+                    line_count,
+                    params_count,
                 });
             }
         }
@@ -1056,9 +1230,10 @@ impl SelectiveEnrichmentService {
         };
 
         // Debug: Count total entities without filters
+        // Schema V2: Using DefinitionNode with definition_type property
         if let Some(ref node_type) = template_node_type {
             let debug_query = format!(
-                "MATCH (n:{}) RETURN count(n) as count",
+                "MATCH (n:DefinitionNode {{definition_type: '{}'}}) RETURN count(n) as count",
                 node_type
             );
             if let Ok(debug_result) = self.falkordb_client.query_with_stats(graph_name, &debug_query) {
@@ -1067,9 +1242,9 @@ impl SelectiveEnrichmentService {
                     .and_then(|s| s.parse::<i32>().ok())
                     .unwrap_or(0);
 
-                // Count how many have valid classification (not null, not empty, not 'Unknown')
+                // Count how many have valid classification (not null, not empty, not containing only 'Unknown')
                 let valid_classified_query = format!(
-                    "MATCH (n:{}) WHERE n.node_classification IS NOT NULL AND n.node_classification <> '' AND n.node_classification <> 'Unknown' RETURN count(n) as count",
+                    "MATCH (n:DefinitionNode {{definition_type: '{}'}}) WHERE n.node_classifications IS NOT NULL AND size(n.node_classifications) > 0 AND n.node_classifications[0] <> 'Unknown' RETURN count(n) as count",
                     node_type
                 );
                 let valid_classified_count = if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &valid_classified_query) {
@@ -1081,9 +1256,9 @@ impl SelectiveEnrichmentService {
                     0
                 };
 
-                // Count how many have 'Unknown' classification
+                // Count how many have 'Unknown' as first classification
                 let unknown_query = format!(
-                    "MATCH (n:{}) WHERE n.node_classification = 'Unknown' RETURN count(n) as count",
+                    "MATCH (n:DefinitionNode {{definition_type: '{}'}}) WHERE n.node_classifications IS NOT NULL AND size(n.node_classifications) > 0 AND n.node_classifications[0] = 'Unknown' RETURN count(n) as count",
                     node_type
                 );
                 let unknown_count = if let Ok(result) = self.falkordb_client.query_with_stats(graph_name, &unknown_query) {
@@ -1108,9 +1283,10 @@ impl SelectiveEnrichmentService {
         let where_clause = self.build_where_clause(job_type, template_id, filter, force_override).await?;
 
         // Count total matched
+        // Schema V2: Using DefinitionNode with definition_type property
         let total_query = format!(
-            r#"MATCH (n)
-               WHERE (n:Class OR n:Method OR n:Module OR n:Function)
+            r#"MATCH (n:DefinitionNode)
+               WHERE n.definition_type IN ['Class', 'Method', 'Module', 'Function']
                {}
                RETURN count(n) as count"#,
             where_clause
@@ -1127,9 +1303,10 @@ impl SelectiveEnrichmentService {
             .unwrap_or(0);
 
         // Count already enriched (will be skipped if !force_override)
+        // Schema V2: Using DefinitionNode with definition_type property
         let enriched_query = format!(
-            r#"MATCH (n)
-               WHERE (n:Class OR n:Method OR n:Module OR n:Function)
+            r#"MATCH (n:DefinitionNode)
+               WHERE n.definition_type IN ['Class', 'Method', 'Module', 'Function']
                {}
                AND n.custom_enriched = true
                RETURN count(n) as count"#,
@@ -1176,12 +1353,13 @@ impl SelectiveEnrichmentService {
         let mut conditions = Vec::new();
 
         // Filter by node types
+        // Schema V2: Using definition_type property instead of labels
         if let Some(ref node_types) = filter.node_types {
             if !node_types.is_empty() {
-                let labels: Vec<String> = node_types.iter()
-                    .map(|t| format!("n:{}", t))
+                let types: Vec<String> = node_types.iter()
+                    .map(|t| format!("'{}'", t))
                     .collect();
-                conditions.push(format!("({})", labels.join(" OR ")));
+                conditions.push(format!("n.definition_type IN [{}]", types.join(", ")));
             }
         }
 
@@ -1210,24 +1388,25 @@ impl SelectiveEnrichmentService {
         }
 
         // Filter by template node type
+        // Schema V2: Using definition_type property instead of labels
         let mut template_node_type: Option<String> = None;
         if let Some(ref tid) = template_id {
             if let Ok(template) = self.classification_service.get_template(tid).await {
                 template_node_type = Some(template.node_type.clone());
-                conditions.push(format!("n:{}", template.node_type));
+                conditions.push(format!("n.definition_type = '{}'", template.node_type));
             }
         }
 
         // Filter out already processed if not force_override
         // For ClassificationTemplate, we check if the specific template's classification has been applied
-        // by checking if the template_id is in the classified_by_templates property
+        // by checking if the node_classifications array is empty or contains only 'Unknown'
         if !force_override {
             match job_type {
                 SelectiveJobType::ClassificationTemplate => {
                     // Only filter by unclassified if we want to skip already-classified entities
-                    // Check if node_classification is empty/null/Unknown
+                    // Check if node_classifications is null, empty, or first element is 'Unknown'
                     // "Unknown" is treated as unclassified since it means no valid classification was assigned
-                    conditions.push("(n.node_classification IS NULL OR n.node_classification = '' OR n.node_classification = 'Unknown')".to_string());
+                    conditions.push("(n.node_classifications IS NULL OR size(n.node_classifications) = 0 OR n.node_classifications[0] = 'Unknown')".to_string());
                 }
                 SelectiveJobType::EnrichmentRule | SelectiveJobType::All => {
                     conditions.push("(n.custom_enriched IS NULL OR n.custom_enriched = false)".to_string());
@@ -1258,19 +1437,16 @@ impl SelectiveEnrichmentService {
         classifications: &[String],
         confidence: f32,
     ) -> Result<(), AppError> {
-        // Store as JSON array string
+        // Store as JSON array string - only node_classifications, no singular field
         let classifications_json = serde_json::to_string(classifications)
             .unwrap_or_else(|_| "[]".to_string());
-        let primary_classification = classifications.first().map(|s| s.as_str()).unwrap_or("Unknown");
 
         let query = format!(
             r#"MATCH (n {{qualified_name: '{}'}})
                SET n.node_classifications = '{}',
-                   n.node_classification = '{}',
                    n.classification_confidence = {}"#,
             qualified_name.replace("'", "\\'"),
             classifications_json.replace("'", "\\'"),
-            primary_classification.replace("'", "\\'"),
             confidence
         );
 

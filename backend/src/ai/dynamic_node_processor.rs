@@ -864,14 +864,31 @@ Example format:
 
         // Build and execute query
         // Note: tenant_id not needed - graph-per-tenant isolation via graph_name
+        // V2 Schema: Map node types to proper labels
+        let (node_label, definition_type_filter) = match target_node_type {
+            // Structural nodes keep their original labels
+            "File" | "Package" | "Folder" | "Project" | "FileNode" => (target_node_type, None),
+            // Other special nodes keep their labels
+            "DynamicNode" | "Feature" | "SummaryChunk" | "CodeChunk" => (target_node_type, None),
+            // Code entity nodes use DefinitionNode with definition_type filter
+            "Class" | "Method" | "Module" | "Function" => ("DefinitionNode", Some(target_node_type)),
+            // Default to DefinitionNode for unknown types
+            _ => ("DefinitionNode", Some(target_node_type)),
+        };
+
+        let where_clause = if let Some(dt) = definition_type_filter {
+            format!("WHERE n.definition_type = '{}' AND n.{} = '{}'", dt, property, escape_cypher_string(&match_value))
+        } else {
+            format!("WHERE n.{} = '{}'", property, escape_cypher_string(&match_value))
+        };
+
         let query = format!(
             r#"MATCH (n:{})
-            WHERE n.{} = '{}'
+            {}
             RETURN n.qualified_name as qn
             LIMIT 1"#,
-            target_node_type,
-            property,
-            escape_cypher_string(&match_value)
+            node_label,
+            where_clause
         );
 
         log_debug(project_id, "DYN_FIND_TARGET", &format!(
