@@ -1,0 +1,536 @@
+id: rust-definitions
+language: rust
+
+rule:
+  any:
+    # ============================================================
+    # FUNCTIONS (standalone, not in impl block)
+    # ============================================================
+
+    # Regular function (fn name)
+    - all:
+        - kind: function_item
+        - not:
+            inside:
+              kind: impl_item
+        - not:
+            inside:
+              kind: trait_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FUNCTION_NAME
+
+    # ============================================================
+    # STRUCT DEFINITIONS
+    # ============================================================
+
+    # Regular struct
+    - all:
+        - kind: struct_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $STRUCT_NAME
+
+    # ============================================================
+    # ENUM DEFINITIONS
+    # ============================================================
+
+    # Enum definition
+    - all:
+        - kind: enum_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ENUM_NAME
+
+    # Enum variant (inside enum)
+    - all:
+        - kind: enum_variant
+        - inside:
+            kind: enum_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $VARIANT_NAME
+
+    # ============================================================
+    # TRAIT DEFINITIONS
+    # ============================================================
+
+    # Trait definition
+    - all:
+        - kind: trait_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $TRAIT_NAME
+
+    # Trait method signature (abstract method in trait)
+    - all:
+        - kind: function_signature_item
+        - inside:
+            kind: trait_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $TRAIT_METHOD_SIGNATURE_NAME
+
+    # Trait method with default implementation
+    - all:
+        - kind: function_item
+        - inside:
+            kind: trait_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $TRAIT_METHOD_NAME
+
+    # ============================================================
+    # IMPL BLOCKS
+    # ============================================================
+
+    # Impl block for type (impl Type)
+    - all:
+        - kind: impl_item
+        - not:
+            has:
+              field: trait
+        - has:
+            field: type
+            any:
+              - kind: type_identifier
+                pattern: $IMPL_TYPE
+              - kind: generic_type
+                has:
+                  field: type
+                  kind: type_identifier
+                  pattern: $IMPL_GENERIC_TYPE
+
+    # Impl block for trait (impl Trait for Type)
+    - all:
+        - kind: impl_item
+        - has:
+            field: trait
+            any:
+              - kind: type_identifier
+                pattern: $IMPL_TRAIT
+              - kind: scoped_type_identifier
+                pattern: $IMPL_SCOPED_TRAIT
+              - kind: generic_type
+                pattern: $IMPL_GENERIC_TRAIT
+        - has:
+            field: type
+            any:
+              - kind: type_identifier
+                pattern: $IMPL_FOR_TYPE
+              - kind: generic_type
+                pattern: $IMPL_FOR_GENERIC_TYPE
+
+    # ============================================================
+    # METHODS (inside impl blocks)
+    # ============================================================
+
+    # Method with self parameter (instance method)
+    - all:
+        - kind: function_item
+        - inside:
+            kind: impl_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_NAME
+        - has:
+            field: parameters
+            has:
+              kind: self_parameter
+
+    # Associated function without self parameter
+    - all:
+        - kind: function_item
+        - inside:
+            kind: impl_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASSOCIATED_FUNCTION_NAME
+        - not:
+            has:
+              field: parameters
+              has:
+                kind: self_parameter
+
+    # ============================================================
+    # MACRO DEFINITIONS
+    # ============================================================
+
+    # macro_rules! definition
+    - all:
+        - kind: macro_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MACRO_NAME
+
+    # ============================================================
+    # TYPE ALIAS
+    # ============================================================
+
+    # Type alias (type Name = ...)
+    - all:
+        - kind: type_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $TYPE_ALIAS_NAME
+
+    # ============================================================
+    # CONST AND STATIC
+    # ============================================================
+
+    # Const item
+    - all:
+        - kind: const_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CONST_NAME
+
+    # Static item
+    - all:
+        - kind: static_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $STATIC_NAME
+
+    # ============================================================
+    # UNION
+    # ============================================================
+
+    # Union definition
+    - all:
+        - kind: union_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $UNION_NAME
+
+    # ============================================================
+    # MODULE
+    # ============================================================
+
+    # Module definition (inline module with body)
+    - all:
+        - kind: mod_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MODULE_NAME
+        - has:
+            field: body
+
+    # Module declaration (external module, no body)
+    - all:
+        - kind: mod_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MODULE_DECLARATION_NAME
+        - not:
+            has:
+              field: body
+
+    # ============================================================
+    # STRUCT AND UNION FIELDS
+    # ============================================================
+
+    # Struct/union field declaration
+    - all:
+        - kind: field_declaration
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $FIELD_NAME
+
+    # ============================================================
+    # CLOSURE (assigned to variable)
+    # ============================================================
+
+    # Named closure (let name = |...| ...)
+    - all:
+        - kind: let_declaration
+        - has:
+            field: pattern
+            kind: identifier
+            pattern: $CLOSURE_VAR_NAME
+        - has:
+            field: value
+            kind: closure_expression
+
+    # Mutable named closure (let mut name = |...| ...)
+    - all:
+        - kind: let_declaration
+        - has:
+            field: pattern
+            kind: mut_pattern
+            has:
+              kind: identifier
+              pattern: $MUT_CLOSURE_VAR_NAME
+        - has:
+            field: value
+            kind: closure_expression
+
+    # ============================================================
+    # MACRO INVOCATIONS (for tracking macro calls)
+    # ============================================================
+
+    # Macro invocation with simple identifier
+    - all:
+        - kind: macro_invocation
+        - has:
+            field: macro
+            kind: identifier
+            pattern: $MACRO_CALL_NAME
+
+    # Macro invocation with scoped path
+    - all:
+        - kind: macro_invocation
+        - has:
+            field: macro
+            kind: scoped_identifier
+            pattern: $SCOPED_MACRO_CALL_PATH
+
+    # ============================================================
+    # ATTRIBUTES
+    # ============================================================
+
+    # Function with attribute: #[derive(...)] fn ...
+    - all:
+        - kind: function_item
+        - has:
+            kind: attribute_item
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ATTRIBUTED_FUNCTION_NAME
+
+    # Struct with derive attribute: #[derive(Debug)] struct ...
+    - all:
+        - kind: struct_item
+        - has:
+            kind: attribute_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ATTRIBUTED_STRUCT_NAME
+
+    # Enum with attribute: #[derive(...)] enum ...
+    - all:
+        - kind: enum_item
+        - has:
+            kind: attribute_item
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ATTRIBUTED_ENUM_NAME
+
+    # Test function: #[test] fn test_... {}
+    - all:
+        - kind: function_item
+        - has:
+            kind: attribute_item
+            has:
+              kind: meta_item
+              has:
+                kind: identifier
+                regex: "^test$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $TEST_FUNCTION_NAME
+
+    # Cfg function: #[cfg(...)] fn ...
+    - all:
+        - kind: function_item
+        - has:
+            kind: attribute_item
+            has:
+              kind: meta_item
+              has:
+                kind: identifier
+                regex: "^cfg$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CFG_FUNCTION_NAME
+
+    # ============================================================
+    # VISIBILITY MODIFIERS
+    # ============================================================
+
+    # Public function: pub fn name() {}
+    - all:
+        - kind: function_item
+        - has:
+            kind: visibility_modifier
+            pattern: "pub"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PUB_FUNCTION_NAME
+
+    # Public(crate) function: pub(crate) fn name() {}
+    - all:
+        - kind: function_item
+        - has:
+            kind: visibility_modifier
+            pattern: "pub(crate)"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PUB_CRATE_FUNCTION_NAME
+
+    # Public struct: pub struct Name {}
+    - all:
+        - kind: struct_item
+        - has:
+            kind: visibility_modifier
+            pattern: "pub"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $PUB_STRUCT_NAME
+
+    # Public enum: pub enum Name {}
+    - all:
+        - kind: enum_item
+        - has:
+            kind: visibility_modifier
+            pattern: "pub"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $PUB_ENUM_NAME
+
+    # Public trait: pub trait Name {}
+    - all:
+        - kind: trait_item
+        - has:
+            kind: visibility_modifier
+            pattern: "pub"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $PUB_TRAIT_NAME
+
+    # Public field: pub field_name: Type
+    - all:
+        - kind: field_declaration
+        - has:
+            kind: visibility_modifier
+            pattern: "pub"
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $PUB_FIELD_NAME
+
+    # ============================================================
+    # ASYNC FUNCTIONS
+    # ============================================================
+
+    # Async function: async fn name() {}
+    - all:
+        - kind: function_item
+        - pattern: "async fn $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_FUNCTION_NAME
+
+    # Async method: async fn name(&self) {}
+    - all:
+        - kind: function_item
+        - inside:
+            kind: impl_item
+        - pattern: "async fn $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_METHOD_NAME
+
+    # ============================================================
+    # UNSAFE FUNCTIONS
+    # ============================================================
+
+    # Unsafe function: unsafe fn name() {}
+    - all:
+        - kind: function_item
+        - pattern: "unsafe fn $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $UNSAFE_FUNCTION_NAME
+
+    # ============================================================
+    # GENERIC TYPES
+    # ============================================================
+
+    # Generic struct: struct Name<T> {}
+    - all:
+        - kind: struct_item
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $GENERIC_STRUCT_NAME
+
+    # Generic enum: enum Name<T> {}
+    - all:
+        - kind: enum_item
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $GENERIC_ENUM_NAME
+
+    # Generic trait: trait Name<T> {}
+    - all:
+        - kind: trait_item
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $GENERIC_TRAIT_NAME
+
+    # Generic function: fn name<T>() {}
+    - all:
+        - kind: function_item
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERIC_FUNCTION_NAME
+
+    # ============================================================
+    # EXTERN BLOCKS AND FUNCTIONS
+    # ============================================================
+
+    # Extern block: extern "C" { ... }
+    - all:
+        - kind: foreign_mod_item
+        - pattern: $EXTERN_BLOCK
+
+    # Extern function: extern "C" fn name() {}
+    - all:
+        - kind: function_item
+        - pattern: "extern $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $EXTERN_FUNCTION_NAME

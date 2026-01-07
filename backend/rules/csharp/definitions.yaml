@@ -1,0 +1,272 @@
+id: csharp-definitions
+language: csharp
+
+rule:
+  any:
+    # ============================================
+    # CLASS DECLARATIONS WITH INHERITANCE
+    # ============================================
+
+    # Class with base class/interfaces: class Child : Parent, IFoo, IBar {}
+    - all:
+        - kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+        - has:
+            field: bases
+            kind: base_list
+            pattern: $BASE_LIST
+
+    # Class (no inheritance): class ClassName {}
+    - all:
+        - kind: class_declaration
+        - not:
+            has:
+              field: bases
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+
+    # Partial class: partial class ClassName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "$$$partial class$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PARTIAL_CLASS_NAME
+
+    # Abstract class: abstract class ClassName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "$$$abstract class$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # Static class: static class ClassName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "$$$static class$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $STATIC_CLASS_NAME
+
+    # ============================================
+    # INTERFACE DECLARATIONS
+    # ============================================
+
+    # Interface with inheritance: interface IChild : IParent {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $INTERFACE_NAME
+        - has:
+            field: bases
+            kind: base_list
+            pattern: $EXTENDS_INTERFACES
+
+    # Interface (no inheritance): interface IName {}
+    - all:
+        - kind: interface_declaration
+        - not:
+            has:
+              field: bases
+        - has:
+            field: name
+            kind: identifier
+            pattern: $INTERFACE_NAME
+
+    # ============================================
+    # STRUCT DECLARATIONS
+    # ============================================
+
+    # Struct: struct StructName {}
+    - all:
+        - kind: struct_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $STRUCT_NAME
+
+    # Record struct: record struct RecordName {}
+    - all:
+        - kind: record_struct_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $RECORD_STRUCT_NAME
+
+    # ============================================
+    # RECORD DECLARATIONS
+    # ============================================
+
+    # Record: record RecordName {}
+    - all:
+        - kind: record_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $RECORD_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS
+    # ============================================
+
+    # Enum: enum EnumName {}
+    - all:
+        - kind: enum_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Regular method: void MethodName() {}
+    - all:
+        - kind: method_declaration
+        - not:
+            pattern: "static $$$"
+        - not:
+            pattern: "async $$$"
+        - not:
+            pattern: "virtual $$$"
+        - not:
+            pattern: "override $$$"
+        - not:
+            pattern: "abstract $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_NAME
+
+    # Static method: static void MethodName() {}
+    - all:
+        - kind: method_declaration
+        - pattern: "$$$static$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $STATIC_METHOD_NAME
+
+    # Async method: async Task MethodName() {}
+    - all:
+        - kind: method_declaration
+        - pattern: "$$$async$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_METHOD_NAME
+
+    # Virtual method: virtual void MethodName() {}
+    - all:
+        - kind: method_declaration
+        - pattern: "$$$virtual$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $VIRTUAL_METHOD_NAME
+
+    # Override method: override void MethodName() {}
+    - all:
+        - kind: method_declaration
+        - pattern: "$$$override$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $OVERRIDE_METHOD_NAME
+
+    # Abstract method: abstract void MethodName();
+    - all:
+        - kind: method_declaration
+        - pattern: "$$$abstract$$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ABSTRACT_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR
+    # ============================================
+
+    # Constructor
+    - all:
+        - kind: constructor_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CONSTRUCTOR_NAME
+
+    # ============================================
+    # PROPERTY DECLARATIONS
+    # ============================================
+
+    # Property: public int PropertyName { get; set; }
+    - all:
+        - kind: property_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PROPERTY_NAME
+
+    # ============================================
+    # INDEXER DECLARATIONS
+    # ============================================
+
+    # Indexer: public int this[int index] { get; set; }
+    - all:
+        - kind: indexer_declaration
+        - pattern: $INDEXER
+
+    # ============================================
+    # EVENT DECLARATIONS
+    # ============================================
+
+    # Event: public event EventHandler EventName;
+    - all:
+        - kind: event_declaration
+        - has:
+            kind: variable_declaration
+            has:
+              kind: variable_declarator
+              has:
+                field: name
+                kind: identifier
+                pattern: $EVENT_NAME
+
+    # ============================================
+    # DELEGATE DECLARATIONS
+    # ============================================
+
+    # Delegate: delegate void DelegateName();
+    - all:
+        - kind: delegate_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $DELEGATE_NAME
+
+    # ============================================
+    # NAMESPACE DECLARATIONS
+    # ============================================
+
+    # Namespace: namespace Name {}
+    - all:
+        - kind: namespace_declaration
+        - has:
+            field: name
+            any:
+              - kind: identifier
+                pattern: $NAMESPACE_NAME
+              - kind: qualified_name
+                pattern: $QUALIFIED_NAMESPACE_NAME

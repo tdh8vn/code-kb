@@ -1,0 +1,158 @@
+id: kotlin-calls
+language: kotlin
+
+rule:
+  any:
+    # ============================================
+    # DIRECT FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: functionName(args)
+    - all:
+        - kind: call_expression
+        - has:
+            kind: simple_identifier
+            pattern: $CALL_NAME
+        - not:
+            has:
+              kind: navigation_expression
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Method call: obj.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            all:
+              - has:
+                  kind: simple_identifier
+                  pattern: $METHOD_CALL_NAME
+              - has:
+                  pattern: $RECEIVER
+
+    # Safe call: obj?.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            pattern: "$$$?.$$$"
+        - pattern: $SAFE_CALL
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # Constructor call: ClassName(args)
+    - all:
+        - kind: call_expression
+        - has:
+            kind: simple_identifier
+            pattern: $CONSTRUCTOR_CALL
+            regex: "^[A-Z]"
+        - not:
+            has:
+              kind: navigation_expression
+
+    # ============================================
+    # SUPER CALLS
+    # ============================================
+
+    # Super call: super.method() or super<Type>.method()
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            has:
+              kind: super_expression
+        - pattern: $SUPER_CALL
+
+    # ============================================
+    # COMPANION OBJECT CALLS
+    # ============================================
+
+    # Companion object call: ClassName.Companion.method() or ClassName.method()
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            has:
+              kind: simple_identifier
+              regex: "^[A-Z]"
+        - pattern: $COMPANION_CALL
+
+    # ============================================
+    # EXTENSION FUNCTION CALLS
+    # ============================================
+
+    # Extension function: "string".extensionFun()
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+        - pattern: $EXTENSION_CALL
+
+    # ============================================
+    # LAMBDA CALLS
+    # ============================================
+
+    # Lambda invocation: lambdaVar()
+    - all:
+        - kind: call_expression
+        - has:
+            kind: simple_identifier
+            pattern: $LAMBDA_INVOKE
+
+    # Function with trailing lambda: function { ... }
+    - all:
+        - kind: call_expression
+        - has:
+            kind: lambda_literal
+        - pattern: $TRAILING_LAMBDA_CALL
+
+    # ============================================
+    # INFIX FUNCTION CALLS
+    # ============================================
+
+    # Infix call: a to b, a until b
+    - all:
+        - kind: infix_expression
+        - has:
+            kind: simple_identifier
+            pattern: $INFIX_FUNCTION
+        - pattern: $INFIX_CALL
+
+    # ============================================
+    # INVOKE OPERATOR
+    # ============================================
+
+    # Invoke operator: obj()
+    - all:
+        - kind: call_expression
+        - has:
+            kind: simple_identifier
+            pattern: $INVOKE_OPERATOR
+
+    # ============================================
+    # SUSPEND FUNCTION CALLS
+    # ============================================
+
+    # Suspend function call (coroutine)
+    - all:
+        - kind: call_expression
+        - pattern: $SUSPEND_CALL
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained call: a.b().c()
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            has:
+              kind: call_expression
+        - pattern: $CHAINED_CALL

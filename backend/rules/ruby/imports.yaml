@@ -1,0 +1,157 @@
+id: ruby-imports
+language: ruby
+
+rule:
+  any:
+    # ============================================
+    # REQUIRE STATEMENTS
+    # ============================================
+
+    # Simple require: require 'lib_name'
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^require$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: string
+              pattern: $REQUIRE_PATH
+
+    # Require with variable: require some_variable
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^require$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: identifier
+              pattern: $REQUIRE_VAR
+
+    # ============================================
+    # REQUIRE_RELATIVE STATEMENTS
+    # ============================================
+
+    # Require relative: require_relative 'path/to/file'
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^require_relative$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: string
+              pattern: $REQUIRE_RELATIVE_PATH
+
+    # ============================================
+    # LOAD STATEMENTS
+    # ============================================
+
+    # Load file: load 'file.rb'
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^load$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: string
+              pattern: $LOAD_PATH
+
+    # ============================================
+    # AUTOLOAD STATEMENTS
+    # ============================================
+
+    # Autoload: autoload :ClassName, 'path/to/file'
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^autoload$"
+        - has:
+            field: arguments
+            kind: argument_list
+            all:
+              - has:
+                  kind: simple_symbol
+                  pattern: $AUTOLOAD_CONST
+              - has:
+                  kind: string
+                  pattern: $AUTOLOAD_PATH
+
+    # ============================================
+    # INCLUDE/EXTEND/PREPEND (Module Mixins)
+    # ============================================
+
+    # Include module: include ModuleName
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^include$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: constant
+              pattern: $INCLUDE_MODULE
+
+    # Extend module: extend ModuleName
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^extend$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: constant
+              pattern: $EXTEND_MODULE
+
+    # Prepend module: prepend ModuleName
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^prepend$"
+        - has:
+            field: arguments
+            kind: argument_list
+            has:
+              kind: constant
+              pattern: $PREPEND_MODULE
+
+    # ============================================
+    # GEM REQUIRE
+    # ============================================
+
+    # Bundler require: Bundler.require(*groups)
+    - all:
+        - kind: call
+        - has:
+            field: receiver
+            kind: constant
+            regex: "^Bundler$"
+        - has:
+            field: method
+            kind: identifier
+            regex: "^require$"
+        - pattern: $BUNDLER_REQUIRE

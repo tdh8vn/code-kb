@@ -1,0 +1,77 @@
+id: cpp-imports
+language: cpp
+
+rule:
+  any:
+    # ============================================
+    # INCLUDE DIRECTIVES
+    # ============================================
+
+    # System include: #include <iostream>
+    - all:
+        - kind: preproc_include
+        - has:
+            kind: system_lib_string
+            pattern: $SYSTEM_INCLUDE
+
+    # Local include: #include "myheader.h"
+    - all:
+        - kind: preproc_include
+        - has:
+            kind: string_literal
+            pattern: $LOCAL_INCLUDE
+
+    # ============================================
+    # USING DECLARATIONS
+    # ============================================
+
+    # Using declaration: using std::cout;
+    - all:
+        - kind: using_declaration
+        - has:
+            kind: qualified_identifier
+            pattern: $USING_DECLARATION
+
+    # Using namespace: using namespace std;
+    - all:
+        - kind: using_declaration
+        - pattern: "using namespace $$$"
+        - has:
+            any:
+              - kind: identifier
+                pattern: $USING_NAMESPACE
+              - kind: qualified_identifier
+                pattern: $USING_NAMESPACE
+
+    # ============================================
+    # TYPE ALIAS WITH USING
+    # ============================================
+
+    # Type alias: using MyInt = int;
+    - all:
+        - kind: alias_declaration
+        - has:
+            kind: type_identifier
+            pattern: $ALIAS_NAME
+        - has:
+            kind: type_descriptor
+            pattern: $ALIAS_TYPE
+
+    # ============================================
+    # NAMESPACE ALIAS
+    # ============================================
+
+    # Namespace alias: namespace fs = std::filesystem;
+    - all:
+        - kind: namespace_alias_definition
+        - has:
+            field: name
+            kind: namespace_identifier
+            pattern: $NAMESPACE_ALIAS
+        - has:
+            field: value
+            any:
+              - kind: namespace_identifier
+                pattern: $NAMESPACE_TARGET
+              - kind: qualified_identifier
+                pattern: $NAMESPACE_TARGET

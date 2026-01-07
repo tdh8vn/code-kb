@@ -1,0 +1,665 @@
+id: java-definitions
+language: java
+
+rule:
+  any:
+    # ==========================================
+    # CLASS DECLARATIONS WITH INHERITANCE
+    # ==========================================
+
+    # Class with extends and implements: class Child extends Parent implements IFoo, IBar {}
+    - all:
+        - kind: class_declaration
+        - not:
+            inside:
+              kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+        - has:
+            field: superclass
+            pattern: $EXTENDS_CLASS
+        - has:
+            field: interfaces
+            pattern: $IMPLEMENTS_INTERFACES
+
+    # Class with extends only: class Child extends Parent {}
+    - all:
+        - kind: class_declaration
+        - not:
+            inside:
+              kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+        - has:
+            field: superclass
+            pattern: $EXTENDS_CLASS
+        - not:
+            has:
+              field: interfaces
+
+    # Class with implements only: class Task implements Runnable {}
+    - all:
+        - kind: class_declaration
+        - not:
+            inside:
+              kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+        - not:
+            has:
+              field: superclass
+        - has:
+            field: interfaces
+            pattern: $IMPLEMENTS_INTERFACES
+
+    # ==========================================
+    # CLASS DECLARATIONS (no inheritance)
+    # ==========================================
+
+    # Regular class declaration (without inheritance)
+    - all:
+        - kind: class_declaration
+        - not:
+            inside:
+              kind: class_declaration
+        - not:
+            has:
+              field: superclass
+        - not:
+            has:
+              field: interfaces
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+
+    # Inner/nested class declaration
+    - all:
+        - kind: class_declaration
+        - inside:
+            kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $INNER_CLASS_NAME
+
+    # Abstract class (class with abstract modifier)
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: abstract
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # Final class (class with final modifier)
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: final
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FINAL_CLASS_NAME
+
+    # ==========================================
+    # INTERFACE DECLARATIONS
+    # ==========================================
+
+    # Interface extending other interfaces: interface IChild extends IParent1, IParent2 {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $INTERFACE_NAME
+        - has:
+            kind: extends_interfaces
+            pattern: $EXTENDS_INTERFACES
+
+    # Interface declaration (no extends)
+    - all:
+        - kind: interface_declaration
+        - not:
+            has:
+              kind: extends_interfaces
+        - has:
+            field: name
+            kind: identifier
+            pattern: $INTERFACE_NAME
+
+    # Nested interface declaration
+    - all:
+        - kind: interface_declaration
+        - inside:
+            kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $NESTED_INTERFACE_NAME
+
+    # ==========================================
+    # ENUM DECLARATIONS
+    # ==========================================
+
+    # Enum declaration
+    - all:
+        - kind: enum_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ENUM_NAME
+
+    # Enum constant
+    - all:
+        - kind: enum_constant
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ENUM_CONSTANT_NAME
+
+    # ==========================================
+    # RECORD DECLARATIONS (Java 16+)
+    # ==========================================
+
+    # Record declaration
+    - all:
+        - kind: record_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $RECORD_NAME
+
+    # ==========================================
+    # ANNOTATION TYPE DECLARATIONS
+    # ==========================================
+
+    # Annotation type declaration (@interface)
+    - all:
+        - kind: annotation_type_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ANNOTATION_NAME
+
+    # Annotation element declaration (inside @interface)
+    - all:
+        - kind: annotation_type_element_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ANNOTATION_ELEMENT_NAME
+
+    # ==========================================
+    # METHOD DECLARATIONS
+    # ==========================================
+
+    # Regular method declaration (not constructor)
+    - all:
+        - kind: method_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_NAME
+
+    # Abstract method (in interface or abstract class)
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: abstract
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ABSTRACT_METHOD_NAME
+
+    # Static method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: static
+        - has:
+            field: name
+            kind: identifier
+            pattern: $STATIC_METHOD_NAME
+
+    # Default method (in interfaces)
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: default
+        - has:
+            field: name
+            kind: identifier
+            pattern: $DEFAULT_METHOD_NAME
+
+    # Synchronized method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: synchronized
+        - has:
+            field: name
+            kind: identifier
+            pattern: $SYNCHRONIZED_METHOD_NAME
+
+    # Native method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: native
+        - has:
+            field: name
+            kind: identifier
+            pattern: $NATIVE_METHOD_NAME
+
+    # ==========================================
+    # CONSTRUCTOR DECLARATIONS
+    # ==========================================
+
+    # Constructor declaration
+    - all:
+        - kind: constructor_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CONSTRUCTOR_NAME
+
+    # ==========================================
+    # FIELD DECLARATIONS
+    # ==========================================
+
+    # Field declaration (class member variable)
+    - all:
+        - kind: field_declaration
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $FIELD_NAME
+
+    # Static field
+    - all:
+        - kind: field_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: static
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $STATIC_FIELD_NAME
+
+    # Final field (constant)
+    - all:
+        - kind: field_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: final
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $FINAL_FIELD_NAME
+
+    # Static final field (class constant)
+    - all:
+        - kind: field_declaration
+        - has:
+            kind: modifiers
+            all:
+              - has:
+                  pattern: static
+              - has:
+                  pattern: final
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $CONSTANT_NAME
+
+    # ==========================================
+    # LAMBDA EXPRESSIONS (assigned to fields)
+    # ==========================================
+
+    # Lambda assigned to field
+    - all:
+        - kind: field_declaration
+        - has:
+            field: declarator
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $LAMBDA_FIELD_NAME
+              - has:
+                  field: value
+                  kind: lambda_expression
+
+    # Lambda assigned to local variable
+    - all:
+        - kind: local_variable_declaration
+        - has:
+            field: declarator
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $LAMBDA_VAR_NAME
+              - has:
+                  field: value
+                  kind: lambda_expression
+
+    # ==========================================
+    # LOCAL VARIABLE DECLARATIONS
+    # ==========================================
+
+    # Local variable declaration (inside methods)
+    - all:
+        - kind: local_variable_declaration
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $LOCAL_VAR_NAME
+
+    # ==========================================
+    # FORMAL PARAMETERS
+    # ==========================================
+
+    # Method/constructor parameter
+    - all:
+        - kind: formal_parameter
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PARAMETER_NAME
+
+    # ==========================================
+    # CATCH CLAUSE PARAMETERS
+    # ==========================================
+
+    # Catch clause exception parameter
+    - all:
+        - kind: catch_formal_parameter
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CATCH_PARAM_NAME
+
+    # ==========================================
+    # RESOURCE IN TRY-WITH-RESOURCES
+    # ==========================================
+
+    # Resource declaration in try-with-resources
+    - all:
+        - kind: resource
+        - has:
+            field: name
+            kind: identifier
+            pattern: $RESOURCE_NAME
+
+    # ==========================================
+    # ENHANCED FOR LOOP VARIABLE
+    # ==========================================
+
+    # Enhanced for loop variable
+    - all:
+        - kind: enhanced_for_statement
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FOR_EACH_VAR_NAME
+
+    # ==========================================
+    # PATTERN MATCHING (Java 16+)
+    # ==========================================
+
+    # Type pattern in instanceof
+    - all:
+        - kind: type_pattern
+        - has:
+            kind: identifier
+            pattern: $PATTERN_VAR_NAME
+
+    # ==========================================
+    # PACKAGE DECLARATION
+    # ==========================================
+
+    # Package declaration
+    - all:
+        - kind: package_declaration
+        - has:
+            kind: scoped_identifier
+            pattern: $PACKAGE_NAME
+
+    # ==========================================
+    # ANNOTATIONS ON CLASSES
+    # ==========================================
+
+    # Annotated class: @Annotation class ClassName {}
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: modifiers
+            has:
+              kind: annotation
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ANNOTATED_CLASS_NAME
+
+    # Class with specific annotation (e.g., @Entity, @Component, @Service)
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: modifiers
+            has:
+              kind: marker_annotation
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MARKER_ANNOTATED_CLASS_NAME
+
+    # ==========================================
+    # ANNOTATIONS ON METHODS
+    # ==========================================
+
+    # Annotated method: @Override, @Deprecated, etc.
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              kind: annotation
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ANNOTATED_METHOD_NAME
+
+    # Override method: @Override method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              kind: marker_annotation
+              has:
+                kind: identifier
+                regex: "^Override$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $OVERRIDE_METHOD_NAME
+
+    # Deprecated method: @Deprecated method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              kind: marker_annotation
+              has:
+                kind: identifier
+                regex: "^Deprecated$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $DEPRECATED_METHOD_NAME
+
+    # Test method: @Test method (JUnit)
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              kind: marker_annotation
+              has:
+                kind: identifier
+                regex: "^Test$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $TEST_METHOD_NAME
+
+    # ==========================================
+    # GENERIC TYPES
+    # ==========================================
+
+    # Generic class: class ClassName<T> {}
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERIC_CLASS_NAME
+
+    # Generic interface: interface InterfaceName<T> {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERIC_INTERFACE_NAME
+
+    # Generic method: <T> T methodName(T param) {}
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERIC_METHOD_NAME
+
+    # ==========================================
+    # ACCESS MODIFIERS
+    # ==========================================
+
+    # Public method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              regex: "^public$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PUBLIC_METHOD_NAME
+
+    # Private method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              regex: "^private$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PRIVATE_METHOD_NAME
+
+    # Protected method
+    - all:
+        - kind: method_declaration
+        - has:
+            kind: modifiers
+            has:
+              regex: "^protected$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $PROTECTED_METHOD_NAME
+
+    # ==========================================
+    # FINAL/VOLATILE FIELDS
+    # ==========================================
+
+    # Volatile field
+    - all:
+        - kind: field_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: volatile
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $VOLATILE_FIELD_NAME
+
+    # Transient field
+    - all:
+        - kind: field_declaration
+        - has:
+            kind: modifiers
+            has:
+              pattern: transient
+        - has:
+            field: declarator
+            kind: variable_declarator
+            has:
+              field: name
+              kind: identifier
+              pattern: $TRANSIENT_FIELD_NAME

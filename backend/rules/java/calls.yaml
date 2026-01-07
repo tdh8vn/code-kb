@@ -1,0 +1,124 @@
+id: java-calls
+language: java
+
+rule:
+  any:
+    # ============================================
+    # METHOD INVOCATION
+    # ============================================
+
+    # Method call: obj.method(args) or method(args)
+    - all:
+        - kind: method_invocation
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_CALL_NAME
+
+    # Method call with receiver
+    - all:
+        - kind: method_invocation
+        - has:
+            field: object
+            pattern: $RECEIVER
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_CALL_NAME
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # New instance: new ClassName(args)
+    - all:
+        - kind: object_creation_expression
+        - has:
+            field: type
+            any:
+              - kind: type_identifier
+                pattern: $CONSTRUCTOR_TYPE
+              - kind: generic_type
+                has:
+                  kind: type_identifier
+                  pattern: $CONSTRUCTOR_TYPE
+
+    # ============================================
+    # SUPER/THIS CALLS
+    # ============================================
+
+    # Super method call: super.method(args)
+    - all:
+        - kind: method_invocation
+        - has:
+            field: object
+            kind: super
+        - has:
+            field: name
+            kind: identifier
+            pattern: $SUPER_METHOD_CALL
+
+    # Super constructor call: super(args)
+    - all:
+        - kind: explicit_constructor_invocation
+        - pattern: "super($$$)"
+        - pattern: $SUPER_CONSTRUCTOR_CALL
+
+    # This constructor call: this(args)
+    - all:
+        - kind: explicit_constructor_invocation
+        - pattern: "this($$$)"
+        - pattern: $THIS_CONSTRUCTOR_CALL
+
+    # ============================================
+    # STATIC METHOD CALLS
+    # ============================================
+
+    # Static method call: ClassName.method(args)
+    - all:
+        - kind: method_invocation
+        - has:
+            field: object
+            kind: identifier
+            pattern: $STATIC_RECEIVER
+            regex: "^[A-Z]"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $STATIC_METHOD_CALL
+
+    # ============================================
+    # METHOD REFERENCES (Java 8+)
+    # ============================================
+
+    # Method reference: Class::method
+    - all:
+        - kind: method_reference
+        - has:
+            kind: identifier
+            pattern: $METHOD_REF_NAME
+        - pattern: $METHOD_REFERENCE
+
+    # Constructor reference: Class::new
+    - all:
+        - kind: method_reference
+        - pattern: "$$$::new"
+        - has:
+            kind: type_identifier
+            pattern: $CONSTRUCTOR_REF_TYPE
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained method call: a.b().c()
+    - all:
+        - kind: method_invocation
+        - has:
+            field: object
+            kind: method_invocation
+            pattern: $CHAINED_CALL_BASE
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CHAINED_METHOD_NAME

@@ -1,0 +1,148 @@
+id: javascript-calls
+language: javascript
+
+rule:
+  any:
+    # ============================================
+    # DIRECT FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: functionName(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CALL_NAME
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Method call: obj.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: member_expression
+            all:
+              - has:
+                  field: object
+                  pattern: $RECEIVER
+              - has:
+                  field: property
+                  kind: property_identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # Computed method call: obj['method'](args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: subscript_expression
+            all:
+              - has:
+                  field: object
+                  pattern: $RECEIVER
+              - has:
+                  field: index
+                  kind: string
+                  pattern: $COMPUTED_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # New instance: new ClassName(args)
+    - all:
+        - kind: new_expression
+        - has:
+            field: constructor
+            any:
+              - kind: identifier
+                pattern: $CONSTRUCTOR_NAME
+              - kind: member_expression
+                pattern: $CONSTRUCTOR_PATH
+
+    # ============================================
+    # OPTIONAL CHAINING CALLS
+    # ============================================
+
+    # Optional call: obj?.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: member_expression
+            has:
+              field: optional_chain
+        - pattern: $OPTIONAL_CALL
+
+    # ============================================
+    # IIFE (Immediately Invoked Function Expression)
+    # ============================================
+
+    # IIFE: (function() {})()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: parenthesized_expression
+            has:
+              any:
+                - kind: function
+                - kind: arrow_function
+        - pattern: $IIFE
+
+    # ============================================
+    # SUPER CALLS
+    # ============================================
+
+    # Super constructor: super(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: super
+        - pattern: $SUPER_CALL
+
+    # Super method: super.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: member_expression
+            has:
+              field: object
+              kind: super
+        - pattern: $SUPER_METHOD_CALL
+
+    # ============================================
+    # TAGGED TEMPLATE CALLS
+    # ============================================
+
+    # Tagged template: tag`template`
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $TAGGED_TEMPLATE_FUNCTION
+        - has:
+            kind: template_string
+        - pattern: $TAGGED_TEMPLATE
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained call: a.b().c()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: member_expression
+            has:
+              field: object
+              kind: call_expression
+        - pattern: $CHAINED_CALL

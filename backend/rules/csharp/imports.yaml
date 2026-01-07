@@ -1,0 +1,68 @@
+id: csharp-imports
+language: csharp
+
+rule:
+  any:
+    # ============================================
+    # USING DIRECTIVES
+    # ============================================
+
+    # Simple using: using System;
+    - all:
+        - kind: using_directive
+        - not:
+            pattern: "using static $$$"
+        - not:
+            has:
+              kind: name_equals
+        - has:
+            any:
+              - kind: identifier
+                pattern: $USING_NAMESPACE
+              - kind: qualified_name
+                pattern: $USING_NAMESPACE
+
+    # Using with alias: using Console = System.Console;
+    - all:
+        - kind: using_directive
+        - has:
+            kind: name_equals
+            has:
+              kind: identifier
+              pattern: $USING_ALIAS
+        - has:
+            any:
+              - kind: identifier
+                pattern: $USING_TARGET
+              - kind: qualified_name
+                pattern: $USING_TARGET
+
+    # ============================================
+    # STATIC USING
+    # ============================================
+
+    # Static using: using static System.Math;
+    - all:
+        - kind: using_directive
+        - pattern: "using static $$$"
+        - has:
+            any:
+              - kind: identifier
+                pattern: $STATIC_USING_TYPE
+              - kind: qualified_name
+                pattern: $STATIC_USING_TYPE
+
+    # ============================================
+    # GLOBAL USING (C# 10+)
+    # ============================================
+
+    # Global using: global using System;
+    - all:
+        - kind: using_directive
+        - pattern: "global using $$$"
+        - has:
+            any:
+              - kind: identifier
+                pattern: $GLOBAL_USING_NAMESPACE
+              - kind: qualified_name
+                pattern: $GLOBAL_USING_NAMESPACE

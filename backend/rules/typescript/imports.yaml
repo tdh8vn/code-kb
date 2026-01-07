@@ -1,0 +1,212 @@
+id: typescript-imports
+language: typescript
+
+rule:
+  any:
+    # ============================================
+    # ES6 IMPORT STATEMENTS
+    # ============================================
+
+    # Default import: import React from 'react';
+    - all:
+        - kind: import_statement
+        - has:
+            kind: import_clause
+            has:
+              kind: identifier
+              pattern: $DEFAULT_IMPORT
+        - has:
+            kind: string
+            pattern: $IMPORT_SOURCE
+
+    # Named imports: import { useState, useEffect } from 'react';
+    - all:
+        - kind: import_specifier
+        - has:
+            field: name
+            kind: identifier
+            pattern: $NAMED_IMPORT
+        - inside:
+            kind: import_statement
+            has:
+              kind: string
+              pattern: $IMPORT_SOURCE
+
+    # Named import with alias: import { foo as bar } from 'module';
+    - all:
+        - kind: import_specifier
+        - has:
+            field: name
+            kind: identifier
+            pattern: $NAMED_IMPORT_ORIGINAL
+        - has:
+            field: alias
+            kind: identifier
+            pattern: $NAMED_IMPORT_ALIAS
+        - inside:
+            kind: import_statement
+            has:
+              kind: string
+              pattern: $IMPORT_SOURCE
+
+    # Namespace import: import * as React from 'react';
+    - all:
+        - kind: import_statement
+        - has:
+            kind: import_clause
+            has:
+              kind: namespace_import
+              has:
+                kind: identifier
+                pattern: $NAMESPACE_IMPORT
+        - has:
+            kind: string
+            pattern: $IMPORT_SOURCE
+
+    # Side-effect import: import './styles.css';
+    - all:
+        - kind: import_statement
+        - not:
+            has:
+              kind: import_clause
+        - has:
+            kind: string
+            pattern: $SIDE_EFFECT_IMPORT
+
+    # ============================================
+    # TYPE-ONLY IMPORTS (TypeScript-specific)
+    # ============================================
+
+    # Type import: import type { Type } from 'module';
+    - all:
+        - kind: import_statement
+        - pattern: "import type $$$"
+        - has:
+            kind: import_clause
+            has:
+              kind: named_imports
+              has:
+                kind: import_specifier
+                has:
+                  kind: identifier
+                  pattern: $TYPE_IMPORT
+
+    # Inline type import: import { type Type, value } from 'module';
+    - all:
+        - kind: import_specifier
+        - pattern: "type $$$"
+        - has:
+            kind: identifier
+            pattern: $INLINE_TYPE_IMPORT
+        - inside:
+            kind: import_statement
+            has:
+              kind: string
+              pattern: $IMPORT_SOURCE
+
+    # ============================================
+    # COMMONJS REQUIRE
+    # ============================================
+
+    # Require: const fs = require('fs');
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            regex: "^require$"
+        - has:
+            field: arguments
+            kind: arguments
+            has:
+              kind: string
+              pattern: $REQUIRE_PATH
+
+    # Destructured require: const { readFile } = require('fs');
+    - all:
+        - kind: variable_declarator
+        - has:
+            field: name
+            kind: object_pattern
+            has:
+              kind: shorthand_property_identifier_pattern
+              pattern: $DESTRUCTURED_REQUIRE_IMPORT
+        - has:
+            field: value
+            kind: call_expression
+            has:
+              field: function
+              kind: identifier
+              regex: "^require$"
+
+    # ============================================
+    # DYNAMIC IMPORTS
+    # ============================================
+
+    # Dynamic import: import('./module')
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: import
+        - has:
+            field: arguments
+            kind: arguments
+            has:
+              kind: string
+              pattern: $DYNAMIC_IMPORT_PATH
+
+    # ============================================
+    # EXPORT FROM (RE-EXPORTS)
+    # ============================================
+
+    # Named re-export: export { foo } from 'module';
+    - all:
+        - kind: export_statement
+        - has:
+            kind: export_clause
+            has:
+              kind: export_specifier
+              has:
+                field: name
+                kind: identifier
+                pattern: $REEXPORT_NAME
+        - has:
+            kind: string
+            pattern: $REEXPORT_SOURCE
+
+    # Type re-export: export type { Type } from 'module';
+    - all:
+        - kind: export_statement
+        - pattern: "export type $$$"
+        - has:
+            kind: export_clause
+            has:
+              kind: export_specifier
+              has:
+                kind: identifier
+                pattern: $TYPE_REEXPORT_NAME
+        - has:
+            kind: string
+            pattern: $TYPE_REEXPORT_SOURCE
+
+    # Namespace re-export: export * from 'module';
+    - all:
+        - kind: export_statement
+        - has:
+            regex: "^\\*$"
+        - has:
+            kind: string
+            pattern: $REEXPORT_ALL_SOURCE
+
+    # Namespace re-export with alias: export * as utils from 'module';
+    - all:
+        - kind: export_statement
+        - has:
+            kind: namespace_export
+            has:
+              kind: identifier
+              pattern: $REEXPORT_NAMESPACE_ALIAS
+        - has:
+            kind: string
+            pattern: $REEXPORT_NAMESPACE_SOURCE

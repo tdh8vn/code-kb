@@ -1,0 +1,48 @@
+id: kotlin-imports
+language: kotlin
+
+rule:
+  any:
+    # ============================================
+    # SIMPLE IMPORTS
+    # ============================================
+
+    # Simple import: import com.example.ClassName
+    - all:
+        - kind: import_header
+        - not:
+            has:
+              kind: import_alias
+        - not:
+            pattern: "$$$.*"
+        - has:
+            kind: identifier
+            pattern: $IMPORT_PATH
+
+    # ============================================
+    # ALIASED IMPORTS
+    # ============================================
+
+    # Aliased import: import com.example.ClassName as Alias
+    - all:
+        - kind: import_header
+        - has:
+            kind: identifier
+            pattern: $ALIASED_IMPORT_PATH
+        - has:
+            kind: import_alias
+            has:
+              kind: type_identifier
+              pattern: $IMPORT_ALIAS
+
+    # ============================================
+    # WILDCARD IMPORTS
+    # ============================================
+
+    # Wildcard import: import com.example.*
+    - all:
+        - kind: import_header
+        - pattern: "$$$.*"
+        - has:
+            kind: identifier
+            pattern: $WILDCARD_IMPORT_PATH

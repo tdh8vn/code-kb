@@ -1,0 +1,133 @@
+id: php-imports
+language: php
+
+rule:
+  any:
+    # ============================================
+    # USE STATEMENTS (CLASSES)
+    # ============================================
+
+    # Simple use: use App\Models\User;
+    - all:
+        - kind: use_declaration
+        - not:
+            pattern: "function $$$"
+        - not:
+            pattern: "const $$$"
+        - has:
+            kind: use_clause
+            has:
+              kind: qualified_name
+              pattern: $IMPORT_PATH
+
+    # Use with alias: use App\Models\User as U;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: use_clause
+            all:
+              - has:
+                  kind: qualified_name
+                  pattern: $IMPORT_PATH
+              - has:
+                  kind: name_alias_clause
+                  has:
+                    kind: name
+                    pattern: $IMPORT_ALIAS
+
+    # ============================================
+    # USE STATEMENTS (FUNCTIONS)
+    # ============================================
+
+    # Use function: use function App\Helpers\helper_func;
+    - all:
+        - kind: use_declaration
+        - pattern: "function $$$"
+        - has:
+            kind: use_clause
+            has:
+              kind: qualified_name
+              pattern: $FUNCTION_IMPORT_PATH
+
+    # ============================================
+    # USE STATEMENTS (CONSTANTS)
+    # ============================================
+
+    # Use const: use const App\Constants\MY_CONST;
+    - all:
+        - kind: use_declaration
+        - pattern: "const $$$"
+        - has:
+            kind: use_clause
+            has:
+              kind: qualified_name
+              pattern: $CONST_IMPORT_PATH
+
+    # ============================================
+    # GROUP USE STATEMENTS
+    # ============================================
+
+    # Group use: use App\Models\{User, Post, Comment};
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: use_group_clause
+            all:
+              - has:
+                  field: prefix
+                  kind: namespace_name
+                  pattern: $GROUP_PREFIX
+              - has:
+                  kind: use_list
+                  pattern: $GROUP_IMPORTS
+
+    # ============================================
+    # NAMESPACE DECLARATIONS
+    # ============================================
+
+    # Namespace: namespace App\Models;
+    - all:
+        - kind: namespace_definition
+        - has:
+            kind: namespace_name
+            pattern: $NAMESPACE_PATH
+
+    # ============================================
+    # REQUIRE/INCLUDE STATEMENTS
+    # ============================================
+
+    # Require: require 'file.php';
+    - all:
+        - kind: expression_statement
+        - has:
+            kind: require_expression
+            has:
+              kind: string
+              pattern: $REQUIRE_PATH
+
+    # Require once: require_once 'file.php';
+    - all:
+        - kind: expression_statement
+        - has:
+            kind: require_once_expression
+            has:
+              kind: string
+              pattern: $REQUIRE_ONCE_PATH
+
+    # Include: include 'file.php';
+    - all:
+        - kind: expression_statement
+        - has:
+            kind: include_expression
+            has:
+              kind: string
+              pattern: $INCLUDE_PATH
+
+    # Include once: include_once 'file.php';
+    - all:
+        - kind: expression_statement
+        - has:
+            kind: include_once_expression
+            has:
+              kind: string
+              pattern: $INCLUDE_ONCE_PATH

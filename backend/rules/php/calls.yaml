@@ -1,0 +1,145 @@
+id: php-calls
+language: php
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: function_name(args)
+    - all:
+        - kind: function_call_expression
+        - has:
+            field: function
+            kind: name
+            pattern: $CALL_NAME
+
+    # Namespaced function call: \Namespace\function(args)
+    - all:
+        - kind: function_call_expression
+        - has:
+            field: function
+            kind: qualified_name
+            pattern: $QUALIFIED_CALL_NAME
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Instance method call: $obj->method(args)
+    - all:
+        - kind: member_call_expression
+        - has:
+            field: object
+            pattern: $RECEIVER
+        - has:
+            field: name
+            kind: name
+            pattern: $METHOD_CALL_NAME
+
+    # Static method call: ClassName::method(args)
+    - all:
+        - kind: scoped_call_expression
+        - has:
+            field: scope
+            any:
+              - kind: name
+                pattern: $STATIC_CLASS
+              - kind: qualified_name
+                pattern: $STATIC_CLASS
+        - has:
+            field: name
+            kind: name
+            pattern: $STATIC_METHOD_CALL
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # New instance: new ClassName(args)
+    - all:
+        - kind: object_creation_expression
+        - has:
+            field: class
+            any:
+              - kind: name
+                pattern: $CONSTRUCTOR_TYPE
+              - kind: qualified_name
+                pattern: $CONSTRUCTOR_TYPE
+
+    # ============================================
+    # PARENT/SELF CALLS
+    # ============================================
+
+    # Parent method call: parent::method(args)
+    - all:
+        - kind: scoped_call_expression
+        - has:
+            field: scope
+            kind: name
+            regex: "^parent$"
+        - has:
+            field: name
+            kind: name
+            pattern: $PARENT_METHOD_CALL
+
+    # Self method call: self::method(args)
+    - all:
+        - kind: scoped_call_expression
+        - has:
+            field: scope
+            kind: name
+            regex: "^self$"
+        - has:
+            field: name
+            kind: name
+            pattern: $SELF_METHOD_CALL
+
+    # Static self call: static::method(args) (late static binding)
+    - all:
+        - kind: scoped_call_expression
+        - has:
+            field: scope
+            kind: name
+            regex: "^static$"
+        - has:
+            field: name
+            kind: name
+            pattern: $LATE_STATIC_CALL
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained method call: $a->b()->c()
+    - all:
+        - kind: member_call_expression
+        - has:
+            field: object
+            kind: member_call_expression
+            pattern: $CHAINED_CALL_BASE
+        - has:
+            field: name
+            kind: name
+            pattern: $CHAINED_METHOD_NAME
+
+    # ============================================
+    # CLOSURE/CALLABLE CALLS
+    # ============================================
+
+    # Closure call: $closure(args)
+    - all:
+        - kind: function_call_expression
+        - has:
+            field: function
+            kind: variable_name
+            pattern: $CLOSURE_CALL
+
+    # Arrow function call: ($fn)(args)
+    - all:
+        - kind: function_call_expression
+        - has:
+            field: function
+            kind: parenthesized_expression
+            pattern: $CALLABLE_CALL

@@ -1,0 +1,157 @@
+id: scala-definitions
+language: scala
+
+rule:
+  any:
+    # ============================================
+    # CLASS DECLARATIONS
+    # ============================================
+
+    # Class: class ClassName {}
+    - all:
+        - kind: class_definition
+        - not:
+            pattern: "case class $$$"
+        - not:
+            pattern: "abstract class $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+
+    # Case class: case class ClassName()
+    - all:
+        - kind: class_definition
+        - pattern: "case class $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CASE_CLASS_NAME
+
+    # Abstract class: abstract class ClassName
+    - all:
+        - kind: class_definition
+        - pattern: "abstract class $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # ============================================
+    # OBJECT DECLARATIONS
+    # ============================================
+
+    # Object: object ObjectName {}
+    - all:
+        - kind: object_definition
+        - not:
+            pattern: "case object $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $OBJECT_NAME
+
+    # Case object: case object ObjectName
+    - all:
+        - kind: object_definition
+        - pattern: "case object $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CASE_OBJECT_NAME
+
+    # ============================================
+    # TRAIT DECLARATIONS
+    # ============================================
+
+    # Trait: trait TraitName {}
+    - all:
+        - kind: trait_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $TRAIT_NAME
+
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Top-level function: def functionName() = {}
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              any:
+                - kind: class_definition
+                - kind: object_definition
+                - kind: trait_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FUNCTION_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Instance method
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_definition
+              - kind: object_definition
+              - kind: trait_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_NAME
+
+    # ============================================
+    # VALUE DECLARATIONS
+    # ============================================
+
+    # Val: val name = value
+    - all:
+        - kind: val_definition
+        - has:
+            kind: identifier
+            pattern: $VAL_NAME
+
+    # Var: var name = value
+    - all:
+        - kind: var_definition
+        - has:
+            kind: identifier
+            pattern: $VAR_NAME
+
+    # Lazy val: lazy val name = value
+    - all:
+        - kind: val_definition
+        - pattern: "lazy val $$$"
+        - has:
+            kind: identifier
+            pattern: $LAZY_VAL_NAME
+
+    # ============================================
+    # TYPE DECLARATIONS
+    # ============================================
+
+    # Type alias: type Name = Type
+    - all:
+        - kind: type_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $TYPE_ALIAS_NAME
+
+    # ============================================
+    # PACKAGE DECLARATIONS
+    # ============================================
+
+    # Package: package name.space
+    - all:
+        - kind: package_clause
+        - pattern: $PACKAGE_CLAUSE

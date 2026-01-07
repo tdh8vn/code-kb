@@ -1,0 +1,456 @@
+id: javascript-definitions
+language: javascript
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Regular function declaration: function foo() {}
+    - all:
+        - kind: function_declaration
+        - not:
+            pattern: "function* $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FUNCTION_NAME
+
+    # Async function declaration: async function foo() {}
+    - all:
+        - kind: function_declaration
+        - pattern: "async function $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_FUNCTION_NAME
+
+    # Generator function declaration: function* foo() {}
+    - all:
+        - kind: generator_function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERATOR_FUNCTION_NAME
+
+    # Async generator function declaration: async function* foo() {}
+    - all:
+        - kind: generator_function_declaration
+        - pattern: "async function* $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_GENERATOR_FUNCTION_NAME
+
+    # ============================================
+    # ARROW FUNCTIONS (assigned to variables)
+    # ============================================
+
+    # Arrow function assigned to const/let/var: const foo = () => {}
+    - all:
+        - kind: lexical_declaration
+        - has:
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $ARROW_FUNC_NAME
+              - has:
+                  field: value
+                  kind: arrow_function
+
+    # Arrow function assigned with var: var foo = () => {}
+    - all:
+        - kind: variable_declaration
+        - has:
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $VAR_ARROW_FUNC_NAME
+              - has:
+                  field: value
+                  kind: arrow_function
+
+    # ============================================
+    # FUNCTION EXPRESSIONS (assigned to variables)
+    # ============================================
+
+    # Function expression: const foo = function() {}
+    - all:
+        - kind: lexical_declaration
+        - has:
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $FUNC_EXPR_NAME
+              - has:
+                  field: value
+                  kind: function_expression
+
+    # Generator function expression: const foo = function*() {}
+    - all:
+        - kind: lexical_declaration
+        - has:
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $GENERATOR_FUNC_EXPR_NAME
+              - has:
+                  field: value
+                  kind: generator_function
+
+    # ============================================
+    # CLASS DECLARATIONS
+    # ============================================
+
+    # Class declaration: class Foo {}
+    - all:
+        - kind: class_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+
+    # Class expression assigned to variable: const Foo = class {}
+    - all:
+        - kind: lexical_declaration
+        - has:
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $CLASS_EXPR_NAME
+              - has:
+                  field: value
+                  kind: class
+
+    # ============================================
+    # CLASS METHODS
+    # ============================================
+
+    # Regular method definition: method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - not:
+            pattern: "static $$$"
+        - not:
+            pattern: "get $$$"
+        - not:
+            pattern: "set $$$"
+        - not:
+            pattern: "*$$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $METHOD_NAME
+
+    # Static method: static method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "static $$$"
+        - not:
+            pattern: "static get $$$"
+        - not:
+            pattern: "static set $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $STATIC_METHOD_NAME
+
+    # Async method: async method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "async $$$"
+        - not:
+            pattern: "static async $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $ASYNC_METHOD_NAME
+
+    # Static async method: static async method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "static async $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $STATIC_ASYNC_METHOD_NAME
+
+    # Generator method: *method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "*$$$"
+        - not:
+            pattern: "static *$$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $GENERATOR_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR
+    # ============================================
+
+    # Constructor: constructor() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $CONSTRUCTOR
+            regex: "^constructor$"
+
+    # ============================================
+    # GETTERS AND SETTERS
+    # ============================================
+
+    # Getter: get propertyName() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "get $$$"
+        - not:
+            pattern: "static get $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $GETTER_NAME
+
+    # Static getter: static get propertyName() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "static get $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $STATIC_GETTER_NAME
+
+    # Setter: set propertyName(value) {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "set $$$"
+        - not:
+            pattern: "static set $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $SETTER_NAME
+
+    # Static setter: static set propertyName(value) {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "static set $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $STATIC_SETTER_NAME
+
+    # ============================================
+    # CLASS FIELDS WITH FUNCTION VALUES
+    # ============================================
+
+    # Class field with arrow function: fieldName = () => {}
+    - all:
+        - kind: field_definition
+        - inside:
+            kind: class_body
+        - has:
+            field: property
+            kind: property_identifier
+            pattern: $FIELD_ARROW_FUNC_NAME
+        - has:
+            field: value
+            kind: arrow_function
+
+    # Class field with function expression: fieldName = function() {}
+    - all:
+        - kind: field_definition
+        - inside:
+            kind: class_body
+        - has:
+            field: property
+            kind: property_identifier
+            pattern: $FIELD_FUNC_EXPR_NAME
+        - has:
+            field: value
+            kind: function_expression
+
+    # ============================================
+    # PRIVATE CLASS MEMBERS (ES2022+)
+    # ============================================
+
+    # Private method: #method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - has:
+            field: name
+            kind: private_property_identifier
+            pattern: $PRIVATE_METHOD_NAME
+
+    # Private field with arrow function: #fieldName = () => {}
+    - all:
+        - kind: field_definition
+        - inside:
+            kind: class_body
+        - has:
+            field: property
+            kind: private_property_identifier
+            pattern: $PRIVATE_FIELD_ARROW_NAME
+        - has:
+            field: value
+            kind: arrow_function
+
+    # ============================================
+    # EXPORTED DECLARATIONS
+    # ============================================
+
+    # Exported function: export function foo() {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: function_declaration
+            has:
+              field: name
+              kind: identifier
+              pattern: $EXPORTED_FUNCTION_NAME
+
+    # Exported class: export class Foo {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: class_declaration
+            has:
+              field: name
+              kind: identifier
+              pattern: $EXPORTED_CLASS_NAME
+
+    # Default exported function: export default function foo() {}
+    - all:
+        - kind: export_statement
+        - pattern: "export default function $$$"
+        - has:
+            kind: function_declaration
+            has:
+              field: name
+              kind: identifier
+              pattern: $DEFAULT_EXPORTED_FUNCTION_NAME
+
+    # Default exported class: export default class Foo {}
+    - all:
+        - kind: export_statement
+        - pattern: "export default class $$$"
+        - has:
+            kind: class_declaration
+            has:
+              field: name
+              kind: identifier
+              pattern: $DEFAULT_EXPORTED_CLASS_NAME
+
+    # Exported const/let with arrow function: export const foo = () => {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: lexical_declaration
+            has:
+              kind: variable_declarator
+              all:
+                - has:
+                    field: name
+                    kind: identifier
+                    pattern: $EXPORTED_ARROW_FUNC_NAME
+                - has:
+                    field: value
+                    kind: arrow_function
+
+    # ============================================
+    # OBJECT METHODS (for module.exports patterns)
+    # ============================================
+
+    # Method shorthand in object: { methodName() {} }
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: object
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $OBJECT_METHOD_NAME
+
+    # Arrow function in object property: { name: () => {} }
+    - all:
+        - kind: pair
+        - inside:
+            kind: object
+        - has:
+            field: key
+            kind: property_identifier
+            pattern: $OBJECT_ARROW_NAME
+        - has:
+            field: value
+            kind: arrow_function
+
+    # Function expression in object property: { name: function() {} }
+    - all:
+        - kind: pair
+        - inside:
+            kind: object
+        - has:
+            field: key
+            kind: property_identifier
+            pattern: $OBJECT_FUNC_EXPR_NAME
+        - has:
+            field: value
+            kind: function_expression

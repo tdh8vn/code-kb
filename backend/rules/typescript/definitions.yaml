@@ -1,0 +1,598 @@
+id: typescript-definitions
+language: typescript
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Regular function declaration: function foo(): void {}
+    - all:
+        - kind: function_declaration
+        - not:
+            pattern: "function* $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FUNCTION_NAME
+
+    # Async function declaration: async function foo(): Promise<T> {}
+    - all:
+        - kind: function_declaration
+        - pattern: "async function $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_FUNCTION_NAME
+
+    # Generator function declaration: function* foo() {}
+    - all:
+        - kind: generator_function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERATOR_FUNCTION_NAME
+
+    # ============================================
+    # ARROW FUNCTIONS (assigned to variables)
+    # ============================================
+
+    # Arrow function with const/let: const foo = (): void => {}
+    - all:
+        - kind: lexical_declaration
+        - has:
+            kind: variable_declarator
+            all:
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $ARROW_FUNC_NAME
+              - has:
+                  field: value
+                  kind: arrow_function
+
+    # ============================================
+    # CLASS DECLARATIONS WITH INHERITANCE
+    # ============================================
+
+    # Class with extends and implements: class Child extends Parent implements IFoo, IBar {}
+    - all:
+        - kind: class_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+        - has:
+            kind: extends_clause
+            pattern: $EXTENDS_CLASS
+        - has:
+            kind: implements_clause
+            pattern: $IMPLEMENTS_INTERFACES
+
+    # Class with extends only: class Child extends Parent {}
+    - all:
+        - kind: class_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+        - has:
+            kind: extends_clause
+            pattern: $EXTENDS_CLASS
+        - not:
+            has:
+              kind: implements_clause
+
+    # Class with implements only: class Service implements IService {}
+    - all:
+        - kind: class_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+        - not:
+            has:
+              kind: extends_clause
+        - has:
+            kind: implements_clause
+            pattern: $IMPLEMENTS_INTERFACES
+
+    # ============================================
+    # CLASS DECLARATIONS (no inheritance)
+    # ============================================
+
+    # Class declaration: class Foo {}
+    - all:
+        - kind: class_declaration
+        - not:
+            has:
+              kind: extends_clause
+        - not:
+            has:
+              kind: implements_clause
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+
+    # ============================================
+    # ABSTRACT CLASS WITH INHERITANCE
+    # ============================================
+
+    # Abstract class with extends: abstract class Child extends Parent {}
+    - all:
+        - kind: abstract_class_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ABSTRACT_CLASS_NAME
+        - has:
+            kind: extends_clause
+            pattern: $EXTENDS_CLASS
+
+    # Abstract class with implements: abstract class Service implements IService {}
+    - all:
+        - kind: abstract_class_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ABSTRACT_CLASS_NAME
+        - has:
+            kind: implements_clause
+            pattern: $IMPLEMENTS_INTERFACES
+
+    # Abstract class (no inheritance): abstract class Foo {}
+    - all:
+        - kind: abstract_class_declaration
+        - not:
+            has:
+              kind: extends_clause
+        - not:
+            has:
+              kind: implements_clause
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # ============================================
+    # INTERFACE DECLARATIONS
+    # ============================================
+
+    # Interface extending other interfaces: interface IChild extends IParent1, IParent2 {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $INTERFACE_NAME
+        - has:
+            kind: extends_type_clause
+            pattern: $EXTENDS_INTERFACES
+
+    # Interface declaration (no extends): interface IFoo {}
+    - all:
+        - kind: interface_declaration
+        - not:
+            has:
+              kind: extends_type_clause
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $INTERFACE_NAME
+
+    # ============================================
+    # TYPE ALIAS DECLARATIONS
+    # ============================================
+
+    # Type alias: type MyType = { ... }
+    - all:
+        - kind: type_alias_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $TYPE_ALIAS_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS
+    # ============================================
+
+    # Enum: enum Color { Red, Green, Blue }
+    - all:
+        - kind: enum_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # CLASS METHODS
+    # ============================================
+
+    # Regular method: method(): void {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - not:
+            pattern: "static $$$"
+        - not:
+            pattern: "get $$$"
+        - not:
+            pattern: "set $$$"
+        - not:
+            pattern: "abstract $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $METHOD_NAME
+
+    # Static method: static method(): void {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "static $$$"
+        - not:
+            pattern: "static get $$$"
+        - not:
+            pattern: "static set $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $STATIC_METHOD_NAME
+
+    # Async method: async method(): Promise<void> {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "async $$$"
+        - not:
+            pattern: "static async $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $ASYNC_METHOD_NAME
+
+    # Abstract method: abstract method(): void;
+    - all:
+        - kind: abstract_method_signature
+        - inside:
+            kind: class_body
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $ABSTRACT_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR
+    # ============================================
+
+    # Constructor: constructor() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $CONSTRUCTOR
+            regex: "^constructor$"
+
+    # ============================================
+    # GETTERS AND SETTERS
+    # ============================================
+
+    # Getter: get propertyName(): T {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "get $$$"
+        - not:
+            pattern: "static get $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $GETTER_NAME
+
+    # Setter: set propertyName(value: T) {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+            stopBy:
+              kind: method_definition
+        - pattern: "set $$$"
+        - not:
+            pattern: "static set $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $SETTER_NAME
+
+    # ============================================
+    # INTERFACE METHODS
+    # ============================================
+
+    # Method signature in interface: methodName(): void;
+    - all:
+        - kind: method_signature
+        - inside:
+            kind: interface_body
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $INTERFACE_METHOD_NAME
+
+    # ============================================
+    # NAMESPACE/MODULE DECLARATIONS
+    # ============================================
+
+    # Namespace: namespace Foo {}
+    - all:
+        - kind: module
+        - has:
+            field: name
+            kind: identifier
+            pattern: $NAMESPACE_NAME
+
+    # ============================================
+    # EXPORTED DECLARATIONS
+    # ============================================
+
+    # Exported function: export function foo() {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: function_declaration
+            has:
+              field: name
+              kind: identifier
+              pattern: $EXPORTED_FUNCTION_NAME
+
+    # Exported class: export class Foo {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: class_declaration
+            has:
+              field: name
+              kind: type_identifier
+              pattern: $EXPORTED_CLASS_NAME
+
+    # Exported interface: export interface IFoo {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: interface_declaration
+            has:
+              field: name
+              kind: type_identifier
+              pattern: $EXPORTED_INTERFACE_NAME
+
+    # Exported type alias: export type MyType = ...
+    - all:
+        - kind: export_statement
+        - has:
+            kind: type_alias_declaration
+            has:
+              field: name
+              kind: type_identifier
+              pattern: $EXPORTED_TYPE_ALIAS_NAME
+
+    # Exported enum: export enum MyEnum {}
+    - all:
+        - kind: export_statement
+        - has:
+            kind: enum_declaration
+            has:
+              field: name
+              kind: identifier
+              pattern: $EXPORTED_ENUM_NAME
+
+    # ============================================
+    # DECORATORS
+    # ============================================
+
+    # Decorated class: @Decorator class Foo {}
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: decorator
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $DECORATED_CLASS_NAME
+
+    # Decorated method: @Decorator method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+        - has:
+            kind: decorator
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $DECORATED_METHOD_NAME
+
+    # ============================================
+    # ACCESS MODIFIERS
+    # ============================================
+
+    # Public method: public method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+        - has:
+            kind: accessibility_modifier
+            regex: "^public$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $PUBLIC_METHOD_NAME
+
+    # Private method: private method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+        - has:
+            kind: accessibility_modifier
+            regex: "^private$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $PRIVATE_METHOD_NAME
+
+    # Protected method: protected method() {}
+    - all:
+        - kind: method_definition
+        - inside:
+            kind: class_body
+        - has:
+            kind: accessibility_modifier
+            regex: "^protected$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $PROTECTED_METHOD_NAME
+
+    # ============================================
+    # PROPERTY DECLARATIONS
+    # ============================================
+
+    # Public property: public prop: T
+    - all:
+        - kind: public_field_definition
+        - inside:
+            kind: class_body
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $PUBLIC_PROPERTY_NAME
+
+    # Private property: private prop: T
+    - all:
+        - kind: public_field_definition
+        - inside:
+            kind: class_body
+        - has:
+            kind: accessibility_modifier
+            regex: "^private$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $PRIVATE_PROPERTY_NAME
+
+    # Protected property: protected prop: T
+    - all:
+        - kind: public_field_definition
+        - inside:
+            kind: class_body
+        - has:
+            kind: accessibility_modifier
+            regex: "^protected$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $PROTECTED_PROPERTY_NAME
+
+    # Readonly property: readonly prop: T
+    - all:
+        - kind: public_field_definition
+        - inside:
+            kind: class_body
+        - pattern: "readonly $$$"
+        - has:
+            field: name
+            kind: property_identifier
+            pattern: $READONLY_PROPERTY_NAME
+
+    # Private field (ES2022+): #privateField
+    - all:
+        - kind: public_field_definition
+        - inside:
+            kind: class_body
+        - has:
+            field: name
+            kind: private_property_identifier
+            pattern: $PRIVATE_FIELD_NAME
+
+    # ============================================
+    # GENERIC TYPES
+    # ============================================
+
+    # Generic class: class Foo<T> {}
+    - all:
+        - kind: class_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $GENERIC_CLASS_NAME
+
+    # Generic interface: interface IFoo<T> {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $GENERIC_INTERFACE_NAME
+
+    # Generic function: function foo<T>(): T {}
+    - all:
+        - kind: function_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERIC_FUNCTION_NAME
+
+    # Generic type alias: type MyType<T> = ...
+    - all:
+        - kind: type_alias_declaration
+        - has:
+            kind: type_parameters
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $GENERIC_TYPE_ALIAS_NAME
+
+    # ============================================
+    # CONSTRUCTOR PARAMETER PROPERTIES
+    # ============================================
+
+    # Constructor parameter with access modifier: constructor(public name: string)
+    - all:
+        - kind: required_parameter
+        - inside:
+            kind: formal_parameters
+            inside:
+              kind: method_definition
+              has:
+                field: name
+                regex: "^constructor$"
+        - has:
+            kind: accessibility_modifier
+        - has:
+            kind: identifier
+            pattern: $CONSTRUCTOR_PARAM_PROPERTY

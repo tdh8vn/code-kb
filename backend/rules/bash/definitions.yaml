@@ -1,0 +1,73 @@
+id: bash-definitions
+language: bash
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Function with keyword: function name { }
+    - all:
+        - kind: function_definition
+        - has:
+            field: name
+            kind: word
+            pattern: $FUNCTION_NAME
+
+    # ============================================
+    # VARIABLE DECLARATIONS
+    # ============================================
+
+    # Variable assignment: name=value
+    - all:
+        - kind: variable_assignment
+        - has:
+            field: name
+            kind: variable_name
+            pattern: $VARIABLE_NAME
+
+    # Local variable: local name=value
+    - all:
+        - kind: declaration_command
+        - pattern: "local $$$"
+        - has:
+            kind: variable_assignment
+            has:
+              field: name
+              kind: variable_name
+              pattern: $LOCAL_VAR_NAME
+
+    # Export variable: export name=value
+    - all:
+        - kind: declaration_command
+        - pattern: "export $$$"
+        - has:
+            kind: variable_assignment
+            has:
+              field: name
+              kind: variable_name
+              pattern: $EXPORT_VAR_NAME
+
+    # Readonly variable: readonly name=value
+    - all:
+        - kind: declaration_command
+        - pattern: "readonly $$$"
+        - has:
+            kind: variable_assignment
+            has:
+              field: name
+              kind: variable_name
+              pattern: $READONLY_VAR_NAME
+
+    # ============================================
+    # ALIAS DECLARATIONS
+    # ============================================
+
+    # Alias: alias name='command'
+    - all:
+        - kind: command
+        - pattern: "alias $$$"
+        - has:
+            kind: concatenation
+            pattern: $ALIAS_DEFINITION

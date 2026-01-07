@@ -1,0 +1,138 @@
+id: ruby-calls
+language: ruby
+
+rule:
+  any:
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Simple method call: method_name(args) or method_name args
+    - all:
+        - kind: call
+        - not:
+            has:
+              field: receiver
+        - has:
+            field: method
+            kind: identifier
+            pattern: $CALL_NAME
+
+    # Method call with receiver: obj.method(args)
+    - all:
+        - kind: call
+        - has:
+            field: receiver
+            pattern: $RECEIVER
+        - has:
+            field: method
+            kind: identifier
+            pattern: $METHOD_CALL_NAME
+
+    # Safe navigation call: obj&.method(args)
+    - all:
+        - kind: call
+        - pattern: "$RECEIVER&.$METHOD_NAME"
+        - has:
+            field: method
+            kind: identifier
+            pattern: $SAFE_NAV_METHOD
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # Class.new: ClassName.new(args)
+    - all:
+        - kind: call
+        - has:
+            field: receiver
+            kind: constant
+            pattern: $CONSTRUCTOR_CLASS
+        - has:
+            field: method
+            kind: identifier
+            regex: "^new$"
+
+    # ============================================
+    # SUPER CALLS
+    # ============================================
+
+    # Super call: super or super(args)
+    - kind: super
+      pattern: $SUPER_CALL
+
+    # ============================================
+    # BLOCK CALLS
+    # ============================================
+
+    # Block call: method { block } or method do block end
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            pattern: $BLOCK_METHOD_NAME
+        - has:
+            any:
+              - kind: block
+              - kind: do_block
+
+    # Yield call: yield value
+    - kind: yield
+      pattern: $YIELD_CALL
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained method call: a.b.c(args)
+    - all:
+        - kind: call
+        - has:
+            field: receiver
+            kind: call
+            pattern: $CHAINED_CALL_BASE
+        - has:
+            field: method
+            kind: identifier
+            pattern: $CHAINED_METHOD_NAME
+
+    # ============================================
+    # SPECIAL METHOD CALLS
+    # ============================================
+
+    # Lambda/Proc call: lambda.call or lambda[]
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^call$"
+        - pattern: $PROC_CALL
+
+    # Send method call: obj.send(:method_name, args)
+    - all:
+        - kind: call
+        - has:
+            field: method
+            kind: identifier
+            regex: "^(send|public_send|__send__)$"
+        - pattern: $DYNAMIC_CALL
+
+    # ============================================
+    # CLASS METHODS
+    # ============================================
+
+    # Class method call: self.method or ClassName.method
+    - all:
+        - kind: call
+        - has:
+            field: receiver
+            any:
+              - kind: self
+              - kind: constant
+        - has:
+            field: method
+            kind: identifier
+            pattern: $CLASS_METHOD_CALL

@@ -28,8 +28,6 @@
 //! println!("Added {} calls, removed {} calls", result.added, result.removed);
 //! ```
 
-#![allow(deprecated)]
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -37,14 +35,11 @@ use std::sync::Arc;
 use tree_sitter::{Node, Tree};
 
 use crate::db::graph_schema::RelationshipType;
-use crate::parsers::call_extractors::common::{CallExtractor, RawCallSite};
-use crate::parsers::call_extractors::{
-    JavaCallExtractor, JavaScriptCallExtractor, PythonCallExtractor, RustCallExtractor,
-};
 use crate::parsers::factory::SharedFunctionRegistry;
 use crate::parsers::import_processor::SharedImportRegistry;
 use crate::parsers::language_config::Language;
 use crate::parsers::processor_traits::CallType;
+use crate::parsers::rules::{CallInfo, RuleBasedExtractor};
 
 use super::error::IndexingResult;
 use super::ingestor::FalkorDBIngestor;
@@ -79,14 +74,14 @@ pub struct CallSignature {
 }
 
 impl CallSignature {
-    /// Create from a RawCallSite.
-    pub fn from_raw(raw: &RawCallSite, resolved_callee: Option<&str>) -> Self {
+    /// Create from a CallInfo.
+    pub fn from_call_info(info: &CallInfo, resolved_callee: Option<&str>) -> Self {
         Self {
             callee: resolved_callee
                 .map(|s| s.to_string())
-                .unwrap_or_else(|| raw.call_name.clone()),
-            call_type: raw.call_type,
-            line: raw.line,
+                .unwrap_or_else(|| info.callee_name.clone()),
+            call_type: info.call_type,
+            line: info.line,
         }
     }
 }
@@ -111,11 +106,8 @@ pub struct SmartCallsUpdater {
     /// Import registry for resolution (reserved for future use).
     #[allow(dead_code)]
     import_registry: SharedImportRegistry,
-    /// Language-specific extractors.
-    python_extractor: PythonCallExtractor,
-    javascript_extractor: JavaScriptCallExtractor,
-    java_extractor: JavaCallExtractor,
-    rust_extractor: RustCallExtractor,
+    /// Rule-based extractor for all languages.
+    rule_extractor: RuleBasedExtractor,
 }
 
 impl SmartCallsUpdater {
@@ -129,10 +121,7 @@ impl SmartCallsUpdater {
             ingestor,
             registry,
             import_registry,
-            python_extractor: PythonCallExtractor::new(),
-            javascript_extractor: JavaScriptCallExtractor::new(),
-            java_extractor: JavaCallExtractor::new(),
-            rust_extractor: RustCallExtractor::new(),
+            rule_extractor: RuleBasedExtractor::new(),
         }
     }
 
@@ -162,14 +151,14 @@ impl SmartCallsUpdater {
         let start = std::time::Instant::now();
 
         // Extract calls from the function body
-        let raw_calls = self.extract_function_calls(function_node, source, language, file_path);
+        let call_infos = self.extract_function_calls(function_node, source, language, file_path);
 
         // Resolve calls to qualified names
-        let new_calls: Vec<CallSignature> = raw_calls
+        let new_calls: Vec<CallSignature> = call_infos
             .iter()
-            .map(|raw| {
-                let resolved = self.resolve_call_simple(raw, language);
-                CallSignature::from_raw(raw, resolved.as_deref())
+            .map(|info| {
+                let resolved = self.resolve_call_from_info(info, language);
+                CallSignature::from_call_info(info, resolved.as_deref())
             })
             .collect();
 
@@ -216,36 +205,54 @@ impl SmartCallsUpdater {
     }
 
     /// Extract calls from a specific function node.
+    ///
+    /// This extracts the source text of the function body and uses the
+    /// RuleBasedExtractor to find all call sites within it.
     fn extract_function_calls(
         &self,
         function_node: Node,
         source: &[u8],
         language: Language,
         file_path: &Path,
-    ) -> Vec<RawCallSite> {
+    ) -> Vec<CallInfo> {
         // Get the function body node
         let body_node = self.get_function_body(function_node, language);
         let node_to_extract = body_node.unwrap_or(function_node);
 
-        // Extract calls from the body
-        match language {
-            Language::Python => self.python_extractor.extract_calls(
-                node_to_extract,
-                source,
-                &file_path.to_path_buf(),
-            ),
-            Language::JavaScript | Language::TypeScript => self.javascript_extractor.extract_calls(
-                node_to_extract,
-                source,
-                &file_path.to_path_buf(),
-            ),
-            Language::Java => self
-                .java_extractor
-                .extract_calls(node_to_extract, source, &file_path.to_path_buf()),
-            Language::Rust => self
-                .rust_extractor
-                .extract_calls(node_to_extract, source, &file_path.to_path_buf()),
-            _ => Vec::new(),
+        // Get the source text of the function body
+        let start_byte = node_to_extract.start_byte();
+        let end_byte = node_to_extract.end_byte();
+
+        if start_byte >= source.len() || end_byte > source.len() || start_byte >= end_byte {
+            return Vec::new();
+        }
+
+        let body_source = &source[start_byte..end_byte];
+        let body_str = match std::str::from_utf8(body_source) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let file_path_str = file_path.to_string_lossy();
+
+        // Use RuleBasedExtractor to extract calls from the function body
+        match self.rule_extractor.extract_calls(language, body_str, &file_path_str) {
+            Ok(mut calls) => {
+                // Adjust line numbers relative to function start
+                let start_line = node_to_extract.start_position().row;
+                for call in &mut calls {
+                    call.line += start_line;
+                }
+                calls
+            }
+            Err(e) => {
+                log::debug!(
+                    "Failed to extract calls from function body in {:?}: {}",
+                    file_path,
+                    e
+                );
+                Vec::new()
+            }
         }
     }
 
@@ -273,31 +280,29 @@ impl SmartCallsUpdater {
     }
 
     /// Simple call resolution using registry.
-    fn resolve_call_simple(&self, raw: &RawCallSite, _language: Language) -> Option<String> {
+    fn resolve_call_from_info(&self, info: &CallInfo, _language: Language) -> Option<String> {
         let registry = self.registry.read().ok()?;
 
         // Try direct lookup
-        if let Some(_entry) = registry.get(&raw.call_name) {
-            return Some(raw.call_name.clone());
+        if let Some(_entry) = registry.get(&info.callee_name) {
+            return Some(info.callee_name.clone());
         }
 
-        // Try with receiver prefix
-        if let Some(ref receiver) = raw.receiver {
-            let with_receiver = format!("{}.{}", receiver, raw.call_name);
+        // Try with receiver prefix for method calls
+        if let Some(ref receiver) = info.receiver {
+            let with_receiver = format!("{}.{}", receiver, info.callee_name);
             if registry.get(&with_receiver).is_some() {
                 return Some(with_receiver);
             }
         }
 
-        // For constructors, use the class name
-        if raw.call_type == CallType::Constructor {
-            if let Some(ref class) = raw.constructor_class {
-                return Some(class.clone());
-            }
+        // For constructors, use the callee name as class name
+        if info.call_type == CallType::Constructor {
+            return Some(info.callee_name.clone());
         }
 
-        // Fallback: use the raw call name
-        Some(raw.call_name.clone())
+        // Fallback: use the callee name
+        Some(info.callee_name.clone())
     }
 
     /// Get existing CALLS edges for a function from database.

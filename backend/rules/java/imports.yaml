@@ -1,0 +1,60 @@
+id: java-imports
+language: java
+
+rule:
+  any:
+    # ============================================
+    # SIMPLE IMPORTS
+    # ============================================
+
+    # Simple import: import com.example.ClassName;
+    - all:
+        - kind: import_declaration
+        - not:
+            pattern: "static $$$"
+        - not:
+            has:
+              kind: asterisk
+        - has:
+            kind: scoped_identifier
+            pattern: $IMPORT_PATH
+
+    # ============================================
+    # WILDCARD IMPORTS
+    # ============================================
+
+    # Wildcard import: import com.example.*;
+    - all:
+        - kind: import_declaration
+        - not:
+            pattern: "static $$$"
+        - has:
+            kind: scoped_identifier
+            pattern: $WILDCARD_IMPORT_PATH
+        - has:
+            kind: asterisk
+
+    # ============================================
+    # STATIC IMPORTS
+    # ============================================
+
+    # Static import: import static com.example.Class.method;
+    - all:
+        - kind: import_declaration
+        - pattern: "static $$$"
+        - not:
+            has:
+              kind: asterisk
+        - has:
+            kind: scoped_identifier
+            pattern: $STATIC_IMPORT_PATH
+
+    # Static wildcard import: import static com.example.Class.*;
+    - all:
+        - kind: import_declaration
+        - pattern: "static $$$"
+        - has:
+            kind: scoped_identifier
+            pattern: $STATIC_WILDCARD_IMPORT_PATH
+        - has:
+            kind: asterisk

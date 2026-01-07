@@ -1,0 +1,158 @@
+id: rust-imports
+language: rust
+
+rule:
+  any:
+    # ============================================
+    # SIMPLE USE DECLARATIONS
+    # ============================================
+
+    # Simple use: use std::io;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: scoped_identifier
+            pattern: $USE_PATH
+        - not:
+            has:
+              kind: use_list
+        - not:
+            has:
+              kind: use_wildcard
+        - not:
+            has:
+              kind: use_as_clause
+
+    # Use with alias: use std::io as stdio;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: use_as_clause
+            all:
+              - has:
+                  kind: scoped_identifier
+                  pattern: $USE_PATH_ORIGINAL
+              - has:
+                  kind: identifier
+                  pattern: $USE_ALIAS
+
+    # ============================================
+    # GROUPED USE DECLARATIONS
+    # ============================================
+
+    # Grouped use: use std::{io, fs};
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: scoped_use_list
+            all:
+              - has:
+                  kind: scoped_identifier
+                  pattern: $USE_GROUP_BASE
+              - has:
+                  kind: use_list
+
+    # Individual item in use list
+    - all:
+        - kind: identifier
+        - pattern: $USE_LIST_ITEM
+        - inside:
+            kind: use_list
+            inside:
+              kind: use_declaration
+
+    # Nested use with self: use std::{self, io};
+    - all:
+        - kind: self
+        - inside:
+            kind: use_list
+            inside:
+              kind: use_declaration
+              pattern: $SELF_USE_DECLARATION
+
+    # ============================================
+    # WILDCARD USE (GLOB)
+    # ============================================
+
+    # Glob use: use std::io::*;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: use_wildcard
+        - has:
+            kind: scoped_identifier
+            pattern: $GLOB_USE_PATH
+
+    # ============================================
+    # CRATE/SUPER/SELF RELATIVE IMPORTS
+    # ============================================
+
+    # Crate-relative use: use crate::module;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: scoped_identifier
+            pattern: $CRATE_USE_PATH
+            has:
+              kind: crate
+
+    # Super-relative use: use super::parent;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: scoped_identifier
+            pattern: $SUPER_USE_PATH
+            has:
+              kind: super
+
+    # Self-relative use: use self::child;
+    - all:
+        - kind: use_declaration
+        - has:
+            kind: scoped_identifier
+            pattern: $SELF_USE_PATH
+            has:
+              kind: self
+
+    # ============================================
+    # PUB USE (RE-EXPORTS)
+    # ============================================
+
+    # Pub use: pub use module::item;
+    - all:
+        - kind: use_declaration
+        - pattern: "pub use $$$"
+        - has:
+            kind: scoped_identifier
+            pattern: $PUB_USE_PATH
+
+    # Pub(crate) use: pub(crate) use module::item;
+    - all:
+        - kind: use_declaration
+        - pattern: "pub(crate) use $$$"
+        - has:
+            kind: scoped_identifier
+            pattern: $PUB_CRATE_USE_PATH
+
+    # ============================================
+    # EXTERN CRATE DECLARATIONS
+    # ============================================
+
+    # Extern crate: extern crate serde;
+    - all:
+        - kind: extern_crate_declaration
+        - has:
+            kind: identifier
+            pattern: $EXTERN_CRATE_NAME
+
+    # Extern crate with alias: extern crate serde as json;
+    - all:
+        - kind: extern_crate_declaration
+        - has:
+            kind: identifier
+            pattern: $EXTERN_CRATE_ORIGINAL
+        - has:
+            kind: use_as_clause
+            has:
+              kind: identifier
+              pattern: $EXTERN_CRATE_ALIAS

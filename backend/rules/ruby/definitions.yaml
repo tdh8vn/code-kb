@@ -1,0 +1,148 @@
+id: ruby-definitions
+language: ruby
+
+rule:
+  any:
+    # ============================================
+    # CLASS DECLARATIONS
+    # ============================================
+
+    # Class: class ClassName ... end
+    - all:
+        - kind: class
+        - has:
+            field: name
+            kind: constant
+            pattern: $CLASS_NAME
+
+    # Singleton class: class << self ... end
+    - all:
+        - kind: singleton_class
+        - pattern: $SINGLETON_CLASS
+
+    # ============================================
+    # MODULE DECLARATIONS
+    # ============================================
+
+    # Module: module ModuleName ... end
+    - all:
+        - kind: module
+        - has:
+            field: name
+            kind: constant
+            pattern: $MODULE_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Instance method: def method_name ... end
+    - all:
+        - kind: method
+        - not:
+            inside:
+              kind: singleton_class
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_NAME
+
+    # Class/singleton method: def self.method_name ... end
+    - all:
+        - kind: singleton_method
+        - has:
+            field: name
+            kind: identifier
+            pattern: $SINGLETON_METHOD_NAME
+
+    # Method inside singleton class
+    - all:
+        - kind: method
+        - inside:
+            kind: singleton_class
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_METHOD_NAME
+
+    # ============================================
+    # LAMBDA/PROC DEFINITIONS
+    # ============================================
+
+    # Lambda assigned to variable: handler = -> { }
+    - all:
+        - kind: assignment
+        - has:
+            field: left
+            kind: identifier
+            pattern: $LAMBDA_VAR_NAME
+        - has:
+            field: right
+            kind: lambda
+
+    # Proc assigned to variable: handler = Proc.new { }
+    - all:
+        - kind: assignment
+        - has:
+            field: left
+            kind: identifier
+            pattern: $PROC_VAR_NAME
+        - has:
+            field: right
+            kind: call
+            pattern: "Proc.new$$$"
+
+    # ============================================
+    # CONSTANT DEFINITIONS
+    # ============================================
+
+    # Constant assignment: CONSTANT = value
+    - all:
+        - kind: assignment
+        - has:
+            field: left
+            kind: constant
+            pattern: $CONSTANT_NAME
+
+    # ============================================
+    # ATTRIBUTE ACCESSORS
+    # ============================================
+
+    # attr_reader :name
+    - all:
+        - kind: call
+        - pattern: "attr_reader $$$"
+        - has:
+            kind: simple_symbol
+            pattern: $ATTR_READER_NAME
+
+    # attr_writer :name
+    - all:
+        - kind: call
+        - pattern: "attr_writer $$$"
+        - has:
+            kind: simple_symbol
+            pattern: $ATTR_WRITER_NAME
+
+    # attr_accessor :name
+    - all:
+        - kind: call
+        - pattern: "attr_accessor $$$"
+        - has:
+            kind: simple_symbol
+            pattern: $ATTR_ACCESSOR_NAME
+
+    # ============================================
+    # BLOCK DEFINITIONS (named via assignment)
+    # ============================================
+
+    # Block assigned to variable: handler = Proc.new { |x| }
+    - all:
+        - kind: assignment
+        - has:
+            field: left
+            kind: identifier
+            pattern: $BLOCK_VAR_NAME
+        - has:
+            field: right
+            kind: block

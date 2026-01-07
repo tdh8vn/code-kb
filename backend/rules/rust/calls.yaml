@@ -1,0 +1,155 @@
+id: rust-calls
+language: rust
+
+rule:
+  any:
+    # ============================================
+    # DIRECT FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: function_name(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CALL_NAME
+
+    # Scoped function call: module::function(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: scoped_identifier
+            pattern: $SCOPED_CALL_PATH
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Method call: obj.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: field_expression
+            all:
+              - has:
+                  field: value
+                  pattern: $RECEIVER
+              - has:
+                  field: field
+                  kind: field_identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # ============================================
+    # ASSOCIATED FUNCTION CALLS
+    # ============================================
+
+    # Associated function: Type::function(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: scoped_identifier
+            has:
+              field: path
+              kind: type_identifier
+              pattern: $ASSOCIATED_TYPE
+        - pattern: $ASSOCIATED_CALL
+
+    # ============================================
+    # MACRO INVOCATIONS
+    # ============================================
+
+    # Macro call: println!(...), vec![...], format!(...)
+    - all:
+        - kind: macro_invocation
+        - has:
+            kind: identifier
+            pattern: $MACRO_NAME
+
+    # ============================================
+    # TRAIT METHOD CALLS
+    # ============================================
+
+    # Fully qualified trait method: <Type as Trait>::method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: scoped_identifier
+            has:
+              field: path
+              kind: bracketed_type
+              pattern: $TRAIT_METHOD_QUALIFIER
+        - pattern: $TRAIT_METHOD_CALL
+
+    # ============================================
+    # CLOSURE CALLS
+    # ============================================
+
+    # Closure call: closure(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CLOSURE_CALL
+        - not:
+            has:
+              field: function
+              kind: identifier
+              regex: "^[A-Z]"
+
+    # ============================================
+    # GENERIC FUNCTION CALLS
+    # ============================================
+
+    # Generic call: function::<T>(args) or function::<T, U>(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: generic_function
+            has:
+              kind: identifier
+              pattern: $GENERIC_CALL_NAME
+        - pattern: $GENERIC_CALL
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained method call: a.b().c()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: field_expression
+            has:
+              field: value
+              kind: call_expression
+        - pattern: $CHAINED_CALL
+
+    # ============================================
+    # TRY OPERATOR WITH CALLS
+    # ============================================
+
+    # Try call: function()? or method()?
+    - all:
+        - kind: try_expression
+        - has:
+            kind: call_expression
+            pattern: $TRY_CALL
+
+    # ============================================
+    # AWAIT EXPRESSIONS
+    # ============================================
+
+    # Await call: function().await
+    - all:
+        - kind: await_expression
+        - has:
+            kind: call_expression
+            pattern: $AWAIT_CALL

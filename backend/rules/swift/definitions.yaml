@@ -1,0 +1,207 @@
+id: swift-definitions
+language: swift
+
+rule:
+  any:
+    # ============================================
+    # CLASS DECLARATIONS
+    # ============================================
+
+    # Class: class ClassName {}
+    - all:
+        - kind: class_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+
+    # Final class: final class ClassName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "final class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $FINAL_CLASS_NAME
+
+    # ============================================
+    # STRUCT DECLARATIONS
+    # ============================================
+
+    # Struct: struct StructName {}
+    - all:
+        - kind: struct_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $STRUCT_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS
+    # ============================================
+
+    # Enum: enum EnumName {}
+    - all:
+        - kind: enum_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # PROTOCOL DECLARATIONS
+    # ============================================
+
+    # Protocol: protocol ProtocolName {}
+    - all:
+        - kind: protocol_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $PROTOCOL_NAME
+
+    # ============================================
+    # EXTENSION DECLARATIONS
+    # ============================================
+
+    # Extension: extension TypeName {}
+    - all:
+        - kind: extension_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $EXTENSION_TYPE_NAME
+
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Function: func functionName() {}
+    - all:
+        - kind: function_declaration
+        - not:
+            inside:
+              any:
+                - kind: class_declaration
+                - kind: struct_declaration
+                - kind: enum_declaration
+                - kind: extension_declaration
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $FUNCTION_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Instance method
+    - all:
+        - kind: function_declaration
+        - inside:
+            any:
+              - kind: class_declaration
+              - kind: struct_declaration
+              - kind: enum_declaration
+              - kind: extension_declaration
+            stopBy:
+              kind: function_declaration
+        - not:
+            pattern: "static func $$$"
+        - not:
+            pattern: "class func $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $METHOD_NAME
+
+    # Static method
+    - all:
+        - kind: function_declaration
+        - inside:
+            any:
+              - kind: class_declaration
+              - kind: struct_declaration
+              - kind: enum_declaration
+              - kind: extension_declaration
+            stopBy:
+              kind: function_declaration
+        - pattern: "static func $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $STATIC_METHOD_NAME
+
+    # Class method (for classes only)
+    - all:
+        - kind: function_declaration
+        - inside:
+            kind: class_declaration
+            stopBy:
+              kind: function_declaration
+        - pattern: "class func $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $CLASS_METHOD_NAME
+
+    # ============================================
+    # INITIALIZER DECLARATIONS
+    # ============================================
+
+    # Init: init() {}
+    - all:
+        - kind: init_declaration
+        - pattern: $INIT
+
+    # ============================================
+    # DEINITIALIZER DECLARATIONS
+    # ============================================
+
+    # Deinit: deinit {}
+    - all:
+        - kind: deinit_declaration
+        - pattern: $DEINIT
+
+    # ============================================
+    # COMPUTED PROPERTY DECLARATIONS
+    # ============================================
+
+    # Computed property: var name: Type { get {} set {} }
+    - all:
+        - kind: computed_property
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $COMPUTED_PROPERTY_NAME
+
+    # ============================================
+    # TYPEALIAS DECLARATIONS
+    # ============================================
+
+    # Typealias: typealias Name = Type
+    - all:
+        - kind: typealias_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $TYPEALIAS_NAME
+
+    # ============================================
+    # CLOSURE EXPRESSIONS (assigned to variables)
+    # ============================================
+
+    # Closure assigned to variable
+    - all:
+        - kind: property_declaration
+        - has:
+            kind: pattern_initializer
+            has:
+              field: value
+              kind: lambda_literal
+        - has:
+            kind: pattern_initializer
+            has:
+              field: pattern
+              kind: simple_identifier
+              pattern: $CLOSURE_VAR_NAME

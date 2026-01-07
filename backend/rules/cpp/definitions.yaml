@@ -1,0 +1,422 @@
+id: cpp-definitions
+language: cpp
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Regular function: void functionName() {}
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              kind: class_specifier
+        - not:
+            inside:
+              kind: struct_specifier
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: identifier
+              pattern: $FUNCTION_NAME
+
+    # Template function: template<typename T> void functionName() {}
+    - all:
+        - kind: template_declaration
+        - has:
+            kind: function_definition
+            has:
+              field: declarator
+              kind: function_declarator
+              has:
+                field: declarator
+                kind: identifier
+                pattern: $TEMPLATE_FUNCTION_NAME
+
+    # ============================================
+    # CLASS DECLARATIONS
+    # ============================================
+
+    # Class definition: class ClassName {}
+    - all:
+        - kind: class_specifier
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+
+    # Template class: template<typename T> class ClassName {}
+    - all:
+        - kind: template_declaration
+        - has:
+            kind: class_specifier
+            has:
+              field: name
+              kind: type_identifier
+              pattern: $TEMPLATE_CLASS_NAME
+
+    # ============================================
+    # STRUCT DECLARATIONS
+    # ============================================
+
+    # Struct definition: struct StructName {}
+    - all:
+        - kind: struct_specifier
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $STRUCT_NAME
+
+    # Template struct: template<typename T> struct StructName {}
+    - all:
+        - kind: template_declaration
+        - has:
+            kind: struct_specifier
+            has:
+              field: name
+              kind: type_identifier
+              pattern: $TEMPLATE_STRUCT_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS (inside class/struct)
+    # ============================================
+
+    # Method definition inside class: void methodName() {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $METHOD_NAME
+
+    # Virtual method: virtual void methodName() {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - pattern: "virtual $$$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $VIRTUAL_METHOD_NAME
+
+    # Static method: static void methodName() {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - pattern: "static $$$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $STATIC_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR/DESTRUCTOR
+    # ============================================
+
+    # Constructor
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: identifier
+              pattern: $CONSTRUCTOR_NAME
+
+    # Destructor
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            field: declarator
+            kind: destructor_name
+            pattern: $DESTRUCTOR_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS
+    # ============================================
+
+    # Enum: enum EnumName {}
+    - all:
+        - kind: enum_specifier
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # NAMESPACE DECLARATIONS
+    # ============================================
+
+    # Namespace: namespace Name {}
+    - all:
+        - kind: namespace_definition
+        - has:
+            field: name
+            kind: namespace_identifier
+            pattern: $NAMESPACE_NAME
+
+    # ============================================
+    # TYPEDEF/USING DECLARATIONS
+    # ============================================
+
+    # Type alias with using: using TypeName = ...
+    - all:
+        - kind: alias_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $TYPE_ALIAS_NAME
+
+    # ============================================
+    # CONST METHODS
+    # ============================================
+
+    # Const method: void methodName() const {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              kind: const
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $CONST_METHOD_NAME
+
+    # ============================================
+    # PURE VIRTUAL METHODS
+    # ============================================
+
+    # Pure virtual method: virtual void methodName() = 0;
+    - all:
+        - kind: declaration
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+        - pattern: "virtual $$$"
+        - has:
+            kind: init_declarator
+            has:
+              field: value
+              regex: "^0$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $PURE_VIRTUAL_METHOD_NAME
+
+    # ============================================
+    # ACCESS SPECIFIERS
+    # ============================================
+
+    # Public access specifier: public:
+    - all:
+        - kind: access_specifier
+        - pattern: "public:"
+        - pattern: $PUBLIC_ACCESS
+
+    # Private access specifier: private:
+    - all:
+        - kind: access_specifier
+        - pattern: "private:"
+        - pattern: $PRIVATE_ACCESS
+
+    # Protected access specifier: protected:
+    - all:
+        - kind: access_specifier
+        - pattern: "protected:"
+        - pattern: $PROTECTED_ACCESS
+
+    # ============================================
+    # OPERATOR OVERLOADING
+    # ============================================
+
+    # Operator overload: return_type operator+(const T& other) {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: operator_name
+              pattern: $OPERATOR_NAME
+
+    # Friend operator overload: friend return_type operator+(const A& a, const B& b)
+    - all:
+        - kind: function_definition
+        - pattern: "friend $$$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: operator_name
+              pattern: $FRIEND_OPERATOR_NAME
+
+    # ============================================
+    # INLINE METHODS
+    # ============================================
+
+    # Inline method: inline void methodName() {}
+    - all:
+        - kind: function_definition
+        - pattern: "inline $$$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              any:
+                - kind: identifier
+                  pattern: $INLINE_FUNCTION_NAME
+                - kind: field_identifier
+                  pattern: $INLINE_METHOD_NAME
+
+    # ============================================
+    # OVERRIDE/FINAL METHODS
+    # ============================================
+
+    # Override method: void methodName() override {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            kind: virtual_specifier
+            regex: "^override$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $OVERRIDE_METHOD_NAME
+
+    # Final method: void methodName() final {}
+    - all:
+        - kind: function_definition
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+            stopBy:
+              kind: function_definition
+        - has:
+            kind: virtual_specifier
+            regex: "^final$"
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: field_identifier
+              pattern: $FINAL_METHOD_NAME
+
+    # ============================================
+    # MEMBER VARIABLES
+    # ============================================
+
+    # Member variable declaration: Type memberName;
+    - all:
+        - kind: field_declaration
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+        - has:
+            field: declarator
+            kind: field_identifier
+            pattern: $MEMBER_VAR_NAME
+
+    # Static member variable: static Type memberName;
+    - all:
+        - kind: field_declaration
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+        - pattern: "static $$$"
+        - has:
+            field: declarator
+            kind: field_identifier
+            pattern: $STATIC_MEMBER_NAME
+
+    # Const member variable: const Type memberName;
+    - all:
+        - kind: field_declaration
+        - inside:
+            any:
+              - kind: class_specifier
+              - kind: struct_specifier
+        - has:
+            kind: const
+        - has:
+            field: declarator
+            kind: field_identifier
+            pattern: $CONST_MEMBER_NAME

@@ -1,0 +1,157 @@
+id: csharp-calls
+language: csharp
+
+rule:
+  any:
+    # ============================================
+    # METHOD INVOCATION
+    # ============================================
+
+    # Method call: obj.Method(args) or Method(args)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            any:
+              - kind: identifier
+                pattern: $CALL_NAME
+              - kind: member_access_expression
+                has:
+                  field: name
+                  kind: identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # Method call with receiver
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: member_access_expression
+            all:
+              - has:
+                  field: expression
+                  pattern: $RECEIVER
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # New instance: new ClassName(args)
+    - all:
+        - kind: object_creation_expression
+        - has:
+            field: type
+            any:
+              - kind: identifier
+                pattern: $CONSTRUCTOR_TYPE
+              - kind: generic_name
+                has:
+                  kind: identifier
+                  pattern: $CONSTRUCTOR_TYPE
+              - kind: qualified_name
+                pattern: $CONSTRUCTOR_QUALIFIED_TYPE
+
+    # ============================================
+    # BASE/THIS CALLS
+    # ============================================
+
+    # Base method call: base.Method(args)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: member_access_expression
+            has:
+              field: expression
+              kind: base_expression
+        - pattern: $BASE_CALL
+
+    # Base constructor call: : base(args)
+    - all:
+        - kind: constructor_initializer
+        - pattern: ": base($$$)"
+        - pattern: $BASE_CONSTRUCTOR
+
+    # This constructor call: : this(args)
+    - all:
+        - kind: constructor_initializer
+        - pattern: ": this($$$)"
+        - pattern: $THIS_CONSTRUCTOR
+
+    # ============================================
+    # STATIC METHOD CALLS
+    # ============================================
+
+    # Static method call: ClassName.Method(args)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: member_access_expression
+            has:
+              field: expression
+              kind: identifier
+              pattern: $STATIC_RECEIVER
+              regex: "^[A-Z]"
+
+    # ============================================
+    # DELEGATE/EVENT INVOCATION
+    # ============================================
+
+    # Delegate invocation: delegateVar(args)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $DELEGATE_CALL
+
+    # Event invocation: EventName?.Invoke(args)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: conditional_access_expression
+        - pattern: $EVENT_INVOKE
+
+    # ============================================
+    # EXTENSION METHOD CALLS
+    # ============================================
+
+    # Extension method: obj.ExtensionMethod(args)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: member_access_expression
+        - pattern: $EXTENSION_CALL
+
+    # ============================================
+    # LINQ METHOD CALLS
+    # ============================================
+
+    # LINQ method: collection.Where(...).Select(...)
+    - all:
+        - kind: invocation_expression
+        - has:
+            field: function
+            kind: member_access_expression
+            has:
+              field: expression
+              kind: invocation_expression
+        - pattern: $LINQ_CHAIN
+
+    # ============================================
+    # ASYNC/AWAIT CALLS
+    # ============================================
+
+    # Await call: await Method()
+    - all:
+        - kind: await_expression
+        - has:
+            kind: invocation_expression
+            pattern: $AWAIT_CALL

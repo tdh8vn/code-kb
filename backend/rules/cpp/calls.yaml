@@ -1,0 +1,205 @@
+id: cpp-calls
+language: cpp
+
+rule:
+  any:
+    # ============================================
+    # DIRECT FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: function_name(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CALL_NAME
+
+    # Qualified function call: namespace::function(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: qualified_identifier
+            pattern: $QUALIFIED_CALL
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Method call: obj.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: field_expression
+            all:
+              - has:
+                  field: argument
+                  pattern: $RECEIVER
+              - has:
+                  field: field
+                  kind: field_identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # Pointer method call: ptr->method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: field_expression
+            pattern: "$$$->$$$"
+        - pattern: $POINTER_METHOD_CALL
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # Direct initialization: ClassName(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CONSTRUCTOR_CALL
+            regex: "^[A-Z]"
+
+    # new expression: new ClassName(args)
+    - all:
+        - kind: new_expression
+        - has:
+            field: type
+            any:
+              - kind: type_identifier
+                pattern: $NEW_TYPE
+              - kind: qualified_identifier
+                pattern: $NEW_QUALIFIED_TYPE
+
+    # Placement new: new (ptr) ClassName(args)
+    - all:
+        - kind: new_expression
+        - has:
+            kind: argument_list
+        - pattern: $PLACEMENT_NEW
+
+    # ============================================
+    # STATIC METHOD CALLS
+    # ============================================
+
+    # Static method call: ClassName::method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: qualified_identifier
+            pattern: $STATIC_CALL
+        - pattern: "$$$::$$$"
+
+    # ============================================
+    # TEMPLATE FUNCTION CALLS
+    # ============================================
+
+    # Template function call: function<T>(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: template_function
+            has:
+              kind: identifier
+              pattern: $TEMPLATE_CALL_NAME
+
+    # ============================================
+    # VIRTUAL/OVERRIDE CALLS
+    # ============================================
+
+    # Virtual call via base pointer
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: field_expression
+            has:
+              field: argument
+              kind: pointer_expression
+        - pattern: $VIRTUAL_CALL
+
+    # ============================================
+    # OPERATOR CALLS
+    # ============================================
+
+    # Function call operator: obj(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            pattern: $FUNCTOR_CALL
+        - not:
+            has:
+              field: function
+              kind: identifier
+              regex: "^[a-z]"
+
+    # ============================================
+    # MEMBER FUNCTION POINTER CALLS
+    # ============================================
+
+    # Member function pointer: (obj.*ptr)(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: parenthesized_expression
+            has:
+              kind: pointer_expression
+        - pattern: $MEMBER_FUNC_PTR_CALL
+
+    # ============================================
+    # LAMBDA CALLS
+    # ============================================
+
+    # Lambda invocation: lambda(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $LAMBDA_CALL
+
+    # Immediately invoked lambda: [](){ ... }()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: lambda_expression
+        - pattern: $IIFE
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained call: a.b().c()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: field_expression
+            has:
+              field: argument
+              kind: call_expression
+        - pattern: $CHAINED_CALL
+
+    # ============================================
+    # DELETE EXPRESSIONS
+    # ============================================
+
+    # Delete: delete ptr
+    - all:
+        - kind: delete_expression
+        - pattern: $DELETE_CALL
+
+    # Delete array: delete[] ptr
+    - all:
+        - kind: delete_expression
+        - pattern: "delete[] $$$"
+        - pattern: $DELETE_ARRAY_CALL

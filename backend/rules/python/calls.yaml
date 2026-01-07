@@ -1,0 +1,97 @@
+id: python-calls
+language: python
+
+rule:
+  any:
+    # ============================================
+    # DIRECT FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: function_name(args)
+    - all:
+        - kind: call
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CALL_NAME
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Method call: obj.method(args)
+    - all:
+        - kind: call
+        - has:
+            field: function
+            kind: attribute
+            all:
+              - has:
+                  field: object
+                  pattern: $RECEIVER
+              - has:
+                  field: attribute
+                  kind: identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # ============================================
+    # CONSTRUCTOR CALLS
+    # ============================================
+
+    # Class instantiation: ClassName(args)
+    - all:
+        - kind: call
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CONSTRUCTOR_CALL
+            regex: "^[A-Z]"
+
+    # ============================================
+    # SUPER CALLS
+    # ============================================
+
+    # Super call: super().method() or super().__init__()
+    - all:
+        - kind: call
+        - has:
+            field: function
+            kind: attribute
+            has:
+              field: object
+              kind: call
+              has:
+                field: function
+                kind: identifier
+                regex: "^super$"
+        - pattern: $SUPER_CALL
+
+    # ============================================
+    # DECORATOR CALLS
+    # ============================================
+
+    # Decorator with arguments: @decorator(args)
+    - all:
+        - kind: decorator
+        - has:
+            kind: call
+            has:
+              field: function
+              kind: identifier
+              pattern: $DECORATOR_CALL
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained method call: a.b().c()
+    - all:
+        - kind: call
+        - has:
+            field: function
+            kind: attribute
+            has:
+              field: object
+              kind: call
+              pattern: $CHAINED_CALL_BASE
+        - pattern: $CHAINED_CALL

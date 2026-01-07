@@ -1,0 +1,136 @@
+id: go-calls
+language: go
+
+rule:
+  any:
+    # ============================================
+    # DIRECT FUNCTION CALLS
+    # ============================================
+
+    # Direct function call: functionName(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $CALL_NAME
+
+    # Package function call: package.Function(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: selector_expression
+            all:
+              - has:
+                  field: operand
+                  kind: identifier
+                  pattern: $PACKAGE_NAME
+              - has:
+                  field: field
+                  kind: field_identifier
+                  pattern: $PACKAGE_FUNC_NAME
+
+    # ============================================
+    # METHOD CALLS
+    # ============================================
+
+    # Method call: receiver.method(args)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: selector_expression
+            all:
+              - has:
+                  field: operand
+                  pattern: $RECEIVER
+              - has:
+                  field: field
+                  kind: field_identifier
+                  pattern: $METHOD_CALL_NAME
+
+    # ============================================
+    # CONSTRUCTOR-LIKE CALLS
+    # ============================================
+
+    # Struct literal with function call: Type{}.Method()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: selector_expression
+            has:
+              field: operand
+              kind: composite_literal
+        - pattern: $STRUCT_LITERAL_CALL
+
+    # make() call
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            regex: "^make$"
+        - pattern: $MAKE_CALL
+
+    # new() call
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            regex: "^new$"
+        - pattern: $NEW_CALL
+
+    # ============================================
+    # TYPE CONVERSION
+    # ============================================
+
+    # Type conversion: Type(value)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            any:
+              - kind: type_identifier
+                pattern: $TYPE_CONVERSION
+              - kind: qualified_type
+                pattern: $QUALIFIED_TYPE_CONVERSION
+
+    # ============================================
+    # GOROUTINE CALLS
+    # ============================================
+
+    # Go statement: go function()
+    - all:
+        - kind: go_statement
+        - has:
+            kind: call_expression
+            pattern: $GO_CALL
+
+    # ============================================
+    # DEFER CALLS
+    # ============================================
+
+    # Defer statement: defer function()
+    - all:
+        - kind: defer_statement
+        - has:
+            kind: call_expression
+            pattern: $DEFER_CALL
+
+    # ============================================
+    # CHAINED CALLS
+    # ============================================
+
+    # Chained call: a.b().c()
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: selector_expression
+            has:
+              field: operand
+              kind: call_expression
+        - pattern: $CHAINED_CALL

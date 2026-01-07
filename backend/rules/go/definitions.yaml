@@ -1,0 +1,343 @@
+id: go-definitions
+language: go
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Regular function: func functionName() {}
+    - all:
+        - kind: function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FUNCTION_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Method with receiver: func (r *Receiver) methodName() {}
+    - all:
+        - kind: method_declaration
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $METHOD_NAME
+        - has:
+            field: receiver
+            kind: parameter_list
+            pattern: $RECEIVER
+
+    # ============================================
+    # TYPE DECLARATIONS
+    # ============================================
+
+    # Struct type: type StructName struct {}
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_spec
+            all:
+              - has:
+                  field: name
+                  kind: type_identifier
+                  pattern: $STRUCT_NAME
+              - has:
+                  field: type
+                  kind: struct_type
+
+    # Interface type: type InterfaceName interface {}
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_spec
+            all:
+              - has:
+                  field: name
+                  kind: type_identifier
+                  pattern: $INTERFACE_NAME
+              - has:
+                  field: type
+                  kind: interface_type
+
+    # Type alias: type TypeName = ExistingType
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_alias
+            has:
+              field: name
+              kind: type_identifier
+              pattern: $TYPE_ALIAS_NAME
+
+    # Custom type: type TypeName underlying
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_spec
+            all:
+              - has:
+                  field: name
+                  kind: type_identifier
+                  pattern: $TYPE_NAME
+              - not:
+                  has:
+                    field: type
+                    kind: struct_type
+              - not:
+                  has:
+                    field: type
+                    kind: interface_type
+
+    # ============================================
+    # INTERFACE METHODS
+    # ============================================
+
+    # Method in interface: MethodName() ReturnType
+    - all:
+        - kind: method_spec
+        - inside:
+            kind: interface_type
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $INTERFACE_METHOD_NAME
+
+    # ============================================
+    # CONSTANTS
+    # ============================================
+
+    # Single constant: const Name = value
+    - all:
+        - kind: const_declaration
+        - has:
+            kind: const_spec
+            has:
+              field: name
+              kind: identifier
+              pattern: $CONST_NAME
+
+    # ============================================
+    # VARIABLES (package level)
+    # ============================================
+
+    # Package level variable: var Name Type = value
+    - all:
+        - kind: var_declaration
+        - not:
+            inside:
+              kind: function_declaration
+        - not:
+            inside:
+              kind: method_declaration
+        - has:
+            kind: var_spec
+            has:
+              field: name
+              kind: identifier
+              pattern: $VAR_NAME
+
+    # ============================================
+    # FUNCTION LITERALS (assigned to variables)
+    # ============================================
+
+    # Function assigned to variable: var handler = func() {}
+    - all:
+        - kind: short_var_declaration
+        - has:
+            field: left
+            kind: expression_list
+            has:
+              kind: identifier
+              pattern: $FUNC_VAR_NAME
+        - has:
+            field: right
+            kind: expression_list
+            has:
+              kind: func_literal
+
+    # ============================================
+    # RECEIVER TYPE DISTINCTIONS
+    # ============================================
+
+    # Method with pointer receiver: func (r *Receiver) methodName() {}
+    - all:
+        - kind: method_declaration
+        - has:
+            field: receiver
+            kind: parameter_list
+            has:
+              kind: parameter_declaration
+              has:
+                kind: pointer_type
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $POINTER_RECEIVER_METHOD_NAME
+
+    # Method with value receiver: func (r Receiver) methodName() {}
+    - all:
+        - kind: method_declaration
+        - has:
+            field: receiver
+            kind: parameter_list
+            has:
+              kind: parameter_declaration
+              not:
+                has:
+                  kind: pointer_type
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $VALUE_RECEIVER_METHOD_NAME
+
+    # ============================================
+    # EXPORTED NAMING PATTERNS (Capitalized)
+    # ============================================
+
+    # Exported function: func ExportedFunc() {}
+    - all:
+        - kind: function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $EXPORTED_FUNCTION_NAME
+            regex: "^[A-Z]"
+
+    # Unexported function: func unexportedFunc() {}
+    - all:
+        - kind: function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $UNEXPORTED_FUNCTION_NAME
+            regex: "^[a-z_]"
+
+    # Exported struct: type ExportedStruct struct {}
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_spec
+            all:
+              - has:
+                  field: name
+                  kind: type_identifier
+                  pattern: $EXPORTED_STRUCT_NAME
+                  regex: "^[A-Z]"
+              - has:
+                  field: type
+                  kind: struct_type
+
+    # Unexported struct: type unexportedStruct struct {}
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_spec
+            all:
+              - has:
+                  field: name
+                  kind: type_identifier
+                  pattern: $UNEXPORTED_STRUCT_NAME
+                  regex: "^[a-z_]"
+              - has:
+                  field: type
+                  kind: struct_type
+
+    # Exported method: func (r *R) ExportedMethod() {}
+    - all:
+        - kind: method_declaration
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $EXPORTED_METHOD_NAME
+            regex: "^[A-Z]"
+
+    # Unexported method: func (r *R) unexportedMethod() {}
+    - all:
+        - kind: method_declaration
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $UNEXPORTED_METHOD_NAME
+            regex: "^[a-z_]"
+
+    # ============================================
+    # SPECIAL FUNCTIONS
+    # ============================================
+
+    # Init function: func init() {}
+    - all:
+        - kind: function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $INIT_FUNCTION
+            regex: "^init$"
+
+    # Main function: func main() {}
+    - all:
+        - kind: function_declaration
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MAIN_FUNCTION
+            regex: "^main$"
+
+    # ============================================
+    # STRUCT FIELDS
+    # ============================================
+
+    # Struct field declaration
+    - all:
+        - kind: field_declaration
+        - inside:
+            kind: struct_type
+        - has:
+            field: name
+            kind: field_identifier
+            pattern: $STRUCT_FIELD_NAME
+
+    # Embedded struct field (anonymous)
+    - all:
+        - kind: field_declaration
+        - inside:
+            kind: struct_type
+        - has:
+            kind: type_identifier
+            pattern: $EMBEDDED_FIELD_TYPE
+        - not:
+            has:
+              field: name
+
+    # ============================================
+    # GENERIC TYPES (Go 1.18+)
+    # ============================================
+
+    # Generic function: func funcName[T any]() {}
+    - all:
+        - kind: function_declaration
+        - has:
+            kind: type_parameter_list
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERIC_FUNCTION_NAME
+
+    # Generic struct: type StructName[T any] struct {}
+    - all:
+        - kind: type_declaration
+        - has:
+            kind: type_spec
+            all:
+              - has:
+                  kind: type_parameter_list
+              - has:
+                  field: name
+                  kind: type_identifier
+                  pattern: $GENERIC_STRUCT_NAME
+              - has:
+                  field: type
+                  kind: struct_type

@@ -1,0 +1,358 @@
+id: python-definitions
+language: python
+
+rule:
+  any:
+    # Non-decorated class definition
+    - all:
+        - kind: class_definition
+        - not:
+            inside:
+              kind: decorated_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $CLASS_NAME
+
+    # Decorated class definition
+    - all:
+        - kind: decorated_definition
+        - has:
+            field: definition
+            kind: class_definition
+            has:
+              field: name
+              kind: identifier
+              pattern: $DECORATED_CLASS_NAME
+
+    # Non-decorated, non-async function (not inside class)
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              kind: class_definition
+        - not:
+            inside:
+              kind: decorated_definition
+        - not:
+            pattern: "async def $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $FUNCTION_NAME
+
+    # Decorated non-async function (not inside class)
+    - all:
+        - kind: decorated_definition
+        - not:
+            inside:
+              kind: class_definition
+        - has:
+            field: definition
+            all:
+              - kind: function_definition
+              - not:
+                  pattern: "async def $$$"
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $DECORATED_FUNCTION_NAME
+
+    # Non-decorated async function (not inside class)
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              kind: class_definition
+        - not:
+            inside:
+              kind: decorated_definition
+        - pattern: "async def $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_FUNCTION_NAME
+
+    # Decorated async function (not inside class)
+    - all:
+        - kind: decorated_definition
+        - not:
+            inside:
+              kind: class_definition
+        - has:
+            field: definition
+            all:
+              - kind: function_definition
+              - pattern: "async def $$$"
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $DECORATED_ASYNC_FUNCTION_NAME
+
+    # Non-decorated, non-async method (inside class)
+    - all:
+        - kind: function_definition
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            field: name
+            kind: identifier
+            pattern: $METHOD_NAME
+        - not:
+            inside:
+              kind: decorated_definition
+        - not:
+            inside:
+              kind: function_definition
+        - not:
+            pattern: "async def $$$"
+
+    # Decorated non-async method (inside class)
+    - all:
+        - kind: decorated_definition
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            field: definition
+            all:
+              - kind: function_definition
+              - not:
+                  pattern: "async def $$$"
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $DECORATED_METHOD_NAME
+
+    # Non-decorated async method (inside class)
+    - all:
+        - kind: function_definition
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - not:
+            inside:
+              kind: decorated_definition
+        - pattern: "async def $$$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_METHOD_NAME
+
+    # Decorated async method (inside class)
+    - all:
+        - kind: decorated_definition
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            field: definition
+            all:
+              - kind: function_definition
+              - pattern: "async def $$$"
+              - has:
+                  field: name
+                  kind: identifier
+                  pattern: $DECORATED_ASYNC_METHOD_NAME
+
+    # Named lambda (assigned to variable)
+    - all:
+        - kind: assignment
+        - has:
+            field: left
+            any:
+              - kind: identifier
+                pattern: $LAMBDA_VAR
+              - kind: attribute
+                pattern: $LAMBDA_ATTR
+        - has:
+            field: right
+            kind: lambda
+        - pattern: $LAMBDA_ASSIGNMENT
+
+    # ============================================
+    # GENERATOR FUNCTIONS
+    # ============================================
+
+    # Generator function (contains yield)
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              kind: class_definition
+        - has:
+            kind: yield
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERATOR_FUNCTION_NAME
+
+    # Generator method (inside class, contains yield)
+    - all:
+        - kind: function_definition
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            kind: yield
+        - has:
+            field: name
+            kind: identifier
+            pattern: $GENERATOR_METHOD_NAME
+
+    # Async generator function (async def with yield)
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              kind: class_definition
+        - pattern: "async def $$$"
+        - has:
+            kind: yield
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ASYNC_GENERATOR_FUNCTION_NAME
+
+    # ============================================
+    # ABSTRACT CLASSES & METHODS
+    # ============================================
+
+    # Abstract class (inherits from ABC)
+    - all:
+        - kind: class_definition
+        - has:
+            field: superclasses
+            kind: argument_list
+            has:
+              kind: identifier
+              regex: "^(ABC|ABCMeta)$"
+        - has:
+            field: name
+            kind: identifier
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # Abstract method (@abstractmethod decorator)
+    - all:
+        - kind: decorated_definition
+        - inside:
+            kind: class_definition
+        - has:
+            kind: decorator
+            has:
+              kind: identifier
+              regex: "^abstractmethod$"
+        - has:
+            field: definition
+            kind: function_definition
+            has:
+              field: name
+              kind: identifier
+              pattern: $ABSTRACT_METHOD_NAME
+
+    # Static method (@staticmethod decorator)
+    - all:
+        - kind: decorated_definition
+        - inside:
+            kind: class_definition
+        - has:
+            kind: decorator
+            has:
+              kind: identifier
+              regex: "^staticmethod$"
+        - has:
+            field: definition
+            kind: function_definition
+            has:
+              field: name
+              kind: identifier
+              pattern: $STATIC_METHOD_NAME
+
+    # Class method (@classmethod decorator)
+    - all:
+        - kind: decorated_definition
+        - inside:
+            kind: class_definition
+        - has:
+            kind: decorator
+            has:
+              kind: identifier
+              regex: "^classmethod$"
+        - has:
+            field: definition
+            kind: function_definition
+            has:
+              field: name
+              kind: identifier
+              pattern: $CLASSMETHOD_NAME
+
+    # Property (@property decorator)
+    - all:
+        - kind: decorated_definition
+        - inside:
+            kind: class_definition
+        - has:
+            kind: decorator
+            has:
+              kind: identifier
+              regex: "^property$"
+        - has:
+            field: definition
+            kind: function_definition
+            has:
+              field: name
+              kind: identifier
+              pattern: $PROPERTY_NAME
+
+    # ============================================
+    # CLASS FIELDS & ATTRIBUTES
+    # ============================================
+
+    # Class variable (assignment at class level)
+    - all:
+        - kind: expression_statement
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            kind: assignment
+            has:
+              field: left
+              kind: identifier
+              pattern: $CLASS_VAR_NAME
+
+    # Type-annotated class variable
+    - all:
+        - kind: expression_statement
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            kind: assignment
+            has:
+              field: left
+              kind: identifier
+              pattern: $TYPED_CLASS_VAR_NAME
+        - has:
+            kind: type
+
+    # Class field with type annotation only (no default value)
+    - all:
+        - kind: expression_statement
+        - inside:
+            kind: class_definition
+            stopBy:
+              kind: function_definition
+        - has:
+            kind: type
+            has:
+              kind: identifier
+              pattern: $CLASS_FIELD_NAME

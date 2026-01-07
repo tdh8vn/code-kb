@@ -1,0 +1,124 @@
+id: c-definitions
+language: c
+
+rule:
+  any:
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Function definition: int functionName() {}
+    - all:
+        - kind: function_definition
+        - has:
+            field: declarator
+            kind: function_declarator
+            has:
+              field: declarator
+              kind: identifier
+              pattern: $FUNCTION_NAME
+
+    # ============================================
+    # STRUCT DECLARATIONS
+    # ============================================
+
+    # Struct definition: struct StructName {}
+    - all:
+        - kind: struct_specifier
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $STRUCT_NAME
+
+    # Typedef struct: typedef struct {} TypeName
+    - all:
+        - kind: type_definition
+        - has:
+            kind: struct_specifier
+        - has:
+            field: declarator
+            kind: type_identifier
+            pattern: $TYPEDEF_STRUCT_NAME
+
+    # ============================================
+    # UNION DECLARATIONS
+    # ============================================
+
+    # Union definition: union UnionName {}
+    - all:
+        - kind: union_specifier
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $UNION_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS
+    # ============================================
+
+    # Enum definition: enum EnumName {}
+    - all:
+        - kind: enum_specifier
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # TYPEDEF DECLARATIONS
+    # ============================================
+
+    # Typedef: typedef int TypeName
+    - all:
+        - kind: type_definition
+        - not:
+            has:
+              kind: struct_specifier
+        - not:
+            has:
+              kind: union_specifier
+        - not:
+            has:
+              kind: enum_specifier
+        - has:
+            field: declarator
+            kind: type_identifier
+            pattern: $TYPEDEF_NAME
+
+    # ============================================
+    # MACRO DEFINITIONS
+    # ============================================
+
+    # Function-like macro: #define MACRO_NAME(...)
+    - all:
+        - kind: preproc_function_def
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MACRO_FUNCTION_NAME
+
+    # Object-like macro: #define MACRO_NAME value
+    - all:
+        - kind: preproc_def
+        - has:
+            field: name
+            kind: identifier
+            pattern: $MACRO_NAME
+
+    # ============================================
+    # GLOBAL VARIABLES
+    # ============================================
+
+    # Global variable declaration
+    - all:
+        - kind: declaration
+        - not:
+            inside:
+              kind: function_definition
+        - has:
+            field: declarator
+            kind: init_declarator
+            has:
+              field: declarator
+              kind: identifier
+              pattern: $GLOBAL_VAR_NAME

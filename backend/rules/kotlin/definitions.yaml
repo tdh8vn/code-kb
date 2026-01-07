@@ -1,0 +1,371 @@
+id: kotlin-definitions
+language: kotlin
+
+rule:
+  any:
+    # ============================================
+    # CLASS DECLARATIONS WITH INHERITANCE
+    # ============================================
+
+    # Class with inheritance: class Child : Parent(), IFoo {}
+    - all:
+        - kind: class_declaration
+        - not:
+            pattern: "data class $$$"
+        - not:
+            pattern: "sealed class $$$"
+        - not:
+            pattern: "abstract class $$$"
+        - not:
+            pattern: "open class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+        - has:
+            kind: delegation_specifiers
+            pattern: $BASE_LIST
+
+    # Class (no inheritance): class ClassName {}
+    - all:
+        - kind: class_declaration
+        - not:
+            pattern: "data class $$$"
+        - not:
+            pattern: "sealed class $$$"
+        - not:
+            pattern: "abstract class $$$"
+        - not:
+            pattern: "open class $$$"
+        - not:
+            has:
+              kind: delegation_specifiers
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $CLASS_NAME
+
+    # ============================================
+    # DATA CLASS WITH INHERITANCE
+    # ============================================
+
+    # Data class with interfaces: data class ClassName() : IFoo
+    - all:
+        - kind: class_declaration
+        - pattern: "data class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $DATA_CLASS_NAME
+        - has:
+            kind: delegation_specifiers
+            pattern: $IMPLEMENTS_INTERFACES
+
+    # Data class (no inheritance): data class ClassName()
+    - all:
+        - kind: class_declaration
+        - pattern: "data class $$$"
+        - not:
+            has:
+              kind: delegation_specifiers
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $DATA_CLASS_NAME
+
+    # ============================================
+    # SEALED CLASS WITH INHERITANCE
+    # ============================================
+
+    # Sealed class with parent: sealed class Child : Parent()
+    - all:
+        - kind: class_declaration
+        - pattern: "sealed class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $SEALED_CLASS_NAME
+        - has:
+            kind: delegation_specifiers
+            pattern: $BASE_LIST
+
+    # Sealed class (no inheritance): sealed class ClassName
+    - all:
+        - kind: class_declaration
+        - pattern: "sealed class $$$"
+        - not:
+            has:
+              kind: delegation_specifiers
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $SEALED_CLASS_NAME
+
+    # ============================================
+    # ABSTRACT CLASS WITH INHERITANCE
+    # ============================================
+
+    # Abstract class with parent: abstract class Child : Parent()
+    - all:
+        - kind: class_declaration
+        - pattern: "abstract class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ABSTRACT_CLASS_NAME
+        - has:
+            kind: delegation_specifiers
+            pattern: $BASE_LIST
+
+    # Abstract class (no inheritance): abstract class ClassName
+    - all:
+        - kind: class_declaration
+        - pattern: "abstract class $$$"
+        - not:
+            has:
+              kind: delegation_specifiers
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # ============================================
+    # OPEN CLASS WITH INHERITANCE
+    # ============================================
+
+    # Open class with parent: open class Child : Parent()
+    - all:
+        - kind: class_declaration
+        - pattern: "open class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $OPEN_CLASS_NAME
+        - has:
+            kind: delegation_specifiers
+            pattern: $BASE_LIST
+
+    # Open class (no inheritance): open class ClassName
+    - all:
+        - kind: class_declaration
+        - pattern: "open class $$$"
+        - not:
+            has:
+              kind: delegation_specifiers
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $OPEN_CLASS_NAME
+
+    # ============================================
+    # OBJECT DECLARATIONS
+    # ============================================
+
+    # Object: object ObjectName {}
+    - all:
+        - kind: object_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $OBJECT_NAME
+
+    # Companion object
+    - all:
+        - kind: companion_object
+        - pattern: $COMPANION_OBJECT
+
+    # ============================================
+    # INTERFACE DECLARATIONS
+    # ============================================
+
+    # Interface with inheritance: interface IChild : IParent {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $INTERFACE_NAME
+        - has:
+            kind: delegation_specifiers
+            pattern: $EXTENDS_INTERFACES
+
+    # Interface (no inheritance): interface InterfaceName {}
+    - all:
+        - kind: interface_declaration
+        - not:
+            has:
+              kind: delegation_specifiers
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $INTERFACE_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS
+    # ============================================
+
+    # Enum: enum class EnumName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "enum class $$$"
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Top-level function: fun functionName() {}
+    - all:
+        - kind: function_declaration
+        - not:
+            inside:
+              any:
+                - kind: class_declaration
+                - kind: object_declaration
+                - kind: interface_declaration
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $FUNCTION_NAME
+
+    # Suspend function: suspend fun functionName() {}
+    - all:
+        - kind: function_declaration
+        - pattern: "suspend fun $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $SUSPEND_FUNCTION_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Instance method
+    - all:
+        - kind: function_declaration
+        - inside:
+            any:
+              - kind: class_declaration
+              - kind: object_declaration
+              - kind: interface_declaration
+            stopBy:
+              kind: function_declaration
+        - not:
+            pattern: "override fun $$$"
+        - not:
+            pattern: "open fun $$$"
+        - not:
+            pattern: "abstract fun $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $METHOD_NAME
+
+    # Override method: override fun methodName() {}
+    - all:
+        - kind: function_declaration
+        - inside:
+            kind: class_declaration
+            stopBy:
+              kind: function_declaration
+        - pattern: "override fun $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $OVERRIDE_METHOD_NAME
+
+    # Open method: open fun methodName() {}
+    - all:
+        - kind: function_declaration
+        - inside:
+            kind: class_declaration
+            stopBy:
+              kind: function_declaration
+        - pattern: "open fun $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $OPEN_METHOD_NAME
+
+    # Abstract method: abstract fun methodName()
+    - all:
+        - kind: function_declaration
+        - inside:
+            kind: class_declaration
+            stopBy:
+              kind: function_declaration
+        - pattern: "abstract fun $$$"
+        - has:
+            field: name
+            kind: simple_identifier
+            pattern: $ABSTRACT_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR
+    # ============================================
+
+    # Primary constructor
+    - all:
+        - kind: primary_constructor
+        - pattern: $PRIMARY_CONSTRUCTOR
+
+    # Secondary constructor: constructor() {}
+    - all:
+        - kind: secondary_constructor
+        - pattern: $SECONDARY_CONSTRUCTOR
+
+    # ============================================
+    # PROPERTY DECLARATIONS
+    # ============================================
+
+    # Val property: val name = value
+    - all:
+        - kind: property_declaration
+        - pattern: "val $$$"
+        - has:
+            kind: variable_declaration
+            has:
+              kind: simple_identifier
+              pattern: $VAL_PROPERTY_NAME
+
+    # Var property: var name = value
+    - all:
+        - kind: property_declaration
+        - pattern: "var $$$"
+        - has:
+            kind: variable_declaration
+            has:
+              kind: simple_identifier
+              pattern: $VAR_PROPERTY_NAME
+
+    # ============================================
+    # TYPE ALIAS
+    # ============================================
+
+    # Type alias: typealias Name = Type
+    - all:
+        - kind: type_alias
+        - has:
+            field: name
+            kind: type_identifier
+            pattern: $TYPE_ALIAS_NAME
+
+    # ============================================
+    # LAMBDA EXPRESSIONS (assigned to variables)
+    # ============================================
+
+    # Lambda assigned to val
+    - all:
+        - kind: property_declaration
+        - pattern: "val $$$"
+        - has:
+            kind: variable_declaration
+            has:
+              kind: simple_identifier
+              pattern: $LAMBDA_VAL_NAME
+        - has:
+            kind: lambda_literal

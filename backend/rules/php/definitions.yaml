@@ -1,0 +1,208 @@
+id: php-definitions
+language: php
+
+rule:
+  any:
+    # ============================================
+    # CLASS DECLARATIONS
+    # ============================================
+
+    # Class: class ClassName {}
+    - all:
+        - kind: class_declaration
+        - not:
+            pattern: "abstract class $$$"
+        - not:
+            pattern: "final class $$$"
+        - has:
+            field: name
+            kind: name
+            pattern: $CLASS_NAME
+
+    # Abstract class: abstract class ClassName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "abstract class $$$"
+        - has:
+            field: name
+            kind: name
+            pattern: $ABSTRACT_CLASS_NAME
+
+    # Final class: final class ClassName {}
+    - all:
+        - kind: class_declaration
+        - pattern: "final class $$$"
+        - has:
+            field: name
+            kind: name
+            pattern: $FINAL_CLASS_NAME
+
+    # ============================================
+    # INTERFACE DECLARATIONS
+    # ============================================
+
+    # Interface: interface InterfaceName {}
+    - all:
+        - kind: interface_declaration
+        - has:
+            field: name
+            kind: name
+            pattern: $INTERFACE_NAME
+
+    # ============================================
+    # TRAIT DECLARATIONS
+    # ============================================
+
+    # Trait: trait TraitName {}
+    - all:
+        - kind: trait_declaration
+        - has:
+            field: name
+            kind: name
+            pattern: $TRAIT_NAME
+
+    # ============================================
+    # ENUM DECLARATIONS (PHP 8.1+)
+    # ============================================
+
+    # Enum: enum EnumName {}
+    - all:
+        - kind: enum_declaration
+        - has:
+            field: name
+            kind: name
+            pattern: $ENUM_NAME
+
+    # ============================================
+    # FUNCTION DECLARATIONS
+    # ============================================
+
+    # Function: function functionName() {}
+    - all:
+        - kind: function_definition
+        - not:
+            inside:
+              kind: class_declaration
+        - not:
+            inside:
+              kind: trait_declaration
+        - has:
+            field: name
+            kind: name
+            pattern: $FUNCTION_NAME
+
+    # ============================================
+    # METHOD DECLARATIONS
+    # ============================================
+
+    # Regular method
+    - all:
+        - kind: method_declaration
+        - not:
+            pattern: "static $$$"
+        - not:
+            pattern: "abstract $$$"
+        - has:
+            field: name
+            kind: name
+            pattern: $METHOD_NAME
+
+    # Static method
+    - all:
+        - kind: method_declaration
+        - pattern: "$$$static$$$"
+        - has:
+            field: name
+            kind: name
+            pattern: $STATIC_METHOD_NAME
+
+    # Abstract method
+    - all:
+        - kind: method_declaration
+        - pattern: "abstract $$$"
+        - has:
+            field: name
+            kind: name
+            pattern: $ABSTRACT_METHOD_NAME
+
+    # ============================================
+    # CONSTRUCTOR
+    # ============================================
+
+    # Constructor: public function __construct() {}
+    - all:
+        - kind: method_declaration
+        - has:
+            field: name
+            kind: name
+            pattern: $CONSTRUCTOR
+            regex: "^__construct$"
+
+    # ============================================
+    # PROPERTY DECLARATIONS
+    # ============================================
+
+    # Property: public $propertyName;
+    - all:
+        - kind: property_declaration
+        - has:
+            kind: property_element
+            has:
+              kind: variable_name
+              pattern: $PROPERTY_NAME
+
+    # ============================================
+    # CONSTANT DECLARATIONS
+    # ============================================
+
+    # Class constant: const CONSTANT_NAME = value;
+    - all:
+        - kind: const_declaration
+        - inside:
+            any:
+              - kind: class_declaration
+              - kind: interface_declaration
+        - has:
+            kind: const_element
+            has:
+              field: name
+              kind: name
+              pattern: $CLASS_CONST_NAME
+
+    # ============================================
+    # CLOSURE/LAMBDA DEFINITIONS
+    # ============================================
+
+    # Closure assigned to variable: $handler = function() {}
+    - all:
+        - kind: assignment_expression
+        - has:
+            field: left
+            kind: variable_name
+            pattern: $CLOSURE_VAR_NAME
+        - has:
+            field: right
+            kind: anonymous_function_creation_expression
+
+    # Arrow function assigned to variable: $handler = fn() => ...
+    - all:
+        - kind: assignment_expression
+        - has:
+            field: left
+            kind: variable_name
+            pattern: $ARROW_FUNC_VAR_NAME
+        - has:
+            field: right
+            kind: arrow_function
+
+    # ============================================
+    # NAMESPACE DECLARATIONS
+    # ============================================
+
+    # Namespace: namespace Name;
+    - all:
+        - kind: namespace_definition
+        - has:
+            field: name
+            kind: namespace_name
+            pattern: $NAMESPACE_NAME
