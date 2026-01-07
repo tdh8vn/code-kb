@@ -8,6 +8,8 @@
 //! - Macro invocations: `println!()`, `vec![]`
 //! - Chained calls: `obj.a().b().c()`
 
+#![allow(deprecated)]
+
 use std::path::PathBuf;
 use tree_sitter::Node;
 

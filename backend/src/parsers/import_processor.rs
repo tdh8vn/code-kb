@@ -23,6 +23,8 @@
 //! └── ImportRegistry (storage)
 //! ```
 
+#![allow(deprecated)]
+
 pub mod import_extractors;
 
 use std::collections::HashMap;
@@ -32,7 +34,6 @@ use tree_sitter::Node;
 use crate::parsers::language_config::Language;
 use crate::parsers::rules::{RuleBasedExtractor, ImportInfo};
 
-#[allow(deprecated)]
 pub use import_extractors::{JavaImportExtractor, PythonImportExtractor};
 
 /// Represents a single import statement.

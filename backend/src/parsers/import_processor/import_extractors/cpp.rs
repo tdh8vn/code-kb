@@ -10,6 +10,7 @@
 //! - Local includes ("...") may be internal or external
 //! - Header guards don't affect import extraction
 //! - Forward declarations are not imports
+#![allow(deprecated)]
 
 use std::path::PathBuf;
 use tree_sitter::Node;

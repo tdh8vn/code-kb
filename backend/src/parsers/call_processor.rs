@@ -26,6 +26,8 @@
 //! let result = processor.process_calls(&file_path, &tree, source, language)?;
 //! ```
 
+#![allow(deprecated)]
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -33,10 +35,6 @@ use std::sync::{Arc, RwLock};
 use tree_sitter::Node;
 
 use super::call_extractors::common::RawCallSite;
-#[allow(deprecated)]
-use super::call_extractors::{
-    JavaCallExtractor, JavaScriptCallExtractor, PythonCallExtractor, RustCallExtractor,
-};
 use super::error::ParserResult;
 use super::factory::{SharedFunctionRegistry, SharedIngestor};
 use super::import_processor::SharedImportRegistry;

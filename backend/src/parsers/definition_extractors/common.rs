@@ -7,6 +7,8 @@
 //! - Docstring parsing
 //! - Source location helpers
 
+#![allow(deprecated)]
+
 use tree_sitter::Node;
 
 use crate::parsers::ast_utils;

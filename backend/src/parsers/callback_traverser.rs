@@ -23,6 +23,8 @@
 //! - Python implementation: `refer_python_source/codebase_rag/parsers/call_processor.py`
 //! - Specification: REQ-16 (Callback Body Call Tracking)
 
+#![allow(deprecated)]
+
 use std::collections::HashSet;
 use tree_sitter::Node;
 

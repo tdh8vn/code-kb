@@ -14,6 +14,8 @@
 //!   - Constructor: `ArrayList::new`
 //!   - Super method: `super::toString`
 
+#![allow(deprecated)]
+
 use std::path::PathBuf;
 use tree_sitter::Node;
 

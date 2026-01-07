@@ -28,6 +28,8 @@
 //! println!("Added {} calls, removed {} calls", result.added, result.removed);
 //! ```
 
+#![allow(deprecated)]
+
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;

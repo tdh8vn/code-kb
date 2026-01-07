@@ -8,6 +8,7 @@
 //! - Side-effect imports: `import 'y'`
 //! - Dynamic imports: `import('y')` (not captured as static imports)
 //! - CommonJS requires: `const x = require('y')`
+#![allow(deprecated)]
 
 use std::path::PathBuf;
 use tree_sitter::Node;

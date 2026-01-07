@@ -9,6 +9,8 @@
 //! - Static/class method calls: `ClassName.method()`
 //! - **Lambda callback body calls (REQ-16)**: Calls inside lambda expressions
 
+#![allow(deprecated)]
+
 use std::path::PathBuf;
 use tree_sitter::Node;
 

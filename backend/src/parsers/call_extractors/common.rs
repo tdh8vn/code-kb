@@ -1,5 +1,7 @@
 //! Common types and traits for call extraction.
 
+#![allow(deprecated)]
+
 use std::path::PathBuf;
 use tree_sitter::Node;
 

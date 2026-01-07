@@ -9,6 +9,8 @@
 //! - Optional chaining: `obj?.method()`
 //! - **Callback body calls (REQ-16)**: Calls inside arrow functions, function expressions, promise chains
 
+#![allow(deprecated)]
+
 use std::path::PathBuf;
 use tree_sitter::Node;
 

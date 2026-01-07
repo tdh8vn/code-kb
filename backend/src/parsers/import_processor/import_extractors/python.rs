@@ -14,6 +14,7 @@
 //! - Relative imports (., .., ...) need package context
 //! - Wildcard imports are marked with * prefix
 //! - Multiple imports from same module create separate Import entries
+#![allow(deprecated)]
 
 use std::path::PathBuf;
 use tree_sitter::Node;

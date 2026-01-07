@@ -11,6 +11,7 @@
 //! - java.lang.* is implicitly imported (always available)
 //! - Same package classes don't need imports
 //! - Inner classes: `import com.example.Outer.Inner;`
+#![allow(deprecated)]
 
 use std::path::PathBuf;
 use tree_sitter::Node;

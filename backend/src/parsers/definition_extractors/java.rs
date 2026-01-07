@@ -8,6 +8,8 @@
 //! - Annotations
 //! - Generic types
 
+#![allow(deprecated)]
+
 use tree_sitter::Node;
 
 use crate::parsers::ast_utils;
@@ -235,6 +237,7 @@ fn extract_class_def(node: Node, source: &[u8], file_path: &PathBuf) -> Option<C
         start_line: node.start_position().row + 1,
         end_line: node.end_position().row + 1,
         base_classes,
+        interfaces: Vec::new(), // TODO: Extract interfaces from YAML rules
         methods: Vec::new(),
         fields,
         is_abstract,

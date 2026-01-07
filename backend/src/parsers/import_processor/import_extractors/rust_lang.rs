@@ -7,6 +7,7 @@
 //! - Aliased imports: `use std::collections::HashMap as Map`
 //! - Relative imports: `use super::module`, `use crate::module`
 //! - External crates: `use external_crate::module`
+#![allow(deprecated)]
 
 use std::path::PathBuf;
 use tree_sitter::Node;
