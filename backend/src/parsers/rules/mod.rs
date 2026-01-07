@@ -91,4 +91,5 @@ pub use converter::{
 pub use extractor::{
     ExtractorConfig, ExtractionResult, RuleBasedExtractor,
     SharedExtractor, new_shared_extractor, new_shared_extractor_with_config,
+    ImportInfo, CallInfo, DecoratorInfo, ExportInfo,
 };

@@ -1,19 +1,13 @@
 //! Call processor implementation.
 //!
-//! Extracts function call relationships from source code using language-specific
-//! call extractors and resolves callee qualified names using a multi-phase algorithm.
+//! Extracts function call relationships from source code using YAML rules
+//! via RuleBasedExtractor and resolves callee qualified names using a multi-phase algorithm.
 //!
-//! # TODO: Migration to RuleBasedExtractor
+//! # Migration Status: COMPLETED
 //!
-//! This module currently uses legacy language-specific extractors (PythonCallExtractor,
-//! JavaCallExtractor, etc.). It should be migrated to use `crate::parsers::rules::RuleBasedExtractor`
-//! which provides YAML-based declarative call extraction. The migration involves:
-//!
-//! 1. Replace individual extractors with RuleBasedExtractor
-//! 2. Convert `rules::CallInfo` to `call_processor::CallSite` struct
-//! 3. Update extract_calls() to use rule_extractor.extract_calls()
-//!
-//! See the migration pattern in `definition_processor.rs` for reference.
+//! This module now uses `crate::parsers::rules::RuleBasedExtractor` for declarative
+//! YAML-based call extraction. The legacy language-specific extractors in
+//! `call_extractors/` are deprecated but kept for reference.
 //!
 //! # Resolution Phases
 //!
@@ -39,6 +33,7 @@ use std::sync::{Arc, RwLock};
 use tree_sitter::Node;
 
 use super::call_extractors::common::RawCallSite;
+#[allow(deprecated)]
 use super::call_extractors::{
     JavaCallExtractor, JavaScriptCallExtractor, PythonCallExtractor, RustCallExtractor,
 };
@@ -47,6 +42,7 @@ use super::factory::{SharedFunctionRegistry, SharedIngestor};
 use super::import_processor::SharedImportRegistry;
 use super::language_config::Language;
 use super::processor_traits::{CallProcessor, CallSite, CallType, ProcessingResult};
+use crate::parsers::rules::{RuleBasedExtractor, CallInfo};
 
 /// Resolved call with qualified names and confidence score.
 #[derive(Debug, Clone)]
@@ -88,11 +84,8 @@ pub struct CallProcessorImpl {
     /// Project name.
     project_name: String,
 
-    /// Language-specific extractors.
-    python_extractor: PythonCallExtractor,
-    javascript_extractor: JavaScriptCallExtractor,
-    java_extractor: JavaCallExtractor,
-    rust_extractor: RustCallExtractor,
+    /// Rule-based extractor for YAML-based call extraction.
+    rule_extractor: RuleBasedExtractor,
 
     /// Tracked external method calls.
     /// Key: (receiver_type, method_name) -> count of occurrences
@@ -127,10 +120,7 @@ impl CallProcessorImpl {
             class_inheritance,
             repo_path,
             project_name,
-            python_extractor: PythonCallExtractor::new(),
-            javascript_extractor: JavaScriptCallExtractor::new(),
-            java_extractor: JavaCallExtractor::new(),
-            rust_extractor: RustCallExtractor::new(),
+            rule_extractor: RuleBasedExtractor::new(),
             external_methods: RwLock::new(HashSet::new()),
         }
     }
@@ -152,32 +142,41 @@ impl CallProcessorImpl {
             class_inheritance: Arc::new(RwLock::new(HashMap::new())),
             repo_path,
             project_name,
-            python_extractor: PythonCallExtractor::new(),
-            javascript_extractor: JavaScriptCallExtractor::new(),
-            java_extractor: JavaCallExtractor::new(),
-            rust_extractor: RustCallExtractor::new(),
+            rule_extractor: RuleBasedExtractor::new(),
             external_methods: RwLock::new(HashSet::new()),
         }
     }
 
-    /// Extract raw call sites using the appropriate language extractor.
+    /// Extract raw call sites using the rule-based extractor.
+    ///
+    /// Uses YAML rules via RuleBasedExtractor for declarative call extraction,
+    /// then converts CallInfo to RawCallSite for compatibility with existing resolution logic.
     fn extract_raw_calls(
         &self,
-        root: Node,
+        _root: Node,
         source: &[u8],
         file_path: &PathBuf,
         language: Language,
     ) -> Vec<RawCallSite> {
-        use super::call_extractors::common::CallExtractor;
+        let source_str = std::str::from_utf8(source).unwrap_or("");
+        let file_path_str = file_path.to_string_lossy();
 
-        match language {
-            Language::Python => self.python_extractor.extract_calls(root, source, file_path),
-            Language::JavaScript | Language::TypeScript => {
-                self.javascript_extractor.extract_calls(root, source, file_path)
+        match self.rule_extractor.extract_calls(language, source_str, &file_path_str) {
+            Ok(call_infos) => {
+                call_infos
+                    .into_iter()
+                    .map(convert_call_info_to_raw_call_site)
+                    .collect()
             }
-            Language::Java => self.java_extractor.extract_calls(root, source, file_path),
-            Language::Rust => self.rust_extractor.extract_calls(root, source, file_path),
-            _ => Vec::new(), // Other languages not yet supported
+            Err(e) => {
+                log::debug!(
+                    "Rule-based call extraction failed for {:?} in {}: {}",
+                    language,
+                    file_path_str,
+                    e
+                );
+                Vec::new()
+            }
         }
     }
 
@@ -866,6 +865,35 @@ impl CallProcessor for CallProcessorImpl {
                 }
             })
             .collect()
+    }
+}
+
+// ============================================================================
+// Conversion function: CallInfo → RawCallSite
+// ============================================================================
+
+/// Convert CallInfo (from RuleBasedExtractor) to RawCallSite (used by CallProcessor).
+///
+/// This conversion maps the declarative YAML extraction result to the RawCallSite
+/// struct used for call resolution and relationship creation.
+fn convert_call_info_to_raw_call_site(info: CallInfo) -> RawCallSite {
+    // Determine if this is a constructor call based on the call type
+    let constructor_class = if info.call_type == CallType::Constructor {
+        Some(info.callee_name.clone())
+    } else {
+        None
+    };
+
+    RawCallSite {
+        call_name: info.callee_name,
+        call_type: info.call_type,
+        line: info.line,
+        column: info.column,
+        arguments_count: 0, // Not captured by YAML rules currently
+        receiver: info.receiver,
+        is_chained: false, // Not captured by YAML rules currently
+        constructor_class,
+        callback_context: None, // Not captured by YAML rules currently
     }
 }
 

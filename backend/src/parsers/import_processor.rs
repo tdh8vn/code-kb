@@ -1,22 +1,16 @@
 //! ImportProcessor - Handles parsing and resolution of import statements.
 //!
 //! This module provides functionality to:
-//! - Parse import statements from AST using Tree-sitter
+//! - Parse import statements from AST using YAML rules via RuleBasedExtractor
 //! - Resolve module paths (local, stdlib, external)
 //! - Build import mappings: local_name → full_qualified_name
 //! - Create IMPORTS relationships in the graph
 //!
-//! # TODO: Migration to RuleBasedExtractor
+//! # Migration Status: COMPLETED
 //!
-//! This module currently uses legacy language-specific extractors. It should be
-//! migrated to use `crate::parsers::rules::RuleBasedExtractor` which provides
-//! YAML-based declarative import extraction. The migration involves:
-//!
-//! 1. Replace individual extractors (PythonImportExtractor, etc.) with RuleBasedExtractor
-//! 2. Convert `rules::ImportInfo` to `import_processor::Import` struct
-//! 3. Update extract_imports() to use rule_extractor.extract_imports()
-//!
-//! See the migration pattern in `definition_processor.rs` for reference.
+//! This module now uses `crate::parsers::rules::RuleBasedExtractor` for declarative
+//! YAML-based import extraction. The legacy language-specific extractors in
+//! `import_extractors/` are deprecated but kept for reference.
 //!
 //! Architecture:
 //! ```text
@@ -36,7 +30,9 @@ use std::path::PathBuf;
 use tree_sitter::Node;
 
 use crate::parsers::language_config::Language;
+use crate::parsers::rules::{RuleBasedExtractor, ImportInfo};
 
+#[allow(deprecated)]
 pub use import_extractors::{JavaImportExtractor, PythonImportExtractor};
 
 /// Represents a single import statement.
@@ -702,13 +698,8 @@ pub struct ImportProcessorImpl {
     /// Import registry for storing parsed imports.
     import_registry: SharedImportRegistry,
 
-    /// Language-specific extractors.
-    python_extractor: PythonImportExtractor,
-    java_extractor: JavaImportExtractor,
-    javascript_extractor: import_extractors::JavaScriptImportExtractor,
-    rust_extractor: import_extractors::RustImportExtractor,
-    c_extractor: import_extractors::CppImportExtractor,
-    cpp_extractor: import_extractors::CppImportExtractor,
+    /// Rule-based extractor for YAML-based import extraction.
+    rule_extractor: RuleBasedExtractor,
 }
 
 impl ImportProcessorImpl {
@@ -726,12 +717,7 @@ impl ImportProcessorImpl {
             project_name,
             module_resolver: RwLock::new(module_resolver),
             import_registry: Arc::new(RwLock::new(ImportRegistry::new())),
-            python_extractor: PythonImportExtractor::new(),
-            java_extractor: JavaImportExtractor::new(),
-            javascript_extractor: import_extractors::JavaScriptImportExtractor::new(),
-            rust_extractor: import_extractors::RustImportExtractor::new(),
-            c_extractor: import_extractors::CppImportExtractor::c(),
-            cpp_extractor: import_extractors::CppImportExtractor::cpp(),
+            rule_extractor: RuleBasedExtractor::new(),
         }
     }
 
@@ -750,12 +736,7 @@ impl ImportProcessorImpl {
             project_name,
             module_resolver: RwLock::new(module_resolver),
             import_registry,
-            python_extractor: PythonImportExtractor::new(),
-            java_extractor: JavaImportExtractor::new(),
-            javascript_extractor: import_extractors::JavaScriptImportExtractor::new(),
-            rust_extractor: import_extractors::RustImportExtractor::new(),
-            c_extractor: import_extractors::CppImportExtractor::c(),
-            cpp_extractor: import_extractors::CppImportExtractor::cpp(),
+            rule_extractor: RuleBasedExtractor::new(),
         }
     }
 
@@ -805,37 +786,37 @@ impl ImportProcessorImpl {
         Some(parts.join("."))
     }
 
-    /// Extract imports using the appropriate language extractor.
+    /// Extract imports using the rule-based extractor.
+    ///
+    /// Uses YAML rules via RuleBasedExtractor for declarative import extraction,
+    /// then converts ImportInfo to the Import struct used by this processor.
     fn extract_imports(
         &self,
-        root: tree_sitter::Node,
+        _root: tree_sitter::Node,
         source: &[u8],
         file_path: &Path,
-        module_qn: &str,
+        _module_qn: &str,
         language: Language,
     ) -> Vec<Import> {
-        let path_buf = file_path.to_path_buf();
+        let source_str = std::str::from_utf8(source).unwrap_or("");
+        let file_path_str = file_path.to_string_lossy();
 
-        match language {
-            Language::Python => {
-                self.python_extractor.extract_imports(root, source, &path_buf, module_qn)
+        match self.rule_extractor.extract_imports(language, source_str, &file_path_str) {
+            Ok(import_infos) => {
+                import_infos
+                    .into_iter()
+                    .map(|info| convert_import_info_to_import(info, language))
+                    .collect()
             }
-            Language::Java => {
-                self.java_extractor.extract_imports(root, source, &path_buf, module_qn)
+            Err(e) => {
+                log::debug!(
+                    "Rule-based import extraction failed for {:?} in {}: {}",
+                    language,
+                    file_path_str,
+                    e
+                );
+                Vec::new()
             }
-            Language::JavaScript | Language::TypeScript => {
-                self.javascript_extractor.extract_imports(root, source, &path_buf, module_qn)
-            }
-            Language::Rust => {
-                self.rust_extractor.extract_imports(root, source, &path_buf, module_qn)
-            }
-            Language::C => {
-                self.c_extractor.extract_imports(root, source, &path_buf, module_qn)
-            }
-            Language::Cpp => {
-                self.cpp_extractor.extract_imports(root, source, &path_buf, module_qn)
-            }
-            _ => Vec::new(),
         }
     }
 
@@ -1056,6 +1037,87 @@ impl ImportProcessor for ImportProcessorImpl {
         }
 
         None
+    }
+}
+
+// ============================================================================
+// Conversion function: ImportInfo → Import
+// ============================================================================
+
+/// Convert ImportInfo (from RuleBasedExtractor) to Import (used by ImportProcessor).
+///
+/// This conversion maps the declarative YAML extraction result to the richer
+/// Import struct used for import processing and relationship creation.
+fn convert_import_info_to_import(info: ImportInfo, language: Language) -> Import {
+    // Determine import type from flags
+    let import_type = if info.is_wildcard {
+        ImportType::Wildcard
+    } else if info.is_static {
+        ImportType::Static
+    } else if info.is_type_only {
+        // TypeScript/Flow type-only imports
+        ImportType::Named
+    } else if info.is_relative {
+        // Relative imports: determine based on language
+        match language {
+            Language::Rust => {
+                if info.path.starts_with("crate") {
+                    ImportType::CrateLocal
+                } else if info.path.starts_with("super") {
+                    ImportType::SuperRelative
+                } else if info.path.starts_with("self") {
+                    ImportType::SelfRelative
+                } else {
+                    ImportType::Module
+                }
+            }
+            _ => ImportType::Module,
+        }
+    } else if info.path.starts_with("std::") || info.path.starts_with("std.") {
+        ImportType::Std
+    } else if info.name.is_some() {
+        // Has a specific name - likely a named import
+        ImportType::Function // Default to function, actual type determined elsewhere
+    } else {
+        ImportType::Module
+    };
+
+    // Determine local_name: alias > name > last part of path
+    let local_name = info.alias.clone()
+        .or_else(|| info.name.clone())
+        .unwrap_or_else(|| {
+            // Extract last part of the path as the local name
+            info.path
+                .split(&[':', '.', '/'][..])
+                .filter(|s| !s.is_empty())
+                .last()
+                .unwrap_or(&info.path)
+                .to_string()
+        });
+
+    // Build full_qualified_name: path + name (if present)
+    let full_qualified_name = if let Some(ref name) = info.name {
+        let separator = match language {
+            Language::Rust => "::",
+            Language::Java | Language::Python | Language::Kotlin | Language::Scala => ".",
+            _ => ".",
+        };
+        format!("{}{}{}", info.path, separator, name)
+    } else {
+        info.path.clone()
+    };
+
+    // Source module is the path (without the specific symbol)
+    let source_module = info.path.clone();
+
+    Import {
+        local_name,
+        full_qualified_name,
+        import_type,
+        source_module,
+        is_wildcard: info.is_wildcard,
+        alias: info.alias,
+        line_number: info.line,
     }
 }
 

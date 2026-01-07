@@ -370,6 +370,18 @@ impl RuleManager {
                 "GENERIC_CLASS_NAME", "GENERIC_FUNCTION_NAME",
                 "TEMPLATE_CLASS_NAME", "TEMPLATE_FUNCTION_NAME",
                 "VARIANT_NAME", "MACRO_NAME", "IMPL_TYPE", "IMPL_TRAIT",
+                // Call patterns
+                "CALL_NAME", "METHOD_CALL_NAME", "FUNCTION_CALL", "CONSTRUCTOR_CALL",
+                "STATIC_CALL", "CALLEE", "RECEIVER", "OBJECT", "TARGET",
+                "SUPER_CALL", "CHAINED_CALL", "CHAINED_CALL_BASE", "DECORATOR_CALL",
+                // Import patterns
+                "IMPORT_PATH", "MODULE_PATH", "FROM_MODULE", "PACKAGE_PATH",
+                "USE_PATH", "INCLUDE_PATH", "IMPORTED_NAME", "SYMBOL_NAME",
+                "IMPORT_SYMBOL", "IMPORT_ALIAS", "ALIAS", "WILDCARD",
+                "STATIC_MODIFIER", "TYPE_ONLY",
+                // Export patterns
+                "EXPORT_NAME", "DEFAULT_EXPORT", "LOCAL_NAME", "REEXPORT_SOURCE",
+                "EXPORTED_TYPE_NAME",
             ];
 
             for var_name in &var_names {
