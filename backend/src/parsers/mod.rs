@@ -66,6 +66,7 @@ pub mod language_config;
 pub mod parallel_processor;
 pub mod parser_pool;
 pub mod processor_traits;
+pub mod rules;
 pub mod stdlib_lists;
 pub mod structure_processor;
 pub mod type_inference_engine;

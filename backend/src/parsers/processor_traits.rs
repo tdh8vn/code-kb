@@ -232,7 +232,11 @@ pub struct ClassDef {
     pub file_path: PathBuf,
     pub start_line: usize,
     pub end_line: usize,
+    /// Parent classes (extends relationship) - creates INHERITS edges
     pub base_classes: Vec<String>,
+    /// Implemented interfaces (implements relationship) - creates IMPLEMENTS edges
+    /// Separated from base_classes to distinguish inheritance types
+    pub interfaces: Vec<String>,
     pub methods: Vec<String>, // Method qualified names
     pub fields: Vec<Field>,
     pub is_abstract: bool,

@@ -97,6 +97,13 @@ walkdir = "2.5"
 notify = "7.0"
 notify-debouncer-mini = "0.5"
 
+# AST-grep (YAML Rules System)
+# Trying 0.34 for tree-sitter 0.24 compatibility
+ast-grep-core = "0.34"
+ast-grep-config = "0.34"
+ast-grep-language = "0.34"
+rustc-hash = "2.1"
+
 # Excel Export
 rust_xlsxwriter = "0.79"
 
