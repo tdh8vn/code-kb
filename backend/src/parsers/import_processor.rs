@@ -6,6 +6,18 @@
 //! - Build import mappings: local_name → full_qualified_name
 //! - Create IMPORTS relationships in the graph
 //!
+//! # TODO: Migration to RuleBasedExtractor
+//!
+//! This module currently uses legacy language-specific extractors. It should be
+//! migrated to use `crate::parsers::rules::RuleBasedExtractor` which provides
+//! YAML-based declarative import extraction. The migration involves:
+//!
+//! 1. Replace individual extractors (PythonImportExtractor, etc.) with RuleBasedExtractor
+//! 2. Convert `rules::ImportInfo` to `import_processor::Import` struct
+//! 3. Update extract_imports() to use rule_extractor.extract_imports()
+//!
+//! See the migration pattern in `definition_processor.rs` for reference.
+//!
 //! Architecture:
 //! ```text
 //! ImportProcessor (Orchestrator)

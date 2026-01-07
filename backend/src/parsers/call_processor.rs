@@ -3,6 +3,18 @@
 //! Extracts function call relationships from source code using language-specific
 //! call extractors and resolves callee qualified names using a multi-phase algorithm.
 //!
+//! # TODO: Migration to RuleBasedExtractor
+//!
+//! This module currently uses legacy language-specific extractors (PythonCallExtractor,
+//! JavaCallExtractor, etc.). It should be migrated to use `crate::parsers::rules::RuleBasedExtractor`
+//! which provides YAML-based declarative call extraction. The migration involves:
+//!
+//! 1. Replace individual extractors with RuleBasedExtractor
+//! 2. Convert `rules::CallInfo` to `call_processor::CallSite` struct
+//! 3. Update extract_calls() to use rule_extractor.extract_calls()
+//!
+//! See the migration pattern in `definition_processor.rs` for reference.
+//!
 //! # Resolution Phases
 //!
 //! 1. **Import-based**: Resolve calls using import mappings

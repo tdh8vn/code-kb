@@ -7,6 +7,11 @@
 //! - Enums and type aliases
 //!
 //! It creates graph nodes and relationships for all extracted entities.
+//!
+//! # Extraction Strategy
+//!
+//! The processor uses YAML rules via `RuleBasedExtractor` for definition extraction.
+//! This declarative approach replaces manual AST traversal with configurable rules.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +24,7 @@ use super::factory::{SharedFunctionRegistry, SharedIngestor};
 use super::import_processor::SharedImportRegistry;
 use super::language_config::Language;
 use super::processor_traits::{ClassDef, DefinitionProcessor, FunctionDef, Parameter, ProcessingResult};
+use super::rules::RuleBasedExtractor;
 
 /// Implementation of DefinitionProcessor with dependency injection.
 ///
@@ -93,9 +99,13 @@ pub struct DefinitionProcessorImpl {
     /// Module qualified name to file path mapping
     module_qn_to_file_path: Arc<RwLock<HashMap<String, PathBuf>>>,
 
-    /// Class inheritance tracking (for OVERRIDES in later passes)
-    /// Maps child class QN → parent class QNs
+    /// Class inheritance tracking (for INHERITS relationships)
+    /// Maps child class QN → parent class QNs (extends)
     class_inheritance: RwLock<HashMap<String, Vec<String>>>,
+
+    /// Class interface implementation tracking (for IMPLEMENTS relationships)
+    /// Maps class QN → implemented interface names
+    class_interfaces: RwLock<HashMap<String, Vec<String>>>,
 
     /// Referenced external types (types used in USES_TYPE, DEPENDS_ON, INHERITS)
     /// These are collected during processing and resolved to ExternalPackage nodes
@@ -110,6 +120,10 @@ pub struct DefinitionProcessorImpl {
     /// This defers USES_TYPE and DEPENDS_ON relationship creation until
     /// SimpleNameLookup is fully populated, enabling proper type resolution.
     pending_type_relationships: RwLock<Vec<PendingTypeRelationship>>,
+
+    /// Rule-based extractor for YAML-driven definition extraction.
+    /// This replaces manual AST traversal with declarative rules.
+    rule_extractor: RuleBasedExtractor,
 }
 
 /// Primitive types that should not generate USES_TYPE relationships.
@@ -332,9 +346,11 @@ impl DefinitionProcessorImpl {
             simple_name_lookup,
             module_qn_to_file_path,
             class_inheritance: RwLock::new(HashMap::new()),
+            class_interfaces: RwLock::new(HashMap::new()),
             referenced_types: RwLock::new(std::collections::HashSet::new()),
             import_registry,
             pending_type_relationships: RwLock::new(Vec::new()),
+            rule_extractor: RuleBasedExtractor::new(),
         }
     }
 
@@ -973,41 +989,55 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
         Ok(result)
     }
 
-    fn extract_functions(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef> {
-        use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+    fn extract_functions(&self, _root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef> {
+        let source_str = std::str::from_utf8(source).unwrap_or("");
+        let file_path_str = file_path.to_string_lossy();
 
-        let path_buf = file_path.to_path_buf();
-
-        // Use language-specific extractor
-        match language {
-            Language::Python => python::extract_functions(root, source, &path_buf),
-            Language::JavaScript | Language::TypeScript => {
-                javascript::extract_functions(root, source, &path_buf, language)
+        // Use YAML rules via RuleBasedExtractor
+        match self.rule_extractor.extract_functions(language, source_str, &file_path_str) {
+            Ok(mut functions) => {
+                // Ensure file_path is set correctly
+                for func in &mut functions {
+                    if func.file_path.as_os_str().is_empty() {
+                        func.file_path = file_path.to_path_buf();
+                    }
+                }
+                functions
             }
-            Language::Java => java::extract_functions(root, source, &path_buf),
-            Language::Rust => rust_lang::extract_functions(root, source, &path_buf),
-            _ => {
-                // For unsupported languages, return empty vector
+            Err(e) => {
+                log::debug!(
+                    "Rule-based function extraction failed for {:?} in {}: {}",
+                    language,
+                    file_path_str,
+                    e
+                );
                 Vec::new()
             }
         }
     }
 
-    fn extract_classes(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<ClassDef> {
-        use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+    fn extract_classes(&self, _root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<ClassDef> {
+        let source_str = std::str::from_utf8(source).unwrap_or("");
+        let file_path_str = file_path.to_string_lossy();
 
-        let path_buf = file_path.to_path_buf();
-
-        // Use language-specific extractor
-        match language {
-            Language::Python => python::extract_classes(root, source, &path_buf),
-            Language::JavaScript | Language::TypeScript => {
-                javascript::extract_classes(root, source, &path_buf)
+        // Use YAML rules via RuleBasedExtractor
+        match self.rule_extractor.extract_classes(language, source_str, &file_path_str) {
+            Ok(mut classes) => {
+                // Ensure file_path is set correctly
+                for class in &mut classes {
+                    if class.file_path.as_os_str().is_empty() {
+                        class.file_path = file_path.to_path_buf();
+                    }
+                }
+                classes
             }
-            Language::Java => java::extract_classes(root, source, &path_buf),
-            Language::Rust => rust_lang::extract_classes(root, source, &path_buf),
-            _ => {
-                // For unsupported languages, return empty vector
+            Err(e) => {
+                log::debug!(
+                    "Rule-based class extraction failed for {:?} in {}: {}",
+                    language,
+                    file_path_str,
+                    e
+                );
                 Vec::new()
             }
         }
@@ -1092,21 +1122,31 @@ impl DefinitionProcessor for DefinitionProcessorImpl {
 
 impl DefinitionProcessorImpl {
     /// Extract methods from all classes.
-    fn extract_methods(&self, root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef> {
-        use crate::parsers::definition_extractors::{java, javascript, python, rust_lang};
+    ///
+    /// Uses YAML rules via RuleBasedExtractor to extract methods.
+    /// Methods are functions defined inside classes, structs, impl blocks, etc.
+    fn extract_methods(&self, _root: Node, source: &[u8], language: Language, file_path: &Path) -> Vec<FunctionDef> {
+        let source_str = std::str::from_utf8(source).unwrap_or("");
+        let file_path_str = file_path.to_string_lossy();
 
-        let path_buf = file_path.to_path_buf();
-
-        // Use language-specific method extractor
-        match language {
-            Language::Python => python::extract_methods(root, source, &path_buf),
-            Language::JavaScript | Language::TypeScript => {
-                javascript::extract_methods(root, source, &path_buf, language)
+        // Use YAML rules via RuleBasedExtractor
+        match self.rule_extractor.extract_methods(language, source_str, &file_path_str) {
+            Ok(mut methods) => {
+                // Ensure file_path is set correctly
+                for method in &mut methods {
+                    if method.file_path.as_os_str().is_empty() {
+                        method.file_path = file_path.to_path_buf();
+                    }
+                }
+                methods
             }
-            Language::Java => java::extract_methods(root, source, &path_buf),
-            Language::Rust => rust_lang::extract_methods(root, source, &path_buf),
-            _ => {
-                // For unsupported languages, return empty vector
+            Err(e) => {
+                log::debug!(
+                    "Rule-based method extraction failed for {:?} in {}: {}",
+                    language,
+                    file_path_str,
+                    e
+                );
                 Vec::new()
             }
         }
@@ -1255,6 +1295,12 @@ impl DefinitionProcessorImpl {
         if !class.base_classes.is_empty() {
             let mut inheritance = self.class_inheritance.write().unwrap();
             inheritance.insert(qualified_name.clone(), class.base_classes.clone());
+        }
+
+        // Track interfaces for later IMPLEMENTS relationship creation
+        if !class.interfaces.is_empty() {
+            let mut interfaces = self.class_interfaces.write().unwrap();
+            interfaces.insert(qualified_name.clone(), class.interfaces.clone());
         }
 
         // Create DEFINES relationship
@@ -1489,42 +1535,78 @@ impl DefinitionProcessorImpl {
         count
     }
 
-    /// Process inheritance relationships for all tracked classes.
+    /// Process inheritance and interface implementation relationships for all tracked classes.
     ///
-    /// Creates INHERITS relationships from child classes to parent classes/interfaces.
+    /// Creates:
+    /// - INHERITS relationships from child classes to parent classes (extends)
+    /// - IMPLEMENTS relationships from classes to implemented interfaces
+    ///
     /// Note: This only creates relationships within the same file. Cross-file inheritance
     /// will be resolved later when all files are processed.
     fn process_inheritance_relationships(&self, result: &mut ProcessingResult) -> ParserResult<()> {
-        let inheritance = self.class_inheritance.read().unwrap();
+        // Process INHERITS relationships (class extends)
+        {
+            let inheritance = self.class_inheritance.read().unwrap();
 
-        for (child_qn, base_classes) in inheritance.iter() {
-            // Get module QN from child class QN (e.g., "com.app.models.User" → "com.app.models")
-            let module_qn = child_qn
-                .rfind('.')
-                .map(|i| &child_qn[..i])
-                .unwrap_or(child_qn);
+            for (child_qn, base_classes) in inheritance.iter() {
+                // Get module QN from child class QN (e.g., "com.app.models.User" → "com.app.models")
+                let module_qn = child_qn
+                    .rfind('.')
+                    .map(|i| &child_qn[..i])
+                    .unwrap_or(child_qn);
 
-            for base_class in base_classes {
-                // Extract simple type name from generic type (e.g., "JpaRepository<User, Long>" → "JpaRepository")
-                let simple_name = extract_simple_type_name(base_class);
+                for base_class in base_classes {
+                    // Extract simple type name from generic type (e.g., "JpaRepository<User, Long>" → "JpaRepository")
+                    let simple_name = extract_simple_type_name(base_class);
 
-                // Resolve to FQN using imports
-                let resolved_type = self.resolve_type_to_fqn(&simple_name, module_qn, Language::Java);
+                    // Resolve to FQN using imports
+                    let resolved_type = self.resolve_type_to_fqn(&simple_name, module_qn, Language::Java);
 
-                // Track for external package resolution
-                self.track_referenced_type(&resolved_type);
+                    // Track for external package resolution
+                    self.track_referenced_type(&resolved_type);
 
-                // Create INHERITS relationship
-                // Note: We use "Class" as the parent type, but it could also be an interface
-                // This will be refined when we implement interface detection
-                // Pass just qualified names - ingestor matches by qualified_name property
-                self.ingestor.add_relationship(
-                    child_qn,
-                    "INHERITS",
-                    &resolved_type,
-                );
+                    // Create INHERITS relationship (extends parent class)
+                    self.ingestor.add_relationship(
+                        child_qn,
+                        "INHERITS",
+                        &resolved_type,
+                    );
 
-                result.relationships_count += 1;
+                    result.relationships_count += 1;
+                }
+            }
+        }
+
+        // Process IMPLEMENTS relationships (class implements interface)
+        {
+            let interfaces = self.class_interfaces.read().unwrap();
+
+            for (class_qn, interface_list) in interfaces.iter() {
+                // Get module QN from class QN
+                let module_qn = class_qn
+                    .rfind('.')
+                    .map(|i| &class_qn[..i])
+                    .unwrap_or(class_qn);
+
+                for interface_name in interface_list {
+                    // Extract simple type name from generic type
+                    let simple_name = extract_simple_type_name(interface_name);
+
+                    // Resolve to FQN using imports
+                    let resolved_type = self.resolve_type_to_fqn(&simple_name, module_qn, Language::Java);
+
+                    // Track for external package resolution
+                    self.track_referenced_type(&resolved_type);
+
+                    // Create IMPLEMENTS relationship
+                    self.ingestor.add_relationship(
+                        class_qn,
+                        "IMPLEMENTS",
+                        &resolved_type,
+                    );
+
+                    result.relationships_count += 1;
+                }
             }
         }
 
