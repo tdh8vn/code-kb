@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, FileCode, DollarSign, Clock, Cpu, AlertTriangle, CheckCircle, XCircle } from 'lucide-react'
 import type { EnrichmentPlan } from '@/types/enrichment'
+import type { HighlightState } from './EnrichmentPlanViewer'
 import { Button } from '@/components/ui'
 
 interface EnrichmentNodeTypeViewProps {
   plan: EnrichmentPlan
+  highlightState?: HighlightState
   onConfigureTemplate?: (entityType: string) => void
   onManageRules?: () => void
 }
 
-export function EnrichmentNodeTypeView({ plan, onConfigureTemplate, onManageRules }: EnrichmentNodeTypeViewProps) {
+export function EnrichmentNodeTypeView({ plan, highlightState: _highlightState, onConfigureTemplate, onManageRules }: EnrichmentNodeTypeViewProps) {
   const [expandedTypes, setExpandedTypes] = useState<Set<string>>(new Set(['Class', 'Method']))
 
   const toggleType = (type: string) => {

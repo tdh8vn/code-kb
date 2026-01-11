@@ -13,9 +13,11 @@ import {
   EyeOff,
 } from 'lucide-react'
 import type { EnrichmentPlan, EnrichmentFileTreeNode } from '@/types/enrichment'
+import type { HighlightState } from './EnrichmentPlanViewer'
 
 interface EnrichmentFileTreeViewProps {
   plan: EnrichmentPlan
+  highlightState?: HighlightState
   showSkippedEntities?: boolean
 }
 

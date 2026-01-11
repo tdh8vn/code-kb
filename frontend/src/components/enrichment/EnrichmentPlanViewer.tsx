@@ -6,9 +6,17 @@ import { EnrichmentRulesView } from './EnrichmentRulesView'
 import type { EnrichmentPlan } from '@/types/enrichment'
 import { Button } from '@/components/ui'
 
+// P9-040: HighlightState for real-time preview highlighting
+export interface HighlightState {
+  templateId: string | null
+  ruleId: string | null
+  classification: string | null
+}
+
 interface EnrichmentPlanViewerProps {
   plan: EnrichmentPlan
   projectId?: string
+  highlightState?: HighlightState
   onStartEnrichment?: () => void
   onConfigureTemplate?: (entityType: string) => void
   onManageRules?: () => void
@@ -19,6 +27,7 @@ interface EnrichmentPlanViewerProps {
 export function EnrichmentPlanViewer({
   plan,
   projectId,
+  highlightState,
   onStartEnrichment,
   onConfigureTemplate,
   onManageRules,
@@ -125,6 +134,7 @@ export function EnrichmentPlanViewer({
           {activeTab === 'node-type' && (
             <EnrichmentNodeTypeView
               plan={plan}
+              highlightState={highlightState}
               onConfigureTemplate={onConfigureTemplate}
               onManageRules={onManageRules}
             />
@@ -133,6 +143,7 @@ export function EnrichmentPlanViewer({
           {activeTab === 'file-tree' && (
             <EnrichmentFileTreeView
               plan={plan}
+              highlightState={highlightState}
               showSkippedEntities={false}
             />
           )}
@@ -141,6 +152,7 @@ export function EnrichmentPlanViewer({
             <EnrichmentRulesView
               plan={plan}
               projectId={projectId}
+              highlightState={highlightState}
               onManageRules={onManageRules}
             />
           )}

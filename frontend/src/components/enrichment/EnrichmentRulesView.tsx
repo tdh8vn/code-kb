@@ -3,12 +3,14 @@ import { ChevronDown, ChevronRight, FileCode, Filter, CheckCircle, XCircle, Aler
 import type { EnrichmentPlan, EntityInfo, EnrichmentFileTreeNode } from '@/types/enrichment'
 import type { EnrichmentRule } from '@/types/enrichment-rule'
 import { getRuleTypeLabel, getRuleTypeColor, getActionTypeColor, getRuleDefinitionType } from '@/types/enrichment-rule'
+import type { HighlightState } from './EnrichmentPlanViewer'
 import { Button } from '@/components/ui'
 import { enrichmentRulesApi } from '@/services/api/enrichment-rules'
 
 interface EnrichmentRulesViewProps {
   plan: EnrichmentPlan
   projectId: string
+  highlightState?: HighlightState
   onManageRules?: () => void
 }
 

@@ -15,15 +15,12 @@ import {
   Clock,
   FileCode,
   Network,
-  FileEdit,
   Layers,
   FileText,
   CheckCircle2,
   Lock,
   Sparkles,
   FileSearch,
-  Target,
-  Tag,
   FileSpreadsheet,
   Database,
   Bot,
@@ -258,47 +255,17 @@ export function ProjectDetailPage() {
             isActive={['uploaded', 'indexing'].includes(project.status)}
             isDisabled={['created', 'uploading'].includes(project.status)}
           >
-            <div className="mb-3">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Settings</h4>
-              <div className="grid grid-cols-1 gap-3">
-                <ActionCard
-                  icon={Layers}
-                  label="Dynamic Node Types"
-                  description="Configure rules for extracting configs, docs, SQL files as nodes"
-                  onClick={() => navigate(`/projects/${id}/dynamic-node-types`)}
-                  isDisabled={['created', 'uploading'].includes(project.status)}
-                  color="blue"
-                  fullWidth
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               <ActionCard
                 icon={FileSearch}
                 label="Index Plan"
-                description="Preview files to be indexed"
+                description="Configure rules, preview files and start indexing"
                 onClick={() => navigate(`/projects/${id}/index-plan`)}
-                isDisabled={['created', 'uploading'].includes(project.status)}
-                isComplete={['indexing', 'indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
-                color="blue"
-              />
-              <ActionCard
-                icon={project.status === 'indexing' ? Sparkles : Play}
-                label={project.status === 'indexing' ? 'Indexing...' : ['indexed', 'configured', 'enriching', 'enriched'].includes(project.status) ? 'Re-index' : 'Start Index'}
-                description={project.status === 'indexing' ? 'Parsing in progress...' : ['indexed', 'configured', 'enriching', 'enriched'].includes(project.status) ? 'Run indexing again' : 'Parse code and create nodes'}
-                onClick={() => navigate(`/projects/${id}/workflow`)}
                 isDisabled={['created', 'uploading'].includes(project.status)}
                 isComplete={['indexed', 'configured', 'enriching', 'enriched'].includes(project.status)}
                 isActive={project.status === 'indexing'}
                 color="blue"
-              />
-              <ActionCard
-                icon={Network}
-                label="View Progress"
-                description="Monitor indexing status"
-                onClick={() => navigate(`/projects/${id}/indexing`)}
-                isDisabled={['created', 'uploading', 'uploaded'].includes(project.status)}
-                color="blue"
+                fullWidth
               />
             </div>
           </WorkflowSection>
@@ -313,89 +280,33 @@ export function ProjectDetailPage() {
             isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
           >
             {/* Two-Step Flow Info */}
-            <div className="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+            <div className="mb-4 p-3 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg">
               <div className="flex items-center gap-2 mb-2">
-                <Layers className="h-4 w-4 text-purple-600" />
-                <span className="text-sm font-medium text-purple-900">Two-Step Enrichment Flow</span>
+                <Layers className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+                <span className="text-sm font-medium text-purple-900 dark:text-purple-100">Two-Step Enrichment Flow</span>
               </div>
-              <div className="flex items-center gap-2 text-xs text-purple-700">
-                <span className="px-2 py-0.5 bg-purple-100 rounded">Step 1: Classification</span>
+              <div className="flex items-center gap-2 text-xs text-purple-700 dark:text-purple-300">
+                <span className="px-2 py-0.5 bg-purple-100 dark:bg-purple-900 rounded">Step 1: Classification</span>
                 <span className="text-purple-400">→</span>
-                <span className="px-2 py-0.5 bg-purple-100 rounded">Step 2: Deep Enrichment</span>
+                <span className="px-2 py-0.5 bg-purple-100 dark:bg-purple-900 rounded">Step 2: Deep Enrichment</span>
               </div>
+              <p className="text-xs text-purple-600 dark:text-purple-400 mt-2">
+                Configure classification templates, enrichment templates, and rules in one unified interface
+              </p>
             </div>
 
-            {/* Step 1: Classification Settings */}
-            <div className="mb-3">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
-                Step 1: Classification
-              </h4>
-              <div className="grid grid-cols-1 gap-3">
-                <ActionCard
-                  icon={Tag}
-                  label="Classification Templates"
-                  description="Define node type classifications (Entity, Service, Controller, etc.)"
-                  onClick={() => navigate(`/projects/${id}/classification-templates`)}
-                  isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
-                  color="purple"
-                  fullWidth
-                />
-              </div>
-            </div>
-
-            {/* Step 2: Deep Enrichment Settings */}
-            <div className="mb-3">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
-                Step 2: Deep Enrichment
-              </h4>
-              <div className="grid grid-cols-2 gap-3">
-                <ActionCard
-                  icon={FileEdit}
-                  label="Enrichment Templates"
-                  description="Define fields to extract from code"
-                  onClick={() => navigate(`/projects/${id}/enrichment-templates`)}
-                  isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
-                  color="purple"
-                />
-                <ActionCard
-                  icon={FileEdit}
-                  label="Enrichment Rules"
-                  description="Map classifications to templates"
-                  onClick={() => navigate(`/projects/${id}/enrichment-rules`)}
-                  isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
-                  color="purple"
-                />
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="grid grid-cols-3 gap-3">
+            {/* Single Enrichment Plan Action */}
+            <div className="grid grid-cols-1 gap-3">
               <ActionCard
-                icon={Target}
-                label="Enrichment Plan"
-                description="Preview enrichment strategy"
+                icon={Sparkles}
+                label="Enrichment Configuration"
+                description="Configure classification, templates, rules and start enrichment"
                 onClick={() => navigate(`/projects/${id}/enrichment-plan`)}
-                isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
-                isComplete={['enriching', 'enriched'].includes(project.status)}
-                color="purple"
-              />
-              <ActionCard
-                icon={project.status === 'enriching' ? Sparkles : Play}
-                label={project.status === 'enriching' ? 'Enriching...' : project.status === 'enriched' ? 'Re-enrich' : 'Start Enrichment'}
-                description={project.status === 'enriching' ? 'LLM enrichment in progress...' : project.status === 'enriched' ? 'Run enrichment again' : 'Run two-step enrichment'}
-                onClick={() => navigate(`/projects/${id}/workflow`)}
                 isDisabled={['created', 'uploading', 'uploaded', 'indexing'].includes(project.status)}
                 isComplete={project.status === 'enriched'}
                 isActive={project.status === 'enriching'}
                 color="purple"
-              />
-              <ActionCard
-                icon={Network}
-                label="View Progress"
-                description="Monitor enrichment status"
-                onClick={() => navigate(`/projects/${id}/indexing`)}
-                isDisabled={['created', 'uploading', 'uploaded', 'indexing', 'indexed', 'configured'].includes(project.status)}
-                color="purple"
+                fullWidth
               />
             </div>
           </WorkflowSection>
