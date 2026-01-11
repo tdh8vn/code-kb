@@ -25,6 +25,7 @@ const ProcessingWorkflowPage = lazy(() => import('./pages/project/ProcessingWork
 const ClassificationTemplatesPage = lazy(() => import('./pages/project/classification-templates/ClassificationTemplatesPage').then(m => ({ default: m.ClassificationTemplatesPage })))
 const EmbeddingPage = lazy(() => import('./pages/project/EmbeddingPage').then(m => ({ default: m.EmbeddingPage })))
 const McpSettingsPage = lazy(() => import('./pages/project/mcp/McpSettingsPage').then(m => ({ default: m.McpSettingsPage })))
+const ParsingRulesPage = lazy(() => import('./pages/project/ParsingRulesPage').then(m => ({ default: m.ParsingRulesPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -98,6 +99,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <ProjectUploadPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects/:id/parsing-rules"
+                element={
+                  <ProtectedRoute>
+                    <ParsingRulesPage />
                   </ProtectedRoute>
                 }
               />

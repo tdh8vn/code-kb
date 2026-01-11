@@ -162,6 +162,19 @@ impl ExtractorConfig {
             ..Default::default()
         }
     }
+
+    /// Create config with project-specific rules.
+    ///
+    /// This merges project rules with builtin rules, where project rules
+    /// take priority over builtin rules with the same ID.
+    pub fn with_project_rules(language: Language, project_rules: Vec<String>) -> Self {
+        Self {
+            converter_config: ConverterConfig::for_language(language),
+            use_builtin_rules: true,
+            additional_rules: project_rules,
+            ..Default::default()
+        }
+    }
 }
 
 /// Rule-based extractor for code definitions.
@@ -231,6 +244,26 @@ impl RuleBasedExtractor {
     /// Create an extractor optimized for a specific language.
     pub fn for_language(language: Language) -> Self {
         Self::with_config(ExtractorConfig::for_language(language))
+    }
+
+    /// Create an extractor with project-specific rules.
+    ///
+    /// This is used when parsing code for a specific project that has custom rules.
+    /// Project rules are merged with builtin rules, with project rules taking priority.
+    ///
+    /// # Arguments
+    /// * `language` - The target programming language
+    /// * `project_rules` - YAML content of project-specific rules
+    ///
+    /// # Example
+    /// ```rust,ignore
+    /// let extractor = RuleBasedExtractor::with_project_rules(
+    ///     Language::Python,
+    ///     vec!["id: custom-rule\nlanguage: python\nrule:\n  kind: class_definition".to_string()],
+    /// );
+    /// ```
+    pub fn with_project_rules(language: Language, project_rules: Vec<String>) -> Self {
+        Self::with_config(ExtractorConfig::with_project_rules(language, project_rules))
     }
 
     /// Extract all definitions from source code.

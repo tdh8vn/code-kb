@@ -188,3 +188,31 @@ export interface IndexPlan {
   root: FileTreeNode
   stats: IndexPlanStats
 }
+
+// Parser type categorization for Index Plan UI
+export type ParserType = 'builtin' | 'custom' | 'dynamic' | 'none'
+
+/** Detailed parser information for a file */
+export interface ParserInfo {
+  type: ParserType
+  /** Display name: "TreeSitterPython", "lua-definitions", "ConfigFile" */
+  name: string
+  details?: {
+    /** For custom rules - the rule ID for editing */
+    ruleId?: string
+    /** For custom rules - the glob pattern */
+    filePattern?: string
+    /** For custom/dynamic - the rule type (definitions, calls, imports) */
+    ruleType?: string
+    /** For dynamic - the rule name */
+    ruleName?: string
+  }
+}
+
+/** Stats breakdown by parser type */
+export interface ParserTypeStats {
+  builtin: number
+  custom: number
+  dynamic: number
+  none: number
+}

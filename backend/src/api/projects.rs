@@ -533,7 +533,19 @@ pub fn configure_projects(cfg: &mut web::ServiceConfig) {
             // Project token routes (MCP authentication)
             .route("/{id}/tokens", web::post().to(create_project_token))
             .route("/{id}/tokens", web::get().to(list_project_tokens))
-            .route("/{id}/tokens/{token_id}", web::delete().to(revoke_project_token)),
+            .route("/{id}/tokens/{token_id}", web::delete().to(revoke_project_token))
+            // Project YAML rules routes (parsing rules management)
+            .route("/{id}/rules", web::get().to(crate::api::project_rules::list_rules))
+            .route("/{id}/rules", web::post().to(crate::api::project_rules::create_rule))
+            .route("/{id}/rules/grouped", web::get().to(crate::api::project_rules::list_grouped_rules))
+            .route("/{id}/rules/test", web::post().to(crate::api::project_rules::test_rule))
+            .route("/{id}/rules/validate", web::post().to(crate::api::project_rules::validate_yaml))
+            .route("/{id}/rules/import", web::post().to(crate::api::project_rules::import_rules))
+            .route("/{id}/rules/export", web::get().to(crate::api::project_rules::export_rules))
+            .route("/{id}/rules/{rule_id}", web::get().to(crate::api::project_rules::get_rule))
+            .route("/{id}/rules/{rule_id}", web::put().to(crate::api::project_rules::update_rule))
+            .route("/{id}/rules/{rule_id}", web::delete().to(crate::api::project_rules::delete_rule))
+            .route("/{id}/rules/{rule_id}/toggle", web::patch().to(crate::api::project_rules::toggle_rule)),
     );
 }
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use log::{debug, warn};
 
 use crate::parsers::Language;
+use crate::models::ProjectRuleRow;
 use super::errors::{RuleError, RuleResult, RuleValidationError, ValidationErrors};
 
 /// Configuration for rule loading behavior.
@@ -247,6 +248,58 @@ impl RuleLoader {
     ) -> RuleResult<Vec<LoadedRule>> {
         let source = RuleSource::Project(project_id.to_string());
         self.load_rules_from_directory(project_rules_dir, language, source)
+    }
+
+    /// Load project rules from database records.
+    ///
+    /// This method converts ProjectRuleRow records (from the database) into LoadedRule
+    /// objects that can be merged with builtin and user rules.
+    pub fn load_project_rules_from_db(
+        &self,
+        project_id: &str,
+        rules: Vec<ProjectRuleRow>,
+        language: Language,
+    ) -> RuleResult<Vec<LoadedRule>> {
+        let lang_name = language_to_string(language);
+        let source = RuleSource::Project(project_id.to_string());
+
+        let loaded_rules: Vec<LoadedRule> = rules
+            .into_iter()
+            .filter(|r| r.is_enabled && r.language.eq_ignore_ascii_case(&lang_name))
+            .map(|r| LoadedRule {
+                id: r.rule_id,
+                language: r.language,
+                yaml_content: r.yaml_content,
+                source: source.clone(),
+                enabled: r.is_enabled,
+            })
+            .collect();
+
+        if self.config.validate_on_load && !loaded_rules.is_empty() {
+            self.validate_rules(&loaded_rules)?;
+        }
+
+        Ok(loaded_rules)
+    }
+
+    /// Merge rules with priority: Project > User > Builtin.
+    ///
+    /// Rules with the same ID are overridden by rules from higher priority sources.
+    /// If a project rule has `overrides_builtin` set, it will replace the builtin rule.
+    pub fn merge_with_project_rules(
+        &self,
+        builtin: Vec<LoadedRule>,
+        user: Vec<LoadedRule>,
+        project: Vec<LoadedRule>,
+    ) -> Vec<LoadedRule> {
+        self.merge_rules(vec![builtin, user, project])
+    }
+
+    /// Clear cache for a specific project.
+    pub fn clear_project_cache(&mut self, _project_id: &str) {
+        // Currently we clear all caches when project rules change
+        // Future optimization: track project-specific cache entries
+        self.cache.clear();
     }
 
     /// Merge rules from multiple sources, with later sources overriding earlier ones.

@@ -81,6 +81,12 @@ tree-sitter-swift = "0.7"
 tree-sitter-scala = "0.23"
 tree-sitter-bash = "0.23"
 tree-sitter-html = "0.23"
+# Additional programming languages
+tree-sitter-lua = "0.2"
+tree-sitter-elixir = "0.3"
+tree-sitter-haskell = "0.23"
+tree-sitter-ocaml = "0.24"
+tree-sitter-zig = "1.1"
 
 # Parallelism
 rayon = "1.10"

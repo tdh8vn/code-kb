@@ -31,6 +31,7 @@ use crate::services::{
     DynamicNodeTypeService, EnrichmentPlanService, ClassificationService,
     ExportService, SelectiveEnrichmentService, SummaryEmbeddingService,
     CodeEmbeddingService, DescriptionSynthesisService, ProjectTokenService,
+    ProjectRuleService,
 };
 use crate::ai::{GeminiClient, OpenRouterChatClient, LLMProvider, VoyageClient};
 use crate::mcp::{SearchService as McpSearchService, RelatedNodesService};
@@ -121,6 +122,9 @@ async fn main() -> std::io::Result<()> {
 
     // Create EnrichmentRuleService
     let enrichment_rule_service = EnrichmentRuleService::new(mysql_pool.clone());
+
+    // Create ProjectRuleService (for YAML parsing rules management)
+    let project_rule_service = ProjectRuleService::new(mysql_pool.clone());
 
     // Create DynamicNodeTypeService
     let dynamic_node_type_service = DynamicNodeTypeService::new(mysql_pool.clone());
@@ -326,6 +330,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(feature_service.clone()))
             .app_data(web::Data::new(agent_config_service.clone()))
             .app_data(web::Data::new(enrichment_rule_service.clone()))
+            .app_data(web::Data::new(project_rule_service.clone()))
             .app_data(web::Data::new(dynamic_node_type_service.clone()))
             .app_data(web::Data::new(classification_service.clone()))
             .app_data(web::Data::new(export_service.clone()))

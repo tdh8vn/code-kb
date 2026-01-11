@@ -15,6 +15,7 @@ pub mod classification_template;
 pub mod export;
 pub mod selective_enrichment_job;
 pub mod project_token;
+pub mod project_rule;
 
 pub use user::*;
 pub use project::*;
@@ -33,3 +34,4 @@ pub use classification_template::*;
 pub use export::*;
 pub use selective_enrichment_job::*;
 pub use project_token::*;
+pub use project_rule::*;

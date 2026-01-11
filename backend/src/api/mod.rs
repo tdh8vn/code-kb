@@ -20,6 +20,7 @@ pub mod file_enrichment;
 pub mod summary_embedding;
 pub mod code_embedding;
 pub mod mcp;
+pub mod project_rules;
 
 pub use auth::*;
 pub use graph::*;
@@ -38,4 +39,5 @@ pub use export::*;
 pub use selective_enrichment::*;
 pub use file_enrichment::*;
 pub use mcp::*;
+pub use project_rules::*;
 // Note: summary_embedding, code_embedding, and mcp routes are configured in main.rs
