@@ -95,7 +95,7 @@ walkdir = "2.5"
 
 # File Watching (P2-022: RealtimeUpdater)
 notify = "7.0"
-notify-debouncer-mini = "0.5"
+notify-debouncer-mini = "0.7"
 
 # Excel Export
 rust_xlsxwriter = "0.79"
